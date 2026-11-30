@@ -90,7 +90,7 @@ impl BfgsModel {
         if ys <= CURVATURE {
             return;
         }
-        let _ = bfgs_hessian_update(&mut self.b, s, y);
+        bfgs_hessian_update(&mut self.b, s, y);
         self.pairs += 1;
     }
 
@@ -129,10 +129,17 @@ pub(crate) fn bfgs_hessian_refused(b: &Array2<f64>, s: &Array1<f64>, y: &Array1<
 /// `s^T B s`, is at most 1e-12. A negative `y . s` is that skip. A
 /// negative `s^T B s` whose absolute value is above 1e-12 is applied.
 ///
-/// Returns whether any stored bit changed. The curvature product is
-/// [`crate::vecops::dot`]. A formula that writes the same bits reports
-/// that nothing changed.
-pub fn bfgs_hessian_update(b: &mut Array2<f64>, s: &Array1<f64>, y: &Array1<f64>) -> bool {
+/// The curvature product is [`crate::vecops::dot`].
+/// [`bfgs_hessian_update_applied`] is the same update and also reports
+/// whether a stored bit changed.
+pub fn bfgs_hessian_update(b: &mut Array2<f64>, s: &Array1<f64>, y: &Array1<f64>) {
+    bfgs_hessian_update_applied(b, s, y);
+}
+
+/// [`bfgs_hessian_update`], returning whether any stored bit changed. A
+/// skipped update, or a formula that writes the same bits, returns
+/// false.
+pub fn bfgs_hessian_update_applied(b: &mut Array2<f64>, s: &Array1<f64>, y: &Array1<f64>) -> bool {
     if bfgs_hessian_refused(b, s, y) {
         return false;
     }

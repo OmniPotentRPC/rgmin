@@ -25,7 +25,7 @@ use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
 use crate::holonomic::{ConstraintError, ConstraintSolver, DistanceConstraints};
 use crate::precon::{ExpParams, ExpState, Neighbours};
 use crate::qn::sr1_hessian_update;
-use crate::qn_irc::bfgs_hessian_update;
+use crate::qn_irc::bfgs_hessian_update_applied;
 use crate::{
     Accept, ApplyBlockPreconditioner, ApplyHessian, Conjugacy, Control, DirectionalCurvature,
     EigenParams, EigensolverKind, Error, GromacsCgConfig, GromacsLbfgsConfig, GromacsSteepConfig,
@@ -9757,7 +9757,7 @@ pub extern "C" fn rgmin_eigen_options_default() -> rgmin_eigen_options_t {
 ///
 /// Returns [`rgmin_status_t::RGMIN_SUCCESS`] when a stored bit changes.
 /// Returns [`rgmin_status_t::RGMIN_HESSIAN_UPDATE_SKIPPED`] and leaves
-/// the buffer unchanged when [`bfgs_hessian_update`] reports no bit
+/// the buffer unchanged when [`bfgs_hessian_update_applied`] reports no bit
 /// changed: `y . s` or the absolute value of `s^T H s` is at most
 /// 1e-12, or the formula writes the same bits. A negative `y . s` is
 /// that skip. A negative `s^T H s` whose absolute value is above
@@ -9817,7 +9817,7 @@ pub unsafe extern "C" fn rgmin_bfgs_hessian_update(
         let step = Array1::from(unsafe { slice::from_raw_parts(step, n) }.to_vec());
         let gradient_change =
             Array1::from(unsafe { slice::from_raw_parts(gradient_change, n) }.to_vec());
-        if !bfgs_hessian_update(&mut matrix, &step, &gradient_change) {
+        if !bfgs_hessian_update_applied(&mut matrix, &step, &gradient_change) {
             return rgmin_status_t::RGMIN_HESSIAN_UPDATE_SKIPPED;
         }
         let Some(updated) = matrix.as_slice() else {
