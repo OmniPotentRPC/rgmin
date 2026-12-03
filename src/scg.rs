@@ -147,6 +147,17 @@ const MAX_PROBE_RETRIES: usize = 2000;
 /// every trial step, retries included, as [`Control::maxmove`] states.
 /// Zero, negative, infinite and NaN values leave the step unbounded
 /// and leave Møller's 1993 comparison ratio unchanged.
+///
+/// A trial that the comparison ratio rejects still ends the run when its
+/// gradient passes the stationarity exit `||g||^2 < f64::EPSILON` and its
+/// value is within eight machine epsilons of the current value, relative
+/// to the larger magnitude. That rise is rounding in `f`. Without this
+/// stop, each rejection raises the damping and the next trial is a
+/// different nearby point. The loop keeps rejecting stationary in-window
+/// trials. The search wanders across many nearby points. An accepted
+/// step happens to stop the run. Without the new arm the jitter -2 test
+/// reports 19 steps instead of 1. The report carries the trial point
+/// and its value.
 pub fn minimize_scg<O>(
     obj: &O,
     init: impl Into<Array1<f64>>,
@@ -504,6 +515,20 @@ where
                     scg_stop(control, grad_norm, grad.len()),
                 ));
             }
+        } else if dot_ordered(grad_new.view(), grad_new.view()) < f64::EPSILON
+            && crate::linesearch::value_rounding_blocked(f_new, f_old)
+        {
+            // The branch tests a rejected trial. The trial gradient is
+            // below the stationarity test and the rise is inside
+            // value_rounding_blocked.
+            let grad_norm = l2_ordered(&grad_new);
+            return control.deliver(one_shot_report(
+                f_new,
+                trial,
+                step + 1,
+                grad_norm,
+                scg_stop(control, grad_norm, grad_new.len()),
+            ));
         }
 
         if ratio < 0.25 {
@@ -609,5 +634,131 @@ mod tests {
         let change = -3.3;
         let ratio = comparison_ratio(change, 2.0, mu, delta, false);
         assert_eq!(ratio.to_bits(), (2.0 * change / (2.0 * mu)).to_bits());
+    }
+
+    /// `offset + x^2 / 2` whose value moves by `jitter_ulps` units in the
+    /// last place wherever `x` is inside `zone`, standing in for an
+    /// objective whose evaluation rounds differently near a point.
+    struct RoundingFloorQuad {
+        bounds: eindir_core::Bounds<f64>,
+        offset: f64,
+        zone: (f64, f64),
+        jitter_ulps: i64,
+    }
+
+    impl RoundingFloorQuad {
+        fn new(offset: f64, zone: (f64, f64), jitter_ulps: i64) -> Self {
+            Self {
+                bounds: eindir_core::Bounds::new(
+                    Array1::from_vec(vec![-1.0]),
+                    Array1::from_vec(vec![1.0]),
+                    0.0,
+                ),
+                offset,
+                zone,
+                jitter_ulps,
+            }
+        }
+    }
+
+    impl Objective<f64> for RoundingFloorQuad {
+        fn dim(&self) -> usize {
+            1
+        }
+        fn bounds(&self) -> &eindir_core::Bounds<f64> {
+            &self.bounds
+        }
+        fn eval(&self, x: ArrayView1<f64>) -> f64 {
+            let raw = self.offset + 0.5 * x[0] * x[0];
+            if x[0] > self.zone.0 && x[0] < self.zone.1 {
+                f64::from_bits(raw.to_bits().wrapping_add_signed(self.jitter_ulps))
+            } else {
+                raw
+            }
+        }
+    }
+
+    impl eindir_core::Gradient<f64> for RoundingFloorQuad {
+        fn dim(&self) -> usize {
+            1
+        }
+        fn grad(&self, x: ArrayView1<f64>) -> Array1<f64> {
+            Array1::from_vec(vec![x[0]])
+        }
+    }
+
+    impl DifferentiableObjective<f64> for RoundingFloorQuad {}
+
+    #[test]
+    fn stationary_trial_within_objective_rounding_floor_exits_without_spinning() {
+        // From x = 1e-7 the true decrease 5e-15 is below one unit in the
+        // last place of 43.5 (7.1e-15), so f(1e-7) rounds to -43.5 + 1 ulp.
+        // The first trial lands near x = 1e-17, where ||g||^2 < eps. On
+        // a negative value a bit pattern 2 lower is 2 ulp toward zero, so
+        // jitter -2 makes f_new - f_old = +1 ulp and the ratio rejects the
+        // trial; the other jitters give a change of 0 or less and accept
+        // it. Without the floor, the -2 case keeps raising lambda until a
+        // trial leaves the jitter zone, which takes more than one step.
+        let ctrl = Control {
+            maxiter: 100,
+            gtol: 0.0,
+            ..Control::default()
+        };
+        let params = ScgParams::default()
+            .with_lambda(1e-10)
+            .with_tol_sol(1e-8)
+            .with_tol_func(1e-8);
+        for jitter_ulps in [1_i64, 0, -1, -2] {
+            let obj = RoundingFloorQuad::new(-43.5, (-1e-8, 1e-8), jitter_ulps);
+            let report = minimize_scg(
+                &obj,
+                Array1::from_vec(vec![1e-7]),
+                &ctrl,
+                &params,
+                Conjugacy::LiuStorey,
+                Restart::powell(),
+            )
+            .expect("stationary trial within rounding floor should converge");
+            assert_eq!(report.steps, 1, "jitter_ulps={jitter_ulps}");
+            assert!(report.coords[0].abs() < 1e-8, "jitter_ulps={jitter_ulps}");
+            assert!(
+                report.grad_norm * report.grad_norm < f64::EPSILON,
+                "jitter_ulps={jitter_ulps}"
+            );
+        }
+    }
+
+    #[test]
+    fn nonstationary_trial_within_objective_rounding_floor_is_still_rejected() {
+        // At offset 1e10 one ulp is 1.9e-6, so f(1e-3) rounds to 1e10 and
+        // the capped trial x = 9e-4 reads 1e10 + 1 ulp: a rise inside the
+        // rounding floor. Its gradient 9e-4 gives ||g||^2 = 8.1e-7, far
+        // above eps, so the trial must be rejected and the one-iteration
+        // run must report its start point.
+        let ctrl = Control {
+            maxiter: 1,
+            gtol: 0.0,
+            maxmove: Some(1e-4),
+            ..Control::default()
+        };
+        let params = ScgParams::default();
+        let obj = RoundingFloorQuad::new(1e10, (0.0, 9.5e-4), 1);
+        let start = 1e-3;
+        let f_start = Objective::eval(&obj, Array1::from_vec(vec![start]).view());
+        let trial = Objective::eval(&obj, Array1::from_vec(vec![9e-4]).view());
+        assert!(trial > f_start);
+        assert!(crate::linesearch::value_rounding_blocked(trial, f_start));
+        let report = minimize_scg(
+            &obj,
+            Array1::from_vec(vec![start]),
+            &ctrl,
+            &params,
+            Conjugacy::LiuStorey,
+            Restart::powell(),
+        )
+        .expect("one iteration finishes");
+        assert_eq!(report.coords[0].to_bits(), start.to_bits());
+        assert_eq!(report.value.to_bits(), f_start.to_bits());
+        assert_eq!(report.steps, 1);
     }
 }
