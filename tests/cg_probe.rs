@@ -1018,27 +1018,57 @@ fn hyperboloid_far_from_the_origin_takes_the_pullback_newton_step() {
         "pullback Newton time coordinate is {target}"
     );
     let obj = Oracle::unbounded(2, |x: ArrayView1<f64>| (x[0], array![1.0, 0.0]));
+
+    // Small probes match the infinitesimal pullback Newton step across all
+    // SIMD paths now that the hyperboloid secant evaluates the ambient
+    // differential instead of amplifying rounding by O(e^{3 rho}).
+    for probe in [1.0e-4, 1.0e-6] {
+        let mut solver = Solver::new(Method::polak_ribiere(), control().with_istep(1.0), 2);
+        solver.set_manifold(ManifoldKind::Hyperbolic);
+        clear_caps(&mut solver);
+        assert!(solver.set_cg_probe(probe));
+        let mut x = array![rho.cosh(), rho.sinh()];
+        solver.step(&obj, &mut x).unwrap();
+        assert!(
+            (x[0] - target).abs() < 2.0,
+            "probe {probe}: hyperboloid landed at {x}, want x0={target}"
+        );
+        assert!(
+            (x[0] - rho.cosh()).abs() > 1000.0,
+            "probe {probe}: hyperboloid barely moved, x0={}",
+            x[0]
+        );
+        let sheet = -x[0] * x[0] + x[1] * x[1];
+        assert!(
+            (sheet + 1.0).abs() < 1e-6,
+            "probe {probe}: left the hyperboloid, minkowski {sheet}"
+        );
+    }
+
+    // At probe = 1e-3 the forward secant has O(probe) truncation bias
+    // (`h sinh(rho) / (sinh(rho) - sinh(rho - h))` -> x0 = 29922.104).
+    // Verify it hits that analytical forward-secant point accurately rather
+    // than jumping by +/-47 on 0.125-quantized Minkowski noise.
+    let h = 1.0e-3_f64;
+    let secant_len = h * rho.sinh() / (rho.sinh() - (rho - h).sinh());
+    let secant_target = (rho - secant_len).cosh();
     let mut solver = Solver::new(Method::polak_ribiere(), control().with_istep(1.0), 2);
     solver.set_manifold(ManifoldKind::Hyperbolic);
     clear_caps(&mut solver);
-    // A probe of 1e-3 keeps the secant inside the digits the Minkowski
-    // product can resolve at this radius. The landing is the pullback
-    // Newton point, not the origin.
-    assert!(solver.set_cg_probe(1e-3));
+    assert!(solver.set_cg_probe(h));
     let mut x = array![rho.cosh(), rho.sinh()];
     solver.step(&obj, &mut x).unwrap();
     assert!(
-        (x[0] - target).abs() < 2.0,
-        "hyperboloid landed at {x}, want x0={target}"
+        (x[0] - secant_target).abs() < 0.1,
+        "probe {h}: hyperboloid landed at {x}, want forward-secant x0={secant_target}"
     );
-    assert!(
-        (x[0] - rho.cosh()).abs() > 1000.0,
-        "hyperboloid barely moved, x0={}",
-        x[0]
-    );
+    // A second step reuses cached ambient gradient cleanly on the sheet.
+    let x1 = x[0];
+    solver.step(&obj, &mut x).unwrap();
+    assert!(x[0] < x1 * 0.5, "second step did not advance: {x1} -> {}", x[0]);
     let sheet = -x[0] * x[0] + x[1] * x[1];
     assert!(
         (sheet + 1.0).abs() < 1e-6,
-        "left the hyperboloid, minkowski {sheet}"
+        "second step left the hyperboloid, minkowski {sheet}"
     );
 }

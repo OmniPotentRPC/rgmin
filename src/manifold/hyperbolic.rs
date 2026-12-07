@@ -24,11 +24,26 @@ use super::Manifold;
 pub struct Hyperbolic;
 
 /// Minkowski / Lorentz inner product on the ambient packing.
+///
+/// Computes `-x_0 y_0 + sum_{i>=1} x_i y_i` directly rather than adding
+/// `+x_0 y_0` into an ambient dot product and subtracting `2 x_0 y_0`,
+/// avoiding exponent doubling near the light cone and compensating the
+/// time-like product with an FMA error-free transformation.
 pub fn minkowski(x: ArrayView1<f64>, y: ArrayView1<f64>) -> f64 {
-    if x.is_empty() || y.is_empty() {
+    let n = x.len().min(y.len());
+    if n == 0 {
         return 0.0;
     }
-    vecops::dot(x, y) - 2.0 * x[0] * y[0]
+    if n == 1 {
+        return -(x[0] * y[0]);
+    }
+    let w = x[0] * y[0];
+    let err = x[0].mul_add(y[0], -w);
+    if n == 2 {
+        return x[1].mul_add(y[1], -w) - err;
+    }
+    let space = vecops::dot(x.slice(s![1..n]), y.slice(s![1..n]));
+    (space - w) - err
 }
 
 /// Time-like component and space-like tail of a packed point.
@@ -220,5 +235,22 @@ mod tests {
         assert!(Hyperbolic.required_dim(6).is_ok());
         assert!(Hyperbolic.required_dim(1).is_err());
         assert!(Hyperbolic.required_dim(2).is_ok());
+    }
+
+    #[test]
+    fn minkowski_far_on_sheet_preserves_sheet_norm() {
+        let rho = 12.0_f64;
+        let x = array![rho.cosh(), rho.sinh()];
+        let q = minkowski(x.view(), x.view());
+        // Exact value for the rounded f64 pair `(x0, x1)`: -(x0 - x1)(x0 + x1).
+        let exact_for_pair = -(x[0] - x[1]) * (x[0] + x[1]);
+        assert!(
+            (q - exact_for_pair).abs() < 1e-12,
+            "far hyperboloid minkowski(x, x) = {q}, want {exact_for_pair}"
+        );
+        assert!(
+            (q + 1.0).abs() < 1e-6,
+            "far hyperboloid minkowski(x, x) = {q}, left sheet"
+        );
     }
 }

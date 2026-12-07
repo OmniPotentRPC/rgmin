@@ -311,8 +311,11 @@ fn retraction_velocity(
     if let ManifoldKind::Hyperbolic = manifold {
         let n_u = manifold.norm(x, unit).max(1e-16);
         let s = t * n_u;
-        let vel = x * (n_u * s.sinh()) + unit * s.cosh();
-        return manifold.to_tangent(point, &vel);
+        // `d/dt (cosh(n t) x + (sinh(n t) / n) u)` is already Minkowski-
+        // orthogonal to `point`; re-projecting via `to_tangent(point, &vel)`
+        // amplifies `O(e^{2 rho} eps)` rounding in `<point, vel>_L` by
+        // `point` into `O(e^{3 rho} eps)` velocity noise at large radius.
+        return x * (n_u * s.sinh()) + unit * s.cosh();
     }
     let at = |s: f64| manifold.retract(x, &(unit * s));
     let diff = |eps: f64| (&at(t + eps) - &at(t - eps)) / (2.0 * eps);
@@ -375,6 +378,7 @@ fn cg_secant_step<O>(
     obj: &O,
     x: &Array1<f64>,
     grad: &Array1<f64>,
+    ambient_x: Option<&Array1<f64>>,
     dir: &Array1<f64>,
     probe: f64,
     fallback: f64,
@@ -386,7 +390,7 @@ where
     if manifold.is_flat() {
         cg_secant_step_flat(obj, x, grad, dir, probe, fallback, manifold)
     } else {
-        cg_secant_step_curved(obj, x, grad, dir, probe, fallback, manifold)
+        cg_secant_step_curved(obj, x, grad, ambient_x, dir, probe, fallback, manifold)
     }
 }
 
@@ -440,6 +444,7 @@ fn cg_secant_step_curved<O>(
     obj: &O,
     x: &Array1<f64>,
     grad: &Array1<f64>,
+    ambient_x: Option<&Array1<f64>>,
     dir: &Array1<f64>,
     probe: f64,
     fallback: f64,
@@ -481,14 +486,30 @@ where
     } else {
         retracted
     };
-    let slope = -manifold.inner(x, grad, &unit);
+    // On the hyperboloid `<egrad2rgrad(p, e), v>_L = <e, v>_euclid` for
+    // tangent `v`. Evaluating the ambient differential directly avoids
+    // amplifying `e` by `O(e^{2 rho})` in `egrad2rgrad` and cancelling
+    // `O(e^{3 rho})` terms inside `minkowski`.
+    let slope = if let (ManifoldKind::Hyperbolic, Some(egrad)) = (manifold, ambient_x) {
+        -crate::vecops::dot(egrad.view(), unit.view())
+    } else {
+        -manifold.inner(x, grad, &unit)
+    };
     if slope.is_finite() && slope > 0.0 {
         let (_, ambient) = obj.value_and_gradient(point.view());
         if ambient.iter().all(|g| g.is_finite()) {
-            let probed = manifold.egrad2rgrad(&point, &ambient);
-            if probed.iter().all(|g| g.is_finite()) {
-                let velocity = retraction_velocity(manifold, x, &unit, &point, probe);
-                let speed = manifold.inner(&point, &probed, &velocity);
+            let velocity = retraction_velocity(manifold, x, &unit, &point, probe);
+            let speed = if let ManifoldKind::Hyperbolic = manifold {
+                Some(crate::vecops::dot(ambient.view(), velocity.view()))
+            } else {
+                let probed = manifold.egrad2rgrad(&point, &ambient);
+                if probed.iter().all(|g| g.is_finite()) {
+                    Some(manifold.inner(&point, &probed, &velocity))
+                } else {
+                    None
+                }
+            };
+            if let Some(speed) = speed {
                 let curvature = (slope + speed) / probe;
                 let newton = slope / curvature;
                 if speed.is_finite()
@@ -534,6 +555,7 @@ fn nlcg_with_probe<O>(
     x: &mut Array1<f64>,
     value: &mut f64,
     grad: &mut Array1<f64>,
+    ambient_x: Option<&Array1<f64>>,
     precon: &Option<Slot>,
     metric_epoch: u64,
     accept: Accept,
@@ -604,7 +626,7 @@ where
         .filter(|cap| cap.is_finite() && *cap > 0.0)
         .or(euclid_cap)
         .unwrap_or(istep * l2(dir));
-    let mut step_dir = cg_secant_step(obj, x, grad, dir, probe, fallback, manifold);
+    let mut step_dir = cg_secant_step(obj, x, grad, ambient_x, dir, probe, fallback, manifold);
     if level_set {
         step_dir = project_tangent(grad.view(), &step_dir)?;
     }
@@ -793,6 +815,7 @@ pub struct Solver {
     last_pos: Option<Array1<f64>>,
     last_value: f64,
     last_grad: Array1<f64>,
+    last_egrad: Array1<f64>,
     last_step_moved: bool,
     /// Unlimited L-BFGS plateau. Unused by every other method, and unused
     /// when the iteration budget is positive.
@@ -1101,6 +1124,7 @@ impl Solver {
             last_pos: None,
             last_value: 0.0,
             last_grad: Array1::zeros(dim),
+            last_egrad: Array1::zeros(0),
             last_step_moved: false,
             lbfgs_plateau: crate::lbfgs_plateau::RepeatedAcceptedStep::new(),
             unmoved_fixed: false,
@@ -3033,6 +3057,7 @@ impl Solver {
         self.last_pos = Some(x.clone());
         self.last_value = value;
         self.last_grad = grad.clone();
+        self.last_egrad = Array1::zeros(0);
     }
 
     /// FIRE schedule for a FIRE session; a no-op on any other method.
@@ -5943,6 +5968,21 @@ impl Solver {
         // optimized code testing a slot no path had written, which memcheck
         // reports as an uninitialised jump.
         let rcg_egrad = if rcg { grad.clone() } else { Array1::zeros(0) };
+        let probe_egrad = if self.cg_probe.is_some()
+            && matches!(self.manifold, ManifoldKind::Hyperbolic)
+            && self.frozen.is_none()
+            && self.removal_mode() == RigidMode::Off
+        {
+            if !cached || rcg {
+                grad.clone()
+            } else if self.last_egrad.len() == x.len() {
+                self.last_egrad.clone()
+            } else {
+                Array1::zeros(0)
+            }
+        } else {
+            Array1::zeros(0)
+        };
         grad = self.tangent_grad(x, &grad)?;
         if !value.is_finite() || grad.iter().any(|g| !g.is_finite()) {
             return Err(Error::Oracle {
@@ -6312,11 +6352,17 @@ impl Solver {
                     prev_gd,
                 } if cg_probe.is_some() => {
                     let probe = cg_probe.expect("probe arm");
+                    let ambient_x = if probe_egrad.len() == x.len() {
+                        Some(&probe_egrad)
+                    } else {
+                        None
+                    };
                     self.unmoved_fixed = nlcg_with_probe(
                         obj,
                         x,
                         &mut value,
                         &mut grad,
+                        ambient_x,
                         &self.precon,
                         self.metric_epoch,
                         self.accept,
@@ -6980,6 +7026,9 @@ impl Solver {
         }
 
         self.remember(x, value, &grad);
+        if matches!(self.manifold, ManifoldKind::Hyperbolic) {
+            self.last_egrad = level_grad;
+        }
         self.steps += 1;
         let grad_norm = self.stationarity_norm(x, &grad);
         let mut status = self
