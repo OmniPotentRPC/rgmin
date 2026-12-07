@@ -19,6 +19,12 @@ try:
     extensions.extend(["sphinxcontrib_rust", "sphinx_rustdoc_postprocess"])
 except ImportError:
     pass
+try:
+    import sphinx_sitemap  # noqa: F401
+
+    extensions.append("sphinx_sitemap")
+except ImportError:
+    pass
 
 templates_path = ["_templates"]
 exclude_patterns = []
@@ -51,6 +57,9 @@ Rust API
 
 html_theme = "shibuya"
 html_static_path = ["_static"]
+html_baseurl = "https://omnipotentrpc.github.io/rgmin/"
+sitemap_url_scheme = "{link}"
+html_extra_path = ["robots.txt", "../../llms.txt", "llms-full.txt"]
 
 html_theme_options = {
     "github_url": "https://github.com/OmniPotentRPC/rgmin",
@@ -95,7 +104,7 @@ html_theme_options = {
 
 html_context = {
     "source_type": "github",
-    "source_user": "HaoZeke",
+    "source_user": "OmniPotentRPC",
     "source_repo": "rgmin",
     "source_version": "main",
     "source_docs_path": "/docs/source/",
