@@ -181,7 +181,7 @@ The docs workflow runs these steps, and you can run them from the top of the che
    #skip_lint_start
 #+end_export
 #+begin_src bash
-python3 -m pip install "sphinx>=8,<8.1" shibuya sphinxcontrib-bibtex myst-parser
+python3 -m pip install "sphinx>=8,<8.1" shibuya sphinxcontrib-bibtex
 (cd docs && emacs --batch -l export.el)
 python3 docs/render_performance.py
 sphinx-build -b html -n docs/source docs/build

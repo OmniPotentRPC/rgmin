@@ -9,7 +9,6 @@ html_logo = "_static/rgmin-notext-light.webp"
 
 extensions = [
     "sphinxcontrib.bibtex",
-    "myst_parser",
     "sphinx.ext.intersphinx",
 ]
 try:
