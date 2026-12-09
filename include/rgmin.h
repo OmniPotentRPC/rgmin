@@ -5,7 +5,7 @@
 /* [[[cog import rgmin_version as v; cog.outl(f'#define RGMIN_H_MAJOR {v.MAJOR}'); cog.outl(f'#define RGMIN_H_MINOR {v.MINOR}'); cog.outl(f'#define RGMIN_H_PATCH {v.PATCH}')]]] */
 #define RGMIN_H_MAJOR 1
 #define RGMIN_H_MINOR 1
-#define RGMIN_H_PATCH 1
+#define RGMIN_H_PATCH 2
 /* [[[end]]] */
 
 #ifdef __cplusplus

@@ -10,6 +10,12 @@
 # towncrier build writes them into CHANGELOG.md.
 # This heading stays empty so an entry is not listed twice.
 
+** 1.1.2 (2026-12-08)
+
+*** Changed
+
+- Removed ~myst-parser~ from the Org-mode Sphinx documentation build and updated GitHub Actions artifact pins.
+
 ** 1.1.1 (2026-12-06)
 
 *** Changed

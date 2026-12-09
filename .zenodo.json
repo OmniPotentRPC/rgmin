@@ -1,6 +1,6 @@
 {
   "title": "rgmin",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "upload_type": "software",
   "description": "rgmin finds a local minimum of a smooth function from its value and gradient. It is built for geometry optimization. There, a host program such as eOn owns the loop, and a Solver takes one step per call. The step can stay on a manifold, such as the unit sphere or Cartesians with the rigid-body motions removed.",
   "creators": [
@@ -22,7 +22,7 @@
   ],
   "related_identifiers": [
     {
-      "identifier": "https://github.com/OmniPotentRPC/rgmin/tree/v1.1.1",
+      "identifier": "https://github.com/OmniPotentRPC/rgmin/tree/v1.1.2",
       "relation": "isSupplementTo",
       "scheme": "url"
     }

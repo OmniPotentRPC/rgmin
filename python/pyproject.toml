@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "rgmin"
 # [[[cog import rgmin_version as v; cog.outl(f'version = "{v.VERSION}"')]]]
-version = "1.1.1"
+version = "1.1.2"
 # [[[end]]]
 description = "ASE Optimizer drop-in for the rgmin local minimizers."
 readme = "README.md"

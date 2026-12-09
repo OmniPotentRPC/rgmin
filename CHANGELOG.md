@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- towncrier release notes start -->
 
+## [1.1.2] - 2026-12-08
+
+### Changed
+
+- Removed `myst-parser` from the Org-mode Sphinx documentation build and updated GitHub Actions artifact pins.
+
+
 ## [1.1.1] - 2026-12-06
 
 ### Changed
