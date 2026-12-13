@@ -56,7 +56,7 @@ Rust API
 
 html_theme = "shibuya"
 html_static_path = ["_static"]
-html_baseurl = "https://omnipotentrpc.github.io/rgmin/"
+html_baseurl = "https://rgmin.rgoswami.me/"
 sitemap_url_scheme = "{link}"
 html_extra_path = ["robots.txt", "../../llms.txt", "llms-full.txt"]
 

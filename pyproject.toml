@@ -40,7 +40,7 @@ dependencies = ["numpy>=1.24"]
 
 [project.urls]
 Homepage = "https://github.com/OmniPotentRPC/rgmin"
-Documentation = "https://omnipotentrpc.github.io/rgmin/"
+Documentation = "https://rgmin.rgoswami.me/"
 Repository = "https://github.com/OmniPotentRPC/rgmin"
 Issues = "https://github.com/OmniPotentRPC/rgmin/issues"
 Changelog = "https://github.com/OmniPotentRPC/rgmin/blob/main/CHANGELOG.md"
