@@ -3224,7 +3224,6 @@ mod tests {
             right_slope(1.0),
         );
         assert_eq!(past_hi, 0.5);
-        assert!(past_hi > 0.0 && past_hi < 1.0, "{past_hi}");
 
         let left = |a: f64| (a + 1.0) * (a + 1.0);
         let left_slope = |a: f64| 2.0 * (a + 1.0);
@@ -3237,7 +3236,6 @@ mod tests {
             left_slope(1.0),
         );
         assert_eq!(past_lo, 0.5);
-        assert!(past_lo > 0.0 && past_lo < 1.0, "{past_lo}");
     }
 
     /// `phi(a) = (a - 0.05)^2` on `[0, 1]`. The minimizer is inside the
@@ -3248,7 +3246,6 @@ mod tests {
         let slope = |a: f64| 2.0 * (a - 0.05);
         let t = Lbfgs::dedicated_zoom_trial(0.0, f(0.0), slope(0.0), 1.0, f(1.0), slope(1.0));
         assert_eq!(t, 0.5);
-        assert!(t > 0.0 && t < 1.0, "{t}");
     }
 
     /// `phi(a) = (a - 0.95)^2` on `[0, 1]`. The minimizer is inside the
@@ -3259,17 +3256,17 @@ mod tests {
         let slope = |a: f64| 2.0 * (a - 0.95);
         let t = Lbfgs::dedicated_zoom_trial(0.0, f(0.0), slope(0.0), 1.0, f(1.0), slope(1.0));
         assert_eq!(t, 0.5);
-        assert!(t > 0.0 && t < 1.0, "{t}");
     }
 
     /// Equal slopes of size `1e308` overflow both terms of the
-    /// discriminant, which is then NaN. The scaled cubic does not exist,
-    /// so the zoom bisects.
+    /// unscaled discriminant, which is then NaN. The scaled cubic
+    /// has a minimizer near 0.789, inside the open central band.
+    /// `cubic_min` returns `None` because the slope sum overflows
+    /// before that scale is applied, so the zoom bisects.
     #[test]
     fn a_nan_discriminant_bisects() {
         let t = Lbfgs::dedicated_zoom_trial(0.0, 0.0, 1.0e308, 1.0, 0.0, 1.0e308);
         assert_eq!(t, 0.5);
-        assert!(t > 0.0 && t < 1.0, "{t}");
     }
 
     /// Opposite slopes of size `1e200` overflow the slope product, so the
@@ -3279,7 +3276,6 @@ mod tests {
     fn an_infinite_discriminant_bisects() {
         let t = Lbfgs::dedicated_zoom_trial(0.0, 0.0, 1.0e200, 1.0, 0.0, -1.0e200);
         assert_eq!(t, 0.5);
-        assert!(t > 0.0 && t < 1.0, "{t}");
     }
 
     /// `phi(a) = (a - 0.4)^3 + (a - 0.4)^2` on `[0, 1]`. The cubic
@@ -3325,6 +3321,36 @@ mod tests {
         let t = Lbfgs::dedicated_zoom_trial(0.0, f(0.0), d(0.0), 1.0, f(1.0), d(1.0));
         assert!((t - root).abs() < 1e-9, "{t}");
         assert!((t - 0.5).abs() > 1e-3, "fell back to the midpoint: {t}");
+    }
+
+    /// Slopes of size `1e160` overflow the unscaled discriminant. The
+    /// scaled cubic of `0.5 k (a - root)^2` recovers `root`, and a root
+    /// in either end tenth lies outside the open central band, so the
+    /// zoom bisects.
+    #[test]
+    fn a_scaled_cubic_outside_the_central_band_bisects() {
+        let k = 1.0e160;
+        let check = |root: f64| {
+            let f = |a: f64| 0.5 * k * (a - root) * (a - root);
+            let d = |a: f64| k * (a - root);
+            let t = Lbfgs::dedicated_zoom_trial(0.0, f(0.0), d(0.0), 1.0, f(1.0), d(1.0));
+            assert_eq!(t, 0.5, "root {root} gave {t}");
+        };
+        check(0.05);
+        check(0.95);
+    }
+
+    /// A non-finite far slope selects the quadratic through the near
+    /// slope and both values. For `phi(a) = (a - 0.375)^2` on `[0, 1]`
+    /// that minimizer is 0.375, inside the open central band.
+    #[test]
+    fn a_non_finite_far_slope_uses_the_quadratic() {
+        let f = |a: f64| (a - 0.375) * (a - 0.375);
+        let slope = |a: f64| 2.0 * (a - 0.375);
+        for far in [f64::NAN, f64::INFINITY] {
+            let t = Lbfgs::dedicated_zoom_trial(0.0, f(0.0), slope(0.0), 1.0, f(1.0), far);
+            assert_eq!(t, 0.375, "far {far} gave {t}");
+        }
     }
 
     #[test]
