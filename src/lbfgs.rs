@@ -3353,6 +3353,22 @@ mod tests {
         }
     }
 
+    /// A non-finite far slope selects the quadratic. For
+    /// `phi(a) = (a - root)^2` on `[0, 1]` that minimizer is `root`, and a
+    /// root in either end tenth lies outside the open central band, so
+    /// the zoom bisects.
+    #[test]
+    fn a_quadratic_outside_the_central_band_bisects() {
+        for root in [0.05, 0.95] {
+            let f = |a: f64| (a - root) * (a - root);
+            let slope = |a: f64| 2.0 * (a - root);
+            for far in [f64::NAN, f64::INFINITY] {
+                let t = Lbfgs::dedicated_zoom_trial(0.0, f(0.0), slope(0.0), 1.0, f(1.0), far);
+                assert_eq!(t, 0.5, "root {root}, far {far} gave {t}");
+            }
+        }
+    }
+
     #[test]
     fn wolfe_converges_on_rosenbrock() {
         let mut opt = Lbfgs::builder().wolfe().tolerance(1e-8).build();
