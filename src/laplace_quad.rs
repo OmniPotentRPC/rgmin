@@ -707,8 +707,16 @@ pub fn bridge_sampling_log_z(
     let ls1 = s1.ln();
     let ls2 = s2.ln();
 
-    let l1: Vec<f64> = post_log_p.iter().zip(post_log_q).map(|(&lp, &lq)| lp - lq).collect();
-    let l2: Vec<f64> = prop_log_p.iter().zip(prop_log_q).map(|(&lp, &lq)| lp - lq).collect();
+    let l1: Vec<f64> = post_log_p
+        .iter()
+        .zip(post_log_q)
+        .map(|(&lp, &lq)| lp - lq)
+        .collect();
+    let l2: Vec<f64> = prop_log_p
+        .iter()
+        .zip(prop_log_q)
+        .map(|(&lp, &lq)| lp - lq)
+        .collect();
 
     let conv_tol = EPS.powf(0.75);
     let shift = init_log_z;
@@ -923,7 +931,11 @@ where
         let mut h = fd_hess_step(1.0 + e_map.abs()).min(0.25 * dist_edge);
         let h_map = if !(h > interior_margin * span) {
             let h_in = fd_hess_step(span).max(EPS.sqrt());
-            let dir = if e_map - e_lo < e_hi - e_map { 1.0 } else { -1.0 };
+            let dir = if e_map - e_lo < e_hi - e_map {
+                1.0
+            } else {
+                -1.0
+            };
             let l1 = log_target(&[e_map + dir * h_in]);
             let l2 = log_target(&[e_map + 2.0 * dir * h_in]);
             let curv = -((l2 - 2.0 * l1 + l_map) / (h_in * h_in));
@@ -1335,7 +1347,10 @@ where
         // Rue et al. (2009) §6.5 INLA CCD / axial quadrature in eigen-coordinates z
         let (evals, evecs) = jacobi_eigh(&h_sym, d);
         let ev_floor = EPS.powf(0.75);
-        let inv_sqrt_lam: Vec<f64> = evals.iter().map(|&ev| 1.0 / ev.max(ev_floor).sqrt()).collect();
+        let inv_sqrt_lam: Vec<f64> = evals
+            .iter()
+            .map(|&ev| 1.0 / ev.max(ev_floor).sqrt())
+            .collect();
         let eval_z = |z: &[f64]| -> f64 {
             let mut x = mode.to_vec();
             for i in 0..d {
@@ -1385,12 +1400,20 @@ where
             }
             for mask in 0..n_corners {
                 for j in 0..d {
-                    z[j] = if (mask >> j) & 1 == 1 { corner_r } else { -corner_r };
+                    z[j] = if (mask >> j) & 1 == 1 {
+                        corner_r
+                    } else {
+                        -corner_r
+                    };
                 }
                 c_ccd += w_cor * eval_z(&z);
             }
             let log_c_ccd = c_ccd.max(TINY).ln();
-            (DynamicTier::InlaCcd, log_c_ccd, (log_c_ccd - log_c_axial).abs())
+            (
+                DynamicTier::InlaCcd,
+                log_c_ccd,
+                (log_c_ccd - log_c_axial).abs(),
+            )
         } else {
             (DynamicTier::InlaCcd, log_c_axial, f64::INFINITY)
         }
@@ -1410,14 +1433,24 @@ where
         } else {
             f64::NEG_INFINITY
         };
-        raw_log_w.push(if lp.is_finite() { lp - lq } else { f64::NEG_INFINITY });
+        raw_log_w.push(if lp.is_finite() {
+            lp - lq
+        } else {
+            f64::NEG_INFINITY
+        });
     }
     let (smoothed_lw, psis_k_hat, psis_ess) = psis_smooth_log_weights(&raw_log_w);
     let log_z_psis = log_sum_exp(&smoothed_lw) - (k_psis as f64).ln();
     let log_c_psis = log_z_psis - log_z_laplace;
     let r_vals: Vec<f64> = smoothed_lw
         .iter()
-        .map(|&lw| if lw.is_finite() { (lw - log_z_psis).exp() } else { 0.0 })
+        .map(|&lw| {
+            if lw.is_finite() {
+                (lw - log_z_psis).exp()
+            } else {
+                0.0
+            }
+        })
         .collect();
     let r_mean = r_vals.iter().sum::<f64>() / k_psis as f64;
     let r_var = r_vals.iter().map(|&v| (v - r_mean).powi(2)).sum::<f64>() / k_psis as f64;
@@ -1480,7 +1513,10 @@ where
     // Center Bridge proposal at empirical MCMC moments (Gronau et al. 2020)
     let br_loc = &posterior_mean;
     let br_chol_base = cholesky_with_jitter(&emp_cov, d).unwrap_or_else(|| cov_chol.clone());
-    let br_chol: Vec<f64> = br_chol_base.iter().map(|&v| v * opts.proposal_scale).collect();
+    let br_chol: Vec<f64> = br_chol_base
+        .iter()
+        .map(|&v| v * opts.proposal_scale)
+        .collect();
     let n_br = opts.bridge_proposal_samples;
     let mut br_prop_lp = Vec::with_capacity(n_br);
     let mut br_prop_lq = Vec::with_capacity(n_br);
@@ -1623,7 +1659,13 @@ mod tests {
     fn skewed_gamma_and_half_gaussian_match_exact() {
         let exact_gamma = lgamma(4.0);
         let est_g = integrate_laplace_1d(
-            |e| if e > 0.0 { 3.0 * e.ln() - e } else { f64::NEG_INFINITY },
+            |e| {
+                if e > 0.0 {
+                    3.0 * e.ln() - e
+                } else {
+                    f64::NEG_INFINITY
+                }
+            },
             0.0,
             40.0,
             3.0,
@@ -1670,7 +1712,11 @@ mod tests {
         )
         .expect("3D correlated gaussian");
         for i in 0..3 {
-            assert!((est.mode[i] - mu[i]).abs() < 1.0e-5, "mode[{i}]={}", est.mode[i]);
+            assert!(
+                (est.mode[i] - mu[i]).abs() < 1.0e-5,
+                "mode[{i}]={}",
+                est.mode[i]
+            );
         }
         assert!(
             (est.log_z_dynamic - exact).abs() < 0.03,

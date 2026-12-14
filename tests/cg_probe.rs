@@ -1065,7 +1065,11 @@ fn hyperboloid_far_from_the_origin_takes_the_pullback_newton_step() {
     // A second step reuses cached ambient gradient cleanly on the sheet.
     let x1 = x[0];
     solver.step(&obj, &mut x).unwrap();
-    assert!(x[0] < x1 * 0.5, "second step did not advance: {x1} -> {}", x[0]);
+    assert!(
+        x[0] < x1 * 0.5,
+        "second step did not advance: {x1} -> {}",
+        x[0]
+    );
     let sheet = -x[0] * x[0] + x[1] * x[1];
     assert!(
         (sheet + 1.0).abs() < 1e-6,

@@ -13,7 +13,13 @@ fn main() {
     // 1. 1D skewed Gamma(4, 1) density: Z = Γ(4) = 6
     let gamma_exact = 6.0_f64.ln();
     let gamma = integrate_laplace_1d(
-        |x| if x > 0.0 { 3.0 * x.ln() - x } else { f64::NEG_INFINITY },
+        |x| {
+            if x > 0.0 {
+                3.0 * x.ln() - x
+            } else {
+                f64::NEG_INFINITY
+            }
+        },
         0.0,
         40.0,
         3.0,
