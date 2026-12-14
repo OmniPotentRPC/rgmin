@@ -1855,9 +1855,11 @@ impl Lbfgs {
     ///
     /// A finite discriminant keeps the cubic this loop has used, or the
     /// quadratic when the far slope is not finite, and only inside the
-    /// open central eighty percent. A far value that fails the scale test
-    /// is not a model, so the trial is the midpoint. An overflowing
-    /// discriminant uses [`crate::linesearch::cubic_min`] on the same band.
+    /// open central eighty percent. The trial is the midpoint when the
+    /// far value is not finite, or differs from the near value by more
+    /// than a thousand times the near-end scale
+    /// `1 + |f| + |slope| |width|`. An overflowing discriminant uses
+    /// [`crate::linesearch::cubic_min`] on the same band.
     fn dedicated_zoom_trial(
         lo: f64,
         f_lo: f64,
@@ -1924,11 +1926,7 @@ impl Lbfgs {
     /// and `σ`. A trial there that fails it is placed by the sign of its
     /// slope, not by its value, as in their interval update U1 and U2.
     ///
-    /// The zoom takes the midpoint when the far value differs from the near
-    /// value by more than a thousand times the near-end scale
-    /// `1 + |f| + |slope| |width|`. An unscaled cubic discriminant that
-    /// overflows uses the scaled cubic, and only inside the open central
-    /// eighty percent of the bracket.
+    /// Bracketed trials are chosen by [`Self::dedicated_zoom_trial`].
     fn line_search<F>(
         &mut self,
         x: &mut Array1<f64>,
@@ -3209,6 +3207,97 @@ mod tests {
         // phi(a) = (a - 0.3)^2 on [0, 1].
         let t = Lbfgs::dedicated_zoom_trial(0.0, 0.09, -0.6, 1.0, 0.49, 1.4);
         assert!((t - 0.3).abs() < 1e-12, "{t}");
+    }
+
+    /// `phi(a) = (a - 2)^2` and `phi(a) = (a + 1)^2` on `[0, 1]`.
+    /// Each cubic minimizer lies outside the bracket, so the zoom bisects.
+    #[test]
+    fn a_cubic_outside_the_bracket_bisects() {
+        let right = |a: f64| (a - 2.0) * (a - 2.0);
+        let right_slope = |a: f64| 2.0 * (a - 2.0);
+        let past_hi = Lbfgs::dedicated_zoom_trial(
+            0.0,
+            right(0.0),
+            right_slope(0.0),
+            1.0,
+            right(1.0),
+            right_slope(1.0),
+        );
+        assert_eq!(past_hi, 0.5);
+        assert!(past_hi > 0.0 && past_hi < 1.0, "{past_hi}");
+
+        let left = |a: f64| (a + 1.0) * (a + 1.0);
+        let left_slope = |a: f64| 2.0 * (a + 1.0);
+        let past_lo = Lbfgs::dedicated_zoom_trial(
+            0.0,
+            left(0.0),
+            left_slope(0.0),
+            1.0,
+            left(1.0),
+            left_slope(1.0),
+        );
+        assert_eq!(past_lo, 0.5);
+        assert!(past_lo > 0.0 && past_lo < 1.0, "{past_lo}");
+    }
+
+    /// `phi(a) = (a - 0.05)^2` on `[0, 1]`. The minimizer is inside the
+    /// bracket and inside the low end tenth, so the zoom bisects.
+    #[test]
+    fn a_cubic_in_the_low_end_tenth_bisects() {
+        let f = |a: f64| (a - 0.05) * (a - 0.05);
+        let slope = |a: f64| 2.0 * (a - 0.05);
+        let t = Lbfgs::dedicated_zoom_trial(0.0, f(0.0), slope(0.0), 1.0, f(1.0), slope(1.0));
+        assert_eq!(t, 0.5);
+        assert!(t > 0.0 && t < 1.0, "{t}");
+    }
+
+    /// `phi(a) = (a - 0.95)^2` on `[0, 1]`. The minimizer is inside the
+    /// high end tenth, so the zoom bisects.
+    #[test]
+    fn a_cubic_in_the_high_end_tenth_bisects() {
+        let f = |a: f64| (a - 0.95) * (a - 0.95);
+        let slope = |a: f64| 2.0 * (a - 0.95);
+        let t = Lbfgs::dedicated_zoom_trial(0.0, f(0.0), slope(0.0), 1.0, f(1.0), slope(1.0));
+        assert_eq!(t, 0.5);
+        assert!(t > 0.0 && t < 1.0, "{t}");
+    }
+
+    /// Equal slopes of size `1e308` overflow both terms of the
+    /// discriminant, which is then NaN. The scaled cubic does not exist,
+    /// so the zoom bisects.
+    #[test]
+    fn a_nan_discriminant_bisects() {
+        let t = Lbfgs::dedicated_zoom_trial(0.0, 0.0, 1.0e308, 1.0, 0.0, 1.0e308);
+        assert_eq!(t, 0.5);
+        assert!(t > 0.0 && t < 1.0, "{t}");
+    }
+
+    /// Opposite slopes of size `1e200` overflow the slope product, so the
+    /// discriminant is +inf. The scaled cubic does not exist, and the
+    /// zoom bisects.
+    #[test]
+    fn an_infinite_discriminant_bisects() {
+        let t = Lbfgs::dedicated_zoom_trial(0.0, 0.0, 1.0e200, 1.0, 0.0, -1.0e200);
+        assert_eq!(t, 0.5);
+        assert!(t > 0.0 && t < 1.0, "{t}");
+    }
+
+    /// `phi(a) = (a - 0.4)^3 + (a - 0.4)^2` on `[0, 1]`. The cubic
+    /// minimizer lies in the open central band and is kept.
+    #[test]
+    fn an_interior_cubic_minimizer_is_accepted() {
+        let f = |a: f64| {
+            let u = a - 0.4;
+            u * u * u + u * u
+        };
+        let slope = |a: f64| {
+            let u = a - 0.4;
+            3.0 * u * u + 2.0 * u
+        };
+        let t = Lbfgs::dedicated_zoom_trial(0.0, f(0.0), slope(0.0), 1.0, f(1.0), slope(1.0));
+        assert!((t - 0.4).abs() < 1e-12, "{t}");
+        assert!((t - 0.5).abs() > 1e-3, "fell back to the midpoint: {t}");
+        assert!(t > 0.0 && t < 1.0, "{t}");
     }
 
     #[test]
