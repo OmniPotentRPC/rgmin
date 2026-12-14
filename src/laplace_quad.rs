@@ -929,7 +929,8 @@ where
         let span = e_hi - e_lo;
         let dist_edge = (e_map - e_lo).min(e_hi - e_map);
         let mut h = fd_hess_step(1.0 + e_map.abs()).min(0.25 * dist_edge);
-        let h_map = if !(h > interior_margin * span) {
+        let h_map = if h.partial_cmp(&(interior_margin * span)) != Some(std::cmp::Ordering::Greater)
+        {
             let h_in = fd_hess_step(span).max(EPS.sqrt());
             let dir = if e_map - e_lo < e_hi - e_map {
                 1.0
@@ -1156,7 +1157,7 @@ where
                 t_max = t_max.min(hi_t);
             }
         }
-        if !(t_min < t_max) {
+        if t_min.partial_cmp(&t_max) != Some(std::cmp::Ordering::Less) {
             if step >= n_burnin {
                 out.push((x.clone(), lx));
             }
@@ -1284,7 +1285,7 @@ where
             for seg in breaks.windows(2) {
                 let ea = seg[0];
                 let eb = seg[1];
-                if !(eb > ea) {
+                if eb.partial_cmp(&ea) != Some(std::cmp::Ordering::Greater) {
                     continue;
                 }
                 let in_core = ea >= core_lo - dedup_tol && eb <= core_hi + dedup_tol;
@@ -1303,7 +1304,7 @@ where
                     let ub = ((eb - e_map) / sigma).atan();
                     let half_u = 0.5 * (ub - ua);
                     let mid_u = 0.5 * (ua + ub);
-                    if !(half_u > EPS) {
+                    if half_u.partial_cmp(&EPS) != Some(std::cmp::Ordering::Greater) {
                         continue;
                     }
                     for (&xi, &w) in gl.nodes.iter().zip(&gl.weights) {
@@ -1545,15 +1546,21 @@ where
         bridge_sampling_log_z(&post_lp, &post_lq, &br_prop_lp, &br_prop_lq, init_lz);
     let log_c_bridge = log_z_bridge - log_z_laplace;
 
-    // Adaptive tier gate
-    let (tier, log_c_dynamic) = if d == 1 && deterministic_gap < opts.quad_refinement_tol {
-        (tier1_kind, log_c_deterministic)
-    } else if d > 1
-        && deterministic_gap < opts.quad_refinement_tol
-        && psis_k_hat <= opts.k_hat_threshold
-        && (log_c_deterministic - log_c_bridge).abs()
-            <= opts.bridge_agreement_sigmas * bridge_rrmse.max(opts.quad_refinement_tol)
-    {
+    // Adaptive tier gate. Both dimension rules return the deterministic
+    // correction: d = 1 on the quadrature gap alone, d > 1 only when the
+    // PSIS tail and the bridge also agree.
+    let gap_ok = deterministic_gap < opts.quad_refinement_tol;
+    let accept_deterministic = if d == 1 {
+        gap_ok
+    } else if d > 1 {
+        gap_ok
+            && psis_k_hat <= opts.k_hat_threshold
+            && (log_c_deterministic - log_c_bridge).abs()
+                <= opts.bridge_agreement_sigmas * bridge_rrmse.max(opts.quad_refinement_tol)
+    } else {
+        false
+    };
+    let (tier, log_c_dynamic) = if accept_deterministic {
         (tier1_kind, log_c_deterministic)
     } else if psis_k_hat <= opts.k_hat_threshold && psis_mc_se < bridge_rrmse {
         (DynamicTier::PsisLaplace, log_c_psis)
