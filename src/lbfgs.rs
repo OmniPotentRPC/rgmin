@@ -1851,6 +1851,61 @@ impl Lbfgs {
         self.ftol > 0.0 && f_old - f_new <= self.ftol * f_old.abs().max(f_new.abs()).max(1.0)
     }
 
+    /// Next trial inside a bracketed Wolfe zoom.
+    ///
+    /// A finite discriminant keeps the cubic this loop has used, or the
+    /// quadratic when the far slope is not finite, and only inside the
+    /// open central eighty percent. A far value that fails the scale test
+    /// is not a model, so the trial is the midpoint. An overflowing
+    /// discriminant uses [`crate::linesearch::cubic_min`] on the same band.
+    fn dedicated_zoom_trial(
+        lo: f64,
+        f_lo: f64,
+        slope_lo: f64,
+        hi: f64,
+        f_hi: f64,
+        slope_hi: f64,
+    ) -> f64 {
+        let width = hi - lo;
+        let mut trial = lo + 0.5 * width;
+        let scale = 1.0 + f_lo.abs() + slope_lo.abs() * width.abs();
+        let model_holds = f_hi.is_finite() && (f_hi - f_lo).abs() <= 1e3 * scale;
+        if !model_holds {
+            return trial;
+        }
+        if slope_hi.is_finite() {
+            let d1 = slope_lo + slope_hi - 3.0 * (f_lo - f_hi) / (lo - hi);
+            let disc = d1 * d1 - slope_lo * slope_hi;
+            if disc.is_finite() {
+                if disc >= 0.0 && (lo - hi).abs() > 1e-16 {
+                    let d2 = (hi - lo).signum() * disc.sqrt();
+                    let denom = slope_hi - slope_lo + 2.0 * d2;
+                    if denom.abs() > 1e-16 {
+                        let q = hi - (hi - lo) * (slope_hi + d2 - d1) / denom;
+                        if (q - lo) / width > 0.1 && (q - lo) / width < 0.9 {
+                            trial = q;
+                        }
+                    }
+                }
+            } else if let Some(q) =
+                crate::linesearch::cubic_min(lo, f_lo, slope_lo, hi, f_hi, slope_hi)
+            {
+                if (q - lo) / width > 0.1 && (q - lo) / width < 0.9 {
+                    trial = q;
+                }
+            }
+        } else {
+            let denom = 2.0 * (f_hi - f_lo - slope_lo * width);
+            if denom.abs() > 1e-16 {
+                let q = lo - slope_lo * width * width / denom;
+                if (q - lo) / width > 0.1 && (q - lo) / width < 0.9 {
+                    trial = q;
+                }
+            }
+        }
+        trial
+    }
+
     /// Strong Wolfe line search by bracketing then cubic-interpolated zoom.
     ///
     /// Nocedal and Wright algorithms 3.5 and 3.6. Returns its typed outcome
@@ -1868,6 +1923,12 @@ impl Lbfgs {
     /// stop T2 of Hager and Zhang 2005, with `c1` and `c2` for their `δ`
     /// and `σ`. A trial there that fails it is placed by the sign of its
     /// slope, not by its value, as in their interval update U1 and U2.
+    ///
+    /// The zoom takes the midpoint when the far value differs from the near
+    /// value by more than a thousand times the near-end scale
+    /// `1 + |f| + |slope| |width|`. An unscaled cubic discriminant that
+    /// overflows uses the scaled cubic, and only inside the open central
+    /// eighty percent of the bracket.
     fn line_search<F>(
         &mut self,
         x: &mut Array1<f64>,
@@ -1980,39 +2041,7 @@ impl Lbfgs {
             if crate::linesearch::bracket_rounding_blocked(lo, hi) {
                 return self.rounding_stop(x, f, g, d, best_armijo, evals);
             }
-            let width = hi - lo;
-            let mut trial = lo + 0.5 * width;
-            // Cubic Hermite minimizer over the bracket (Nocedal-Wright
-            // eq. 3.59), possible because both ends carry their slopes:
-            // the slope at hi is information an evaluation already paid
-            // for, and discarding it forced a quadratic model that the
-            // doc nevertheless called cubic. More-Thuente's dcstep is
-            // the reference for the guards: the discriminant clamps at
-            // zero, a degenerate denominator falls back, and every
-            // candidate is confined to the bracket interior so a wild
-            // extrapolation costs a bisection, never a divergence.
-            if slope_hi.is_finite() {
-                let d1 = slope_lo + slope_hi - 3.0 * (f_lo - f_hi) / (lo - hi);
-                let disc = d1 * d1 - slope_lo * slope_hi;
-                if disc >= 0.0 && (lo - hi).abs() > 1e-16 {
-                    let d2 = (hi - lo).signum() * disc.sqrt();
-                    let denom = slope_hi - slope_lo + 2.0 * d2;
-                    if denom.abs() > 1e-16 {
-                        let q = hi - (hi - lo) * (slope_hi + d2 - d1) / denom;
-                        if (q - lo) / width > 0.1 && (q - lo) / width < 0.9 {
-                            trial = q;
-                        }
-                    }
-                }
-            } else {
-                let denom = 2.0 * (f_hi - f_lo - slope_lo * width);
-                if denom.abs() > 1e-16 {
-                    let q = lo - slope_lo * width * width / denom;
-                    if (q - lo) / width > 0.1 && (q - lo) / width < 0.9 {
-                        trial = q;
-                    }
-                }
-            }
+            let trial = Self::dedicated_zoom_trial(lo, f_lo, slope_lo, hi, f_hi, slope_hi);
             let (ft, gt) = match probe(trial, fg, &mut evals, &mut scratch) {
                 Some(v) => v,
                 None => return WolfeStep::Failed { evals },
@@ -3173,6 +3202,75 @@ mod tests {
             }
         );
         assert_eq!(Lbfgs::builder().wolfe().build().step, LbfgsStep::Wolfe);
+    }
+
+    #[test]
+    fn a_quadratic_bracket_keeps_the_cubic_minimizer() {
+        // phi(a) = (a - 0.3)^2 on [0, 1].
+        let t = Lbfgs::dedicated_zoom_trial(0.0, 0.09, -0.6, 1.0, 0.49, 1.4);
+        assert!((t - 0.3).abs() < 1e-12, "{t}");
+    }
+
+    #[test]
+    fn a_cubic_outside_the_central_band_stays_at_the_midpoint() {
+        let t = Lbfgs::dedicated_zoom_trial(1.0, 10.0, -0.2, 3.0, 0.5, 0.1);
+        assert_eq!(t, 2.0);
+    }
+
+    /// The far value is many orders above the near end, and the unscaled
+    /// cubic still lands inside the central band. The zoom takes the midpoint.
+    #[test]
+    fn an_incommensurate_far_value_zooms_to_the_midpoint() {
+        let t = Lbfgs::dedicated_zoom_trial(0.0, -24.6, -5.0e3, 1.0, 1.0e7, 1.0e8);
+        assert_eq!(t, 0.5);
+    }
+
+    /// Slopes of size 1e160 make `d1 * d1` overflow. The scaled cubic
+    /// recovers the minimizer of `0.5 k (a - 0.35)^2`.
+    #[test]
+    fn an_overflowing_discriminant_uses_the_scaled_cubic() {
+        let k = 1.0e160;
+        let root = 0.35;
+        let f = |a: f64| 0.5 * k * (a - root) * (a - root);
+        let d = |a: f64| k * (a - root);
+        let t = Lbfgs::dedicated_zoom_trial(0.0, f(0.0), d(0.0), 1.0, f(1.0), d(1.0));
+        assert!((t - root).abs() < 1e-9, "{t}");
+        assert!((t - 0.5).abs() > 1e-3, "fell back to the midpoint: {t}");
+    }
+
+    #[test]
+    fn wolfe_converges_on_rosenbrock() {
+        let mut opt = Lbfgs::builder().wolfe().tolerance(1e-8).build();
+        let fg = |x: ArrayView1<f64>| {
+            let a = 1.0 - x[0];
+            let b = x[1] - x[0] * x[0];
+            let f = a * a + 100.0 * b * b;
+            let g = array![-2.0 * a - 400.0 * x[0] * b, 200.0 * b];
+            Some((f, g))
+        };
+        let (f, x, evals) = opt.minimize(array![-1.2, 1.0].view(), 80, fg);
+        assert!(f < 1e-14, "f {f} x {x:?} evals {evals}");
+        assert!(
+            (x[0] - 1.0).abs() < 1e-6 && (x[1] - 1.0).abs() < 1e-6,
+            "{x:?}"
+        );
+        assert!(evals < 80, "evals {evals}");
+    }
+
+    /// `exp(x) + (x - 1)^2` is steep at the start and smooth at the minimum.
+    #[test]
+    fn wolfe_converges_on_a_steep_exponential() {
+        let mut opt = Lbfgs::builder().wolfe().tolerance(1e-8).build();
+        let fg = |x: ArrayView1<f64>| {
+            let z = x[0];
+            let f = z.exp() + (z - 1.0) * (z - 1.0);
+            let g = array![z.exp() + 2.0 * (z - 1.0)];
+            Some((f, g))
+        };
+        let (f, x, evals) = opt.minimize(array![4.0].view(), 40, fg);
+        let g = x[0].exp() + 2.0 * (x[0] - 1.0);
+        assert!(g.abs() < 1e-6, "x {x:?} f {f} g {g} evals {evals}");
+        assert!(f.is_finite() && evals < 40, "f {f} evals {evals}");
     }
 }
 
