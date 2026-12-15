@@ -1855,11 +1855,14 @@ impl Lbfgs {
     ///
     /// A finite discriminant keeps the cubic this loop has used, or the
     /// quadratic when the far slope is not finite, and only inside the
-    /// open central eighty percent. The trial is the midpoint when the
-    /// far value is not finite, or differs from the near value by more
-    /// than a thousand times the near-end scale
-    /// `1 + |f| + |slope| |width|`. An overflowing discriminant uses
-    /// [`crate::linesearch::cubic_min`] on the same band.
+    /// open central eighty percent. The quadratic denominator has to
+    /// exceed `1e-16` times the largest of `|f|` at either end and
+    /// `|slope| |width|`, which tracks a rescaling of the objective or
+    /// the bracket. The trial is the midpoint when the far value is not
+    /// finite, or differs from the near value by more than a thousand
+    /// times the near-end scale `1 + |f| + |slope| |width|`. An
+    /// overflowing discriminant uses [`crate::linesearch::cubic_min`] on
+    /// the same band.
     fn dedicated_zoom_trial(
         lo: f64,
         f_lo: f64,
@@ -1897,8 +1900,10 @@ impl Lbfgs {
                 trial = q;
             }
         } else {
-            let denom = 2.0 * (f_hi - f_lo - slope_lo * width);
-            if denom.abs() > 1e-16 {
+            let span = slope_lo * width;
+            let denom = 2.0 * (f_hi - f_lo - span);
+            let level = f_hi.abs().max(f_lo.abs()).max(span.abs());
+            if denom.abs() > 1e-16 * level {
                 let q = lo - slope_lo * width * width / denom;
                 if (q - lo) / width > 0.1 && (q - lo) / width < 0.9 {
                     trial = q;
@@ -3366,6 +3371,43 @@ mod tests {
                 let t = Lbfgs::dedicated_zoom_trial(0.0, f(0.0), slope(0.0), 1.0, f(1.0), far);
                 assert_eq!(t, 0.5, "root {root}, far {far} gave {t}");
             }
+        }
+    }
+
+    /// `phi(a) = c (a - 0.375)^2` on `[0, 1]`. A non-finite far slope
+    /// selects the quadratic, and that minimizer stays `0.375` when the
+    /// objective is multiplied by `1e-20` or by `1e20`. The same shape
+    /// on a bracket of width `1e-12` keeps the fraction `0.375`.
+    #[test]
+    fn a_rescaled_quadratic_keeps_its_minimizer() {
+        let root = 0.375;
+        for c in [1e-20, 1.0, 1e20] {
+            let f = |a: f64| c * (a - root) * (a - root);
+            let slope = |a: f64| c * 2.0 * (a - root);
+            for far in [f64::NAN, f64::INFINITY] {
+                let t = Lbfgs::dedicated_zoom_trial(0.0, f(0.0), slope(0.0), 1.0, f(1.0), far);
+                assert!((t - root).abs() < 1e-12, "c {c} far {far} gave {t}");
+                assert!(
+                    (t - 0.5).abs() > 1e-3,
+                    "c {c} far {far} fell back to the midpoint: {t}"
+                );
+            }
+        }
+
+        let width = 1e-12;
+        let root_a = root * width;
+        let f = |a: f64| (a - root_a) * (a - root_a);
+        let slope = |a: f64| 2.0 * (a - root_a);
+        for far in [f64::NAN, f64::INFINITY] {
+            let t = Lbfgs::dedicated_zoom_trial(0.0, f(0.0), slope(0.0), width, f(width), far);
+            assert!(
+                (t - root_a).abs() <= 1e-9 * width,
+                "width {width} far {far} gave {t}"
+            );
+            assert!(
+                (t - 0.5 * width).abs() > 1e-3 * width,
+                "width {width} far {far} fell back to the midpoint: {t}"
+            );
         }
     }
 
