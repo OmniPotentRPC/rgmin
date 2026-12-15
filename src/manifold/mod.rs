@@ -208,7 +208,7 @@ mod constant;
 mod euclidean;
 mod euclidean_complex;
 mod grassmann;
-mod hyperbolic;
+pub(crate) mod hyperbolic;
 mod multinomial;
 mod multinomial_ds;
 mod multinomial_sym;

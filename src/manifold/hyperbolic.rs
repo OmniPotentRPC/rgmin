@@ -32,9 +32,12 @@
 //! Every other same-length infinite tangent stays NaN.
 //! An infinite base coordinate with an infinite tangent returns NaN.
 //! A point whose squares fit keeps its spatial tail unless the spatial
-//! norm's next square overflows, and then the tail moves down one ulp.
+//! norm's next square overflows, and then the tail moves down by the
+//! smallest scale step that lowers the norm.
 //! A zero step on `[1e10, 1.3407807929942596e154]` returns
 //! `[1.3407807929942596e154, 1.3407807929942594e154]`.
+//! One downward ulp of scale can leave a seven-component norm unchanged.
+//! The smallest later step that lowers the norm passes the guard.
 //! A spacelike input is lifted onto the sheet.
 //! A lower-sheet input below the cliff is time-reflected.
 //! Past the cliff, a finite negative time whose square fits moves to
@@ -417,7 +420,8 @@ fn with_time(y: &Array1<f64>, time: f64) -> Array1<f64> {
 /// sheet guard. A wider gap only grows the residual.
 fn nudge_time_up(y: &Array1<f64>, spatial: f64) -> Option<Array1<f64>> {
     let next = spatial.next_up();
-    if !next.is_finite() || !(next * next).is_finite() {
+    // A non-finite next has a non-finite square, so this test covers it.
+    if !(next * next).is_finite() {
         return None;
     }
     let candidate = with_time(y, next);
@@ -428,19 +432,27 @@ fn nudge_time_up(y: &Array1<f64>, spatial: f64) -> Option<Array1<f64>> {
     }
 }
 
-/// One downward ulp of scale on the spatial tail.
+/// Downward scale steps until the spatial norm drops.
 ///
-/// Used when raising time would overflow the square. The walk stops when
-/// the tail does not move, or when the first strictly timelike candidate
-/// misses the guard. The residual grows as the tail shrinks, so a later
-/// ulp is not a better sheet point.
+/// Used when raising time would overflow the square.
+/// One step is a relative drop of `2^-53`.
+/// The norm rounds `n` ratios, `n` fused squares, a square root, and
+/// the final multiply, a few `n` ulps at this magnitude.
+/// `4 n` steps cover a tail of length `n`.
+/// A binade edge can hide the first ulp.
+/// A step that does not lower the norm is skipped.
+/// The first strictly timelike candidate is returned when it passes the
+/// guard, and the walk stops with `None` when it misses.
+/// The residual grows as the tail shrinks, so a later ulp is not a
+/// better sheet point.
 fn nudge_space_down(y: &Array1<f64>, time: f64) -> Option<Array1<f64>> {
     if !(time.is_finite() && (time * time).is_finite() && time > 0.0) {
         return None;
     }
     let mut scale = 1.0_f64;
     let mut previous = spatial_norm(y.slice(s![1..]));
-    loop {
+    let steps = 4 * y.len().saturating_sub(1).max(1);
+    for _ in 0..steps {
         let next = scale.next_down();
         if !(next.is_finite() && next > 0.0) {
             return None;
@@ -455,17 +467,16 @@ fn nudge_space_down(y: &Array1<f64>, time: f64) -> Option<Array1<f64>> {
         }
         let spatial = spatial_norm(candidate.slice(s![1..]));
         if spatial >= previous {
-            return None;
+            scale = next;
+            continue;
         }
         if time > spatial {
-            if passes_sheet_guard(&candidate) {
-                return Some(candidate);
-            }
-            return None;
+            return passes_sheet_guard(&candidate).then_some(candidate);
         }
         previous = spatial;
         scale = next;
     }
+    None
 }
 
 /// Sheet point with this spatial tail.
@@ -1416,6 +1427,170 @@ mod tests {
             assert_eq!(y[0].to_bits(), space.to_bits(), "time {time}");
             assert_eq!(y[1].to_bits(), space.next_down().to_bits(), "tail {time}");
             assert!(passes_sheet_guard(&y), "guard {time} {y:?}");
+        }
+    }
+
+    fn square_limit_norm() -> f64 {
+        let limit = 1.3407807929942596e154_f64;
+        assert!((limit * limit).is_finite());
+        assert!(!(limit.next_up() * limit.next_up()).is_finite());
+        limit
+    }
+
+    /// Scale `weights` onto the square-limit norm, nudging the largest
+    /// entry by ulps when the first scale misses those bits.
+    fn place_on_square_limit(weights: &[f64]) -> Option<Vec<f64>> {
+        let limit = square_limit_norm();
+        let base = spatial_norm(ArrayView1::from(weights));
+        if !(base.is_finite() && base > 0.0) {
+            return None;
+        }
+        let mut tail: Vec<f64> = weights
+            .iter()
+            .map(|weight| weight * (limit / base))
+            .collect();
+        let mut index = 0usize;
+        let mut mag = 0.0_f64;
+        for (i, component) in tail.iter().enumerate() {
+            if component.abs() > mag {
+                mag = component.abs();
+                index = i;
+            }
+        }
+        let sign = if tail[index] < 0.0 { -1.0 } else { 1.0 };
+        for _ in 0..256 {
+            let norm = spatial_norm(ArrayView1::from(&tail));
+            if norm.to_bits() == limit.to_bits() {
+                return Some(tail);
+            }
+            if !norm.is_finite() {
+                return None;
+            }
+            let next = if norm < limit {
+                tail[index].abs().next_up()
+            } else {
+                tail[index].abs().next_down()
+            };
+            if !next.is_finite() || next == 0.0 || next == tail[index].abs() {
+                return None;
+            }
+            tail[index] = sign * next;
+        }
+        None
+    }
+
+    fn assert_square_limit_sheet(tail: &[f64]) {
+        let limit = square_limit_norm();
+        assert_eq!(
+            spatial_norm(ArrayView1::from(tail)).to_bits(),
+            limit.to_bits()
+        );
+        let mut point = Array1::zeros(tail.len() + 1);
+        point[0] = 1.0;
+        for (i, component) in tail.iter().enumerate() {
+            point[i + 1] = *component;
+        }
+        assert!(
+            component_squares_fit(&point),
+            "squares do not fit, len {}",
+            tail.len()
+        );
+        let y = zero_retract(&point);
+        assert!(!is_sheet_origin(&y), "origin len {} -> {y:?}", tail.len());
+        assert!(passes_sheet_guard(&y), "guard len {} {y:?}", tail.len());
+        assert_eq!(
+            bits(&zero_retract(&y)),
+            bits(&y),
+            "moved len {}",
+            tail.len()
+        );
+    }
+
+    #[test]
+    fn seven_component_square_limit_tail_does_not_collapse() {
+        // Ten ulps above 2^511, five copies of 1.5 * 2^510, and one
+        // component that lands the norm on the square-limit float.
+        // An equal tail cannot: c * sqrt(7) skips that float.
+        // One downward ulp of scale leaves the computed norm unchanged.
+        // The next ulp lowers it and passes the guard.
+        let mut max = 2.0_f64.powi(511);
+        for _ in 0..10 {
+            max = max.next_up();
+        }
+        let anchor = 1.5_f64 * 2.0_f64.powi(510);
+        let free = f64::from_bits(0x5fcb_b67a_e858_4c3f);
+        let tail = [max, anchor, anchor, anchor, anchor, anchor, free];
+        let limit = square_limit_norm();
+        assert_eq!(
+            spatial_norm(ArrayView1::from(&tail)).to_bits(),
+            limit.to_bits()
+        );
+        let once: Vec<f64> = tail
+            .iter()
+            .map(|component| component * 1.0_f64.next_down())
+            .collect();
+        assert!(
+            spatial_norm(ArrayView1::from(&once)) >= limit,
+            "one scale ulp already lowers the norm"
+        );
+        let mut scale = 1.0_f64;
+        let mut lowered = once;
+        for _ in 0..8 {
+            scale = scale.next_down();
+            let trial: Vec<f64> = tail.iter().map(|component| component * scale).collect();
+            if spatial_norm(ArrayView1::from(&trial)) < limit {
+                lowered = trial;
+                break;
+            }
+        }
+        assert!(
+            spatial_norm(ArrayView1::from(&lowered)) < limit,
+            "norm never dropped"
+        );
+        let mut point = Array1::zeros(tail.len() + 1);
+        point[0] = 1.0;
+        for (i, component) in tail.iter().enumerate() {
+            point[i + 1] = *component;
+        }
+        assert!(component_squares_fit(&point));
+        let y = zero_retract(&point);
+        assert!(!is_sheet_origin(&y), "{y:?}");
+        assert!(passes_sheet_guard(&y), "{y:?}");
+        assert_eq!(y[0].to_bits(), limit.to_bits());
+        for (i, component) in lowered.iter().enumerate() {
+            assert_eq!(y[i + 1].to_bits(), component.to_bits(), "component {i}");
+        }
+        assert_eq!(bits(&zero_retract(&y)), bits(&y));
+    }
+
+    #[test]
+    fn square_limit_tails_through_length_16_stay_on_the_sheet() {
+        for n in 1..=16 {
+            let equal = vec![1.0_f64; n];
+            let mut ramp = Vec::with_capacity(n);
+            let mut tiny = Vec::with_capacity(n);
+            for i in 0..n {
+                let sign = if i % 2 == 0 { 1.0 } else { -1.0 };
+                ramp.push(sign * (i as f64 + 1.0));
+                tiny.push(if i == 0 { 1.0 } else { 1.0e-6 });
+            }
+            let mut checked = 0u32;
+            for weights in [equal, ramp, tiny] {
+                let Some(tail) = place_on_square_limit(&weights) else {
+                    continue;
+                };
+                let mut point = Array1::zeros(tail.len() + 1);
+                point[0] = 1.0;
+                for (i, component) in tail.iter().enumerate() {
+                    point[i + 1] = *component;
+                }
+                if !component_squares_fit(&point) {
+                    continue;
+                }
+                assert_square_limit_sheet(&tail);
+                checked += 1;
+            }
+            assert!(checked >= 1, "no square-limit tail of length {n}");
         }
     }
 

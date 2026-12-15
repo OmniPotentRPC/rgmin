@@ -293,7 +293,8 @@ fn project_search_direction(manifold: &ManifoldKind, x: &Array1<f64>, dir: &mut 
 /// not lose the slope to cancellation, and the `h^2` and `h^4` terms
 /// cancel.
 ///
-/// Retract applies the sheet map from the hyperboloid module docs.
+/// Retract applies the sheet map from the
+/// [hyperboloid module docs](crate::manifold::hyperbolic).
 /// The velocity is the derivative of the exponential image,
 /// `n sinh(n t) x + cosh(n t) u`, with `n` the metric norm of `u`.
 /// The probe reads the gradient on that image, so the slope and the
@@ -337,7 +338,8 @@ fn retraction_velocity(
 ///
 /// The function returns the unscaled image
 /// `x * cosh(s) + unit * (sinh(s) / n)` and does not sheet-map it.
-/// Retract applies the sheet map from the hyperboloid module docs.
+/// Retract applies the sheet map from the
+/// [hyperboloid module docs](crate::manifold::hyperbolic).
 /// The secant reads the unscaled image, so the gradient and the velocity
 /// belong to the same parameter.
 fn hyperbolic_exponential(x: &Array1<f64>, unit: &Array1<f64>, t: f64) -> Option<Array1<f64>> {

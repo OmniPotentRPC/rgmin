@@ -21,9 +21,12 @@ Every other same-length infinite tangent stays NaN.
 An infinite base coordinate with an infinite tangent returns NaN.
 An equal pair on the cone is lifted onto the sheet.
 A point whose squares fit keeps its spatial tail unless the spatial
-norm's next square overflows, and then the tail moves down one ulp.
+norm's next square overflows, and then the tail moves down by the
+smallest scale step that lowers the norm.
 A zero step on `[1e10, 1.3407807929942596e154]` returns
 `[1.3407807929942596e154, 1.3407807929942594e154]`.
+One downward ulp of scale can leave a seven-component norm unchanged.
+The smallest later step that lowers the norm passes the guard.
 A spacelike input is lifted onto the sheet.
 A lower-sheet input below the cliff is time-reflected.
 Past the cliff, a finite negative time whose square fits moves to
