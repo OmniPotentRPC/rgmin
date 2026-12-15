@@ -1859,11 +1859,12 @@ impl Lbfgs {
     /// exceed `1e-16` times the largest of `|f|` at either end and
     /// `|slope| |width|`, which tracks a rescaling of the objective or
     /// the bracket. The cubic denominator has to exceed `1e-16` times
-    /// the largest of the two slopes and `|d2|`, which tracks a
-    /// rescaling of the objective. The trial is the midpoint when the
-    /// far value is not finite, or differs from the near value by more
-    /// than a thousand times the near-end scale
-    /// `1 + |f| + |slope| |width|`. An overflowing discriminant uses
+    /// the largest of `|slope|` at either end and `|d2|`, which also
+    /// tracks both rescalings. The trial is the midpoint when the far
+    /// value is not finite, or differs from the near value by more than
+    /// a thousand times the near-end scale `1 + |f| + |slope| |width|`.
+    /// A discriminant that overflows, or whose terms are all below
+    /// `1e-140` and could underflow, uses
     /// [`crate::linesearch::cubic_min`] on the same band.
     fn dedicated_zoom_trial(
         lo: f64,
@@ -1883,7 +1884,10 @@ impl Lbfgs {
         if slope_hi.is_finite() {
             let d1 = slope_lo + slope_hi - 3.0 * (f_lo - f_hi) / (lo - hi);
             let disc = d1 * d1 - slope_lo * slope_hi;
-            if disc.is_finite() {
+            // Below 1e-140 the products in `disc` can underflow and lose
+            // more than rounding against the largest term.
+            let terms = d1.abs().max(slope_lo.abs()).max(slope_hi.abs());
+            if disc.is_finite() && terms > 1e-140 {
                 if disc >= 0.0 && (lo - hi).abs() > 1e-16 {
                     let d2 = (hi - lo).signum() * disc.sqrt();
                     let denom = slope_hi - slope_lo + 2.0 * d2;
@@ -3467,6 +3471,28 @@ mod tests {
                 (t - 0.5 * width).abs() > 1e-3 * width,
                 "width {width} far {far} fell back to the midpoint: {t}"
             );
+        }
+    }
+
+    /// `phi(a) = c (a / w - 0.375)^2` on `[0, w]` and on `[w, 0]`. A
+    /// wide bracket shrinks the slopes the way a small `c` does. Past
+    /// `1e-154` the products in the discriminant underflow, and that
+    /// cubic still lands on the fraction `0.375`.
+    #[test]
+    fn a_tiny_or_wide_cubic_keeps_its_minimizer() {
+        let root = 0.375;
+        for (c, w) in [(1.0, 1e20), (1e-300, 1.0), (1.0, 1e200), (1e-100, 1e100)] {
+            let f = |a: f64| c * (a / w - root) * (a / w - root);
+            let slope = |a: f64| c * 2.0 * (a / w - root) / w;
+            let ahead = Lbfgs::dedicated_zoom_trial(0.0, f(0.0), slope(0.0), w, f(w), slope(w));
+            let back = Lbfgs::dedicated_zoom_trial(w, f(w), slope(w), 0.0, f(0.0), slope(0.0));
+            for t in [ahead, back] {
+                assert!(
+                    (t / w - root).abs() < 1e-12,
+                    "c {c:e} width {w:e} gave the fraction {}",
+                    t / w
+                );
+            }
         }
     }
 
