@@ -37,12 +37,21 @@
 //! `[1.3407807929942596e154, 1.3407807929942594e154]`.
 //! A spacelike input is lifted onto the sheet.
 //! A lower-sheet input below the cliff is time-reflected.
-//! At s = 2^26, negative lower-sheet gaps of 2 through 8 ulps nudge to
+//! Past the cliff, a finite negative time whose square fits moves to
+//! `next_up` of the spatial norm when that candidate has a finite square
+//! and passes the sheet guard. The spatial tail stays put.
+//! The size of that negative gap does not change the landing time.
+//! At s = 2^26 on a length-2 axis, the one-ulp candidate passes the guard,
+//! so every finite negative time whose square fits lands on
 //! `[next_up(s), s]`.
-//! Positive gaps of 1 through 8 ulps are kept unchanged.
+//! Positive gaps of 1 through 8 ulps on that axis are kept unchanged.
 //! `retract([67108864.0000000447034836, 67108864], 0)` returns its input.
-//! Nudging of positive gaps starts at 9 ulps.
+//! On that axis, nudging of positive gaps starts at 9 ulps.
 //! A positive gap of 9 ulps lands on `[next_up(s), s]`.
+//! A shared norm at that radius uses the same `8 n \varepsilon` bound.
+//! A length-3 tail keeps positive gaps of 1 through 12 ulps.
+//! A positive gap of 13 ulps lands on `next_up` of the norm, and a finite
+//! negative time on that tail lands there too.
 //! The tangent length cancels the two largest squares, and the public norm
 //! uses that length.
 //! A NaN in a same-length base point or tangent stays NaN.
@@ -400,27 +409,22 @@ fn with_time(y: &Array1<f64>, time: f64) -> Array1<f64> {
     z
 }
 
-/// One upward ulp of time, repeated only while the tail is not yet
-/// strictly below that time.
+/// One upward ulp of the spatial norm. The spatial tail stays put.
 ///
-/// The relative residual grows with the gap, so the first strictly
-/// timelike candidate is the one the guard can accept. The spatial tail
-/// stays put. There is no fixed ulp budget.
+/// Time starts at the norm, so `next_up` is already strictly above the
+/// tail. A second step would see the same tail and the same comparison.
+/// The square of that time has to fit, and the point has to pass the
+/// sheet guard. A wider gap only grows the residual.
 fn nudge_time_up(y: &Array1<f64>, spatial: f64) -> Option<Array1<f64>> {
-    let mut time = spatial;
-    loop {
-        let next = time.next_up();
-        if !next.is_finite() || !(next * next).is_finite() {
-            return None;
-        }
-        let candidate = with_time(y, next);
-        if next > spatial_norm(candidate.slice(s![1..])) {
-            if passes_sheet_guard(&candidate) {
-                return Some(candidate);
-            }
-            return None;
-        }
-        time = next;
+    let next = spatial.next_up();
+    if !next.is_finite() || !(next * next).is_finite() {
+        return None;
+    }
+    let candidate = with_time(y, next);
+    if passes_sheet_guard(&candidate) {
+        Some(candidate)
+    } else {
+        None
     }
 }
 
@@ -1364,9 +1368,10 @@ mod tests {
         assert!(tail[0] > tail[1]);
         assert_idempotent_sheet(&tail);
 
-        // At 2^26, negative gaps of 2 through 8 ulps nudge to one ulp.
-        // Positive gaps of 1 through 8 ulps stay. The positive nudge
-        // starts at 9 ulps. The printed 3-ulp time is the kept example.
+        // At 2^26 every finite negative time whose square fits nudges to
+        // one ulp, including a 1 ulp gap. Positive gaps of 1 through 8
+        // ulps stay. The positive nudge starts at 9 ulps. The printed
+        // 3-ulp time is the kept example.
         let s = (1_u64 << 26) as f64;
         let next = s.next_up();
         let mut above = s;
@@ -1379,11 +1384,14 @@ mod tests {
             } else {
                 assert_eq!(positive[0].to_bits(), next.to_bits(), "positive gap {gap}");
             }
-            if (2..=8).contains(&gap) {
-                let negative = zero_retract(&array![-above, s]);
-                assert_eq!(negative[0].to_bits(), next.to_bits(), "negative gap {gap}");
-                assert_eq!(negative[1].to_bits(), s.to_bits(), "negative gap {gap}");
-            }
+            let negative = zero_retract(&array![-above, s]);
+            assert_eq!(negative[0].to_bits(), next.to_bits(), "negative gap {gap}");
+            assert_eq!(negative[1].to_bits(), s.to_bits(), "negative gap {gap}");
+        }
+        for time in [-s, -1.0, -1.0e10, -1.0e154] {
+            let negative = zero_retract(&array![time, s]);
+            assert_eq!(negative[0].to_bits(), next.to_bits(), "{time}");
+            assert_eq!(negative[1].to_bits(), s.to_bits(), "{time}");
         }
         #[allow(clippy::excessive_precision)]
         let literal = 67108864.0000000447034836_f64;
@@ -1397,12 +1405,49 @@ mod tests {
     #[test]
     fn collapsed_tail_at_the_square_limit_moves_space_down() {
         // The component squares fit. The spatial norm's next square
-        // overflows, so the tail moves down one ulp.
-        let space = 1.3407807929942596e154;
-        let y = Hyperbolic.retract(&array![1.0, space], &array![0.0, 0.0]);
-        assert_eq!(y[0], space);
-        assert_eq!(y[1], 1.3407807929942594e154);
-        assert_eq!(y[1], space.next_down());
+        // overflows, so the tail moves down one ulp. Time stays on the
+        // collapsed graph, and the result passes the sheet guard.
+        // `[1.0, s]` and `[1e10, s]` both take this branch.
+        let space: f64 = 1.3407807929942596e154;
+        assert!((space * space).is_finite());
+        assert!(!(space.next_up() * space.next_up()).is_finite());
+        for time in [1.0_f64, 1.0e10] {
+            let y = Hyperbolic.retract(&array![time, space], &array![0.0, 0.0]);
+            assert_eq!(y[0].to_bits(), space.to_bits(), "time {time}");
+            assert_eq!(y[1].to_bits(), space.next_down().to_bits(), "tail {time}");
+            assert!(passes_sheet_guard(&y), "guard {time} {y:?}");
+        }
+    }
+
+    #[test]
+    fn shared_norm_at_the_cliff_nudges_later_than_the_axis() {
+        // Same radius as the length-2 cliff, split across two axes.
+        // The guard is `8 n eps`, so length 3 keeps twelve positive ulps
+        // and nudges the thirteenth. A negative time takes that same step.
+        let s = (1_u64 << 26) as f64;
+        let tail_a = s * 0.6;
+        let tail_b = s * 0.8;
+        let norm = spatial_norm(array![tail_a, tail_b].view());
+        assert_eq!(norm.to_bits(), s.to_bits());
+        let next = norm.next_up();
+        let mut time = norm;
+        for gap in 1..=13 {
+            time = time.next_up();
+            let y = zero_retract(&array![time, tail_a, tail_b]);
+            assert_eq!(y[1].to_bits(), tail_a.to_bits(), "gap {gap}");
+            assert_eq!(y[2].to_bits(), tail_b.to_bits(), "gap {gap}");
+            if gap <= 12 {
+                assert_eq!(y[0].to_bits(), time.to_bits(), "kept gap {gap}");
+            } else {
+                assert_eq!(y[0].to_bits(), next.to_bits(), "nudged gap {gap}");
+            }
+            assert!(passes_sheet_guard(&y), "guard gap {gap}");
+        }
+        let negative = zero_retract(&array![-1.0, tail_a, tail_b]);
+        assert_eq!(negative[0].to_bits(), next.to_bits());
+        assert_eq!(negative[1].to_bits(), tail_a.to_bits());
+        assert_eq!(negative[2].to_bits(), tail_b.to_bits());
+        assert!(passes_sheet_guard(&negative));
     }
 
     #[test]

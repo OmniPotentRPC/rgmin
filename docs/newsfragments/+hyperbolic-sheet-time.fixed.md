@@ -26,12 +26,16 @@ A zero step on `[1e10, 1.3407807929942596e154]` returns
 `[1.3407807929942596e154, 1.3407807929942594e154]`.
 A spacelike input is lifted onto the sheet.
 A lower-sheet input below the cliff is time-reflected.
-At s = 2^26, negative lower-sheet gaps of 2 through 8 ulps nudge to
+Past the cliff, a finite negative time whose square fits moves to
+`next_up` of the spatial norm when that candidate passes the guard.
+At s = 2^26 on a length-2 axis, every such time lands on
 `[next_up(s), s]`.
-Positive gaps of 1 through 8 ulps are kept unchanged.
+Positive gaps of 1 through 8 ulps on that axis are kept unchanged.
 `retract([67108864.0000000447034836, 67108864], 0)` returns its input.
-Nudging of positive gaps starts at 9 ulps.
+On that axis, nudging of positive gaps starts at 9 ulps.
 A positive gap of 9 ulps lands on `[next_up(s), s]`.
+A length-3 tail with the same norm keeps 12 positive ulps and nudges
+the 13th to `next_up` of the norm.
 The tangent length cancels the two largest squares, and the public norm
 uses that length.
 A NaN coordinate in a same-length base point or tangent stays NaN.
