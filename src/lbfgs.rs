@@ -1858,11 +1858,13 @@ impl Lbfgs {
     /// open central eighty percent. The quadratic denominator has to
     /// exceed `1e-16` times the largest of `|f|` at either end and
     /// `|slope| |width|`, which tracks a rescaling of the objective or
-    /// the bracket. The trial is the midpoint when the far value is not
-    /// finite, or differs from the near value by more than a thousand
-    /// times the near-end scale `1 + |f| + |slope| |width|`. An
-    /// overflowing discriminant uses [`crate::linesearch::cubic_min`] on
-    /// the same band.
+    /// the bracket. The cubic denominator has to exceed `1e-16` times
+    /// the largest of the two slopes and `|d2|`, which tracks a
+    /// rescaling of the objective. The trial is the midpoint when the
+    /// far value is not finite, or differs from the near value by more
+    /// than a thousand times the near-end scale
+    /// `1 + |f| + |slope| |width|`. An overflowing discriminant uses
+    /// [`crate::linesearch::cubic_min`] on the same band.
     fn dedicated_zoom_trial(
         lo: f64,
         f_lo: f64,
@@ -1885,7 +1887,8 @@ impl Lbfgs {
                 if disc >= 0.0 && (lo - hi).abs() > 1e-16 {
                     let d2 = (hi - lo).signum() * disc.sqrt();
                     let denom = slope_hi - slope_lo + 2.0 * d2;
-                    if denom.abs() > 1e-16 {
+                    let level = slope_lo.abs().max(slope_hi.abs()).max(d2.abs());
+                    if denom.abs() > 1e-16 * level {
                         let q = hi - (hi - lo) * (slope_hi + d2 - d1) / denom;
                         if (q - lo) / width > 0.1 && (q - lo) / width < 0.9 {
                             trial = q;
@@ -3400,6 +3403,62 @@ mod tests {
         let slope = |a: f64| 2.0 * (a - root_a);
         for far in [f64::NAN, f64::INFINITY] {
             let t = Lbfgs::dedicated_zoom_trial(0.0, f(0.0), slope(0.0), width, f(width), far);
+            assert!(
+                (t - root_a).abs() <= 1e-9 * width,
+                "width {width} far {far} gave {t}"
+            );
+            assert!(
+                (t - 0.5 * width).abs() > 1e-3 * width,
+                "width {width} far {far} fell back to the midpoint: {t}"
+            );
+        }
+    }
+
+    /// `phi(a) = c (a - 0.375)^2` on `[0, 1]`. Finite slopes select the
+    /// cubic, and that minimizer stays `0.375` when the objective is
+    /// multiplied by `1e-20` or by `1e20`.
+    #[test]
+    fn a_rescaled_cubic_keeps_its_minimizer() {
+        let root = 0.375;
+        for c in [1e-20, 1.0, 1e20] {
+            let f = |a: f64| c * (a - root) * (a - root);
+            let slope = |a: f64| c * 2.0 * (a - root);
+            let t = Lbfgs::dedicated_zoom_trial(0.0, f(0.0), slope(0.0), 1.0, f(1.0), slope(1.0));
+            assert!((t - root).abs() < 1e-12, "c {c} gave {t}");
+            assert!(
+                (t - 0.5).abs() > 1e-3,
+                "c {c} fell back to the midpoint: {t}"
+            );
+        }
+    }
+
+    /// `phi(a) = c (a - 0.375)^2` with the right end below the left.
+    /// Finite slopes take the cubic and a non-finite far slope takes the
+    /// quadratic. Both keep `0.375` when `c` is `1e-20`, `1`, or `1e20`.
+    /// The same shape on a reversed bracket of width `1e-12` keeps the
+    /// fraction `0.375`.
+    #[test]
+    fn a_reversed_bracket_keeps_both_minimizers() {
+        let root = 0.375;
+        for c in [1e-20, 1.0, 1e20] {
+            let f = |a: f64| c * (a - root) * (a - root);
+            let slope = |a: f64| c * 2.0 * (a - root);
+            for far in [slope(0.0), f64::NAN, f64::INFINITY] {
+                let t = Lbfgs::dedicated_zoom_trial(1.0, f(1.0), slope(1.0), 0.0, f(0.0), far);
+                assert!((t - root).abs() < 1e-12, "c {c} far {far} gave {t}");
+                assert!(
+                    (t - 0.5).abs() > 1e-3,
+                    "c {c} far {far} fell back to the midpoint: {t}"
+                );
+            }
+        }
+
+        let width = 1e-12;
+        let root_a = root * width;
+        let f = |a: f64| (a - root_a) * (a - root_a);
+        let slope = |a: f64| 2.0 * (a - root_a);
+        for far in [slope(0.0), f64::NAN, f64::INFINITY] {
+            let t = Lbfgs::dedicated_zoom_trial(width, f(width), slope(width), 0.0, f(0.0), far);
             assert!(
                 (t - root_a).abs() <= 1e-9 * width,
                 "width {width} far {far} gave {t}"
