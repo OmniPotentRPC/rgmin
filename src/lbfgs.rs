@@ -1891,10 +1891,10 @@ impl Lbfgs {
                 }
             } else if let Some(q) =
                 crate::linesearch::cubic_min(lo, f_lo, slope_lo, hi, f_hi, slope_hi)
+                && (q - lo) / width > 0.1
+                && (q - lo) / width < 0.9
             {
-                if (q - lo) / width > 0.1 && (q - lo) / width < 0.9 {
-                    trial = q;
-                }
+                trial = q;
             }
         } else {
             let denom = 2.0 * (f_hi - f_lo - slope_lo * width);
