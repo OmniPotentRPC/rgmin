@@ -1851,6 +1851,75 @@ impl Lbfgs {
         self.ftol > 0.0 && f_old - f_new <= self.ftol * f_old.abs().max(f_new.abs()).max(1.0)
     }
 
+    /// Next trial inside a bracketed Wolfe zoom.
+    ///
+    /// A finite discriminant keeps the cubic this loop has used, or the
+    /// quadratic when the far slope is not finite, and only inside the
+    /// open central eighty percent. The quadratic denominator has to
+    /// exceed `1e-16` times the largest of `|f|` at either end and
+    /// `|slope| |width|`, which tracks a rescaling of the objective or
+    /// the bracket. The cubic denominator has to exceed `1e-16` times
+    /// the largest of `|slope|` at either end and `|d2|`, which also
+    /// tracks both rescalings. The trial is the midpoint when the far
+    /// value is not finite, or differs from the near value by more than
+    /// a thousand times the near-end scale `1 + |f| + |slope| |width|`.
+    /// A discriminant that overflows, or whose terms are all below
+    /// `1e-140` and could underflow, uses
+    /// [`crate::linesearch::cubic_min`] on the same band.
+    fn dedicated_zoom_trial(
+        lo: f64,
+        f_lo: f64,
+        slope_lo: f64,
+        hi: f64,
+        f_hi: f64,
+        slope_hi: f64,
+    ) -> f64 {
+        let width = hi - lo;
+        let mut trial = lo + 0.5 * width;
+        let scale = 1.0 + f_lo.abs() + slope_lo.abs() * width.abs();
+        let model_holds = f_hi.is_finite() && (f_hi - f_lo).abs() <= 1e3 * scale;
+        if !model_holds {
+            return trial;
+        }
+        if slope_hi.is_finite() {
+            let d1 = slope_lo + slope_hi - 3.0 * (f_lo - f_hi) / (lo - hi);
+            let disc = d1 * d1 - slope_lo * slope_hi;
+            // Below 1e-140 the products in `disc` can underflow and lose
+            // more than rounding against the largest term.
+            let terms = d1.abs().max(slope_lo.abs()).max(slope_hi.abs());
+            if disc.is_finite() && terms > 1e-140 {
+                if disc >= 0.0 && (lo - hi).abs() > 1e-16 {
+                    let d2 = (hi - lo).signum() * disc.sqrt();
+                    let denom = slope_hi - slope_lo + 2.0 * d2;
+                    let level = slope_lo.abs().max(slope_hi.abs()).max(d2.abs());
+                    if denom.abs() > 1e-16 * level {
+                        let q = hi - (hi - lo) * (slope_hi + d2 - d1) / denom;
+                        if (q - lo) / width > 0.1 && (q - lo) / width < 0.9 {
+                            trial = q;
+                        }
+                    }
+                }
+            } else if let Some(q) =
+                crate::linesearch::cubic_min(lo, f_lo, slope_lo, hi, f_hi, slope_hi)
+                && (q - lo) / width > 0.1
+                && (q - lo) / width < 0.9
+            {
+                trial = q;
+            }
+        } else {
+            let span = slope_lo * width;
+            let denom = 2.0 * (f_hi - f_lo - span);
+            let level = f_hi.abs().max(f_lo.abs()).max(span.abs());
+            if denom.abs() > 1e-16 * level {
+                let q = lo - slope_lo * width * width / denom;
+                if (q - lo) / width > 0.1 && (q - lo) / width < 0.9 {
+                    trial = q;
+                }
+            }
+        }
+        trial
+    }
+
     /// Strong Wolfe line search by bracketing then cubic-interpolated zoom.
     ///
     /// Nocedal and Wright algorithms 3.5 and 3.6. Returns its typed outcome
@@ -1868,6 +1937,8 @@ impl Lbfgs {
     /// stop T2 of Hager and Zhang 2005, with `c1` and `c2` for their `δ`
     /// and `σ`. A trial there that fails it is placed by the sign of its
     /// slope, not by its value, as in their interval update U1 and U2.
+    ///
+    /// Bracketed trials are chosen by [`Self::dedicated_zoom_trial`].
     fn line_search<F>(
         &mut self,
         x: &mut Array1<f64>,
@@ -1980,39 +2051,7 @@ impl Lbfgs {
             if crate::linesearch::bracket_rounding_blocked(lo, hi) {
                 return self.rounding_stop(x, f, g, d, best_armijo, evals);
             }
-            let width = hi - lo;
-            let mut trial = lo + 0.5 * width;
-            // Cubic Hermite minimizer over the bracket (Nocedal-Wright
-            // eq. 3.59), possible because both ends carry their slopes:
-            // the slope at hi is information an evaluation already paid
-            // for, and discarding it forced a quadratic model that the
-            // doc nevertheless called cubic. More-Thuente's dcstep is
-            // the reference for the guards: the discriminant clamps at
-            // zero, a degenerate denominator falls back, and every
-            // candidate is confined to the bracket interior so a wild
-            // extrapolation costs a bisection, never a divergence.
-            if slope_hi.is_finite() {
-                let d1 = slope_lo + slope_hi - 3.0 * (f_lo - f_hi) / (lo - hi);
-                let disc = d1 * d1 - slope_lo * slope_hi;
-                if disc >= 0.0 && (lo - hi).abs() > 1e-16 {
-                    let d2 = (hi - lo).signum() * disc.sqrt();
-                    let denom = slope_hi - slope_lo + 2.0 * d2;
-                    if denom.abs() > 1e-16 {
-                        let q = hi - (hi - lo) * (slope_hi + d2 - d1) / denom;
-                        if (q - lo) / width > 0.1 && (q - lo) / width < 0.9 {
-                            trial = q;
-                        }
-                    }
-                }
-            } else {
-                let denom = 2.0 * (f_hi - f_lo - slope_lo * width);
-                if denom.abs() > 1e-16 {
-                    let q = lo - slope_lo * width * width / denom;
-                    if (q - lo) / width > 0.1 && (q - lo) / width < 0.9 {
-                        trial = q;
-                    }
-                }
-            }
+            let trial = Self::dedicated_zoom_trial(lo, f_lo, slope_lo, hi, f_hi, slope_hi);
             let (ft, gt) = match probe(trial, fg, &mut evals, &mut scratch) {
                 Some(v) => v,
                 None => return WolfeStep::Failed { evals },
@@ -3173,6 +3212,323 @@ mod tests {
             }
         );
         assert_eq!(Lbfgs::builder().wolfe().build().step, LbfgsStep::Wolfe);
+    }
+
+    #[test]
+    fn a_quadratic_bracket_keeps_the_cubic_minimizer() {
+        // phi(a) = (a - 0.3)^2 on [0, 1].
+        let t = Lbfgs::dedicated_zoom_trial(0.0, 0.09, -0.6, 1.0, 0.49, 1.4);
+        assert!((t - 0.3).abs() < 1e-12, "{t}");
+    }
+
+    /// `phi(a) = (a - 2)^2` and `phi(a) = (a + 1)^2` on `[0, 1]`.
+    /// Each cubic minimizer lies outside the bracket, so the zoom bisects.
+    #[test]
+    fn a_cubic_outside_the_bracket_bisects() {
+        let right = |a: f64| (a - 2.0) * (a - 2.0);
+        let right_slope = |a: f64| 2.0 * (a - 2.0);
+        let past_hi = Lbfgs::dedicated_zoom_trial(
+            0.0,
+            right(0.0),
+            right_slope(0.0),
+            1.0,
+            right(1.0),
+            right_slope(1.0),
+        );
+        assert_eq!(past_hi, 0.5);
+
+        let left = |a: f64| (a + 1.0) * (a + 1.0);
+        let left_slope = |a: f64| 2.0 * (a + 1.0);
+        let past_lo = Lbfgs::dedicated_zoom_trial(
+            0.0,
+            left(0.0),
+            left_slope(0.0),
+            1.0,
+            left(1.0),
+            left_slope(1.0),
+        );
+        assert_eq!(past_lo, 0.5);
+    }
+
+    /// `phi(a) = (a - 0.05)^2` on `[0, 1]`. The minimizer is inside the
+    /// bracket and inside the low end tenth, so the zoom bisects.
+    #[test]
+    fn a_cubic_in_the_low_end_tenth_bisects() {
+        let f = |a: f64| (a - 0.05) * (a - 0.05);
+        let slope = |a: f64| 2.0 * (a - 0.05);
+        let t = Lbfgs::dedicated_zoom_trial(0.0, f(0.0), slope(0.0), 1.0, f(1.0), slope(1.0));
+        assert_eq!(t, 0.5);
+    }
+
+    /// `phi(a) = (a - 0.95)^2` on `[0, 1]`. The minimizer is inside the
+    /// high end tenth, so the zoom bisects.
+    #[test]
+    fn a_cubic_in_the_high_end_tenth_bisects() {
+        let f = |a: f64| (a - 0.95) * (a - 0.95);
+        let slope = |a: f64| 2.0 * (a - 0.95);
+        let t = Lbfgs::dedicated_zoom_trial(0.0, f(0.0), slope(0.0), 1.0, f(1.0), slope(1.0));
+        assert_eq!(t, 0.5);
+    }
+
+    /// Equal slopes of size `1e308` overflow both terms of the
+    /// unscaled discriminant, which is then NaN. The scaled cubic
+    /// has a minimizer near 0.789, inside the open central band.
+    /// `cubic_min` returns `None` because the slope sum overflows
+    /// before that scale is applied, so the zoom bisects.
+    #[test]
+    fn a_nan_discriminant_bisects() {
+        let t = Lbfgs::dedicated_zoom_trial(0.0, 0.0, 1.0e308, 1.0, 0.0, 1.0e308);
+        assert_eq!(t, 0.5);
+    }
+
+    /// Opposite slopes of size `1e200` overflow the slope product, so the
+    /// discriminant is +inf. The scaled cubic does not exist, and the
+    /// zoom bisects.
+    #[test]
+    fn an_infinite_discriminant_bisects() {
+        let t = Lbfgs::dedicated_zoom_trial(0.0, 0.0, 1.0e200, 1.0, 0.0, -1.0e200);
+        assert_eq!(t, 0.5);
+    }
+
+    /// `phi(a) = (a - 0.4)^3 + (a - 0.4)^2` on `[0, 1]`. The cubic
+    /// minimizer lies in the open central band and is kept.
+    #[test]
+    fn an_interior_cubic_minimizer_is_accepted() {
+        let f = |a: f64| {
+            let u = a - 0.4;
+            u * u * u + u * u
+        };
+        let slope = |a: f64| {
+            let u = a - 0.4;
+            3.0 * u * u + 2.0 * u
+        };
+        let t = Lbfgs::dedicated_zoom_trial(0.0, f(0.0), slope(0.0), 1.0, f(1.0), slope(1.0));
+        assert!((t - 0.4).abs() < 1e-12, "{t}");
+        assert!((t - 0.5).abs() > 1e-3, "fell back to the midpoint: {t}");
+        assert!(t > 0.0 && t < 1.0, "{t}");
+    }
+
+    #[test]
+    fn a_cubic_outside_the_central_band_stays_at_the_midpoint() {
+        let t = Lbfgs::dedicated_zoom_trial(1.0, 10.0, -0.2, 3.0, 0.5, 0.1);
+        assert_eq!(t, 2.0);
+    }
+
+    /// The far value is many orders above the near end, and the unscaled
+    /// cubic still lands inside the central band. The zoom takes the midpoint.
+    #[test]
+    fn an_incommensurate_far_value_zooms_to_the_midpoint() {
+        let t = Lbfgs::dedicated_zoom_trial(0.0, -24.6, -5.0e3, 1.0, 1.0e7, 1.0e8);
+        assert_eq!(t, 0.5);
+    }
+
+    /// Slopes of size 1e160 make `d1 * d1` overflow. The scaled cubic
+    /// recovers the minimizer of `0.5 k (a - 0.35)^2`.
+    #[test]
+    fn an_overflowing_discriminant_uses_the_scaled_cubic() {
+        let k = 1.0e160;
+        let root = 0.35;
+        let f = |a: f64| 0.5 * k * (a - root) * (a - root);
+        let d = |a: f64| k * (a - root);
+        let t = Lbfgs::dedicated_zoom_trial(0.0, f(0.0), d(0.0), 1.0, f(1.0), d(1.0));
+        assert!((t - root).abs() < 1e-9, "{t}");
+        assert!((t - 0.5).abs() > 1e-3, "fell back to the midpoint: {t}");
+    }
+
+    /// Slopes of size `1e160` overflow the unscaled discriminant. The
+    /// scaled cubic of `0.5 k (a - root)^2` recovers `root`, and a root
+    /// in either end tenth lies outside the open central band, so the
+    /// zoom bisects.
+    #[test]
+    fn a_scaled_cubic_outside_the_central_band_bisects() {
+        let k = 1.0e160;
+        let check = |root: f64| {
+            let f = |a: f64| 0.5 * k * (a - root) * (a - root);
+            let d = |a: f64| k * (a - root);
+            let t = Lbfgs::dedicated_zoom_trial(0.0, f(0.0), d(0.0), 1.0, f(1.0), d(1.0));
+            assert_eq!(t, 0.5, "root {root} gave {t}");
+        };
+        check(0.05);
+        check(0.95);
+    }
+
+    /// A non-finite far slope selects the quadratic through the near
+    /// slope and both values. For `phi(a) = (a - 0.375)^2` on `[0, 1]`
+    /// that minimizer is 0.375, inside the open central band.
+    #[test]
+    fn a_non_finite_far_slope_uses_the_quadratic() {
+        let f = |a: f64| (a - 0.375) * (a - 0.375);
+        let slope = |a: f64| 2.0 * (a - 0.375);
+        for far in [f64::NAN, f64::INFINITY] {
+            let t = Lbfgs::dedicated_zoom_trial(0.0, f(0.0), slope(0.0), 1.0, f(1.0), far);
+            assert_eq!(t, 0.375, "far {far} gave {t}");
+        }
+    }
+
+    /// A non-finite far slope selects the quadratic. For
+    /// `phi(a) = (a - root)^2` on `[0, 1]` that minimizer is `root`, and a
+    /// root in either end tenth lies outside the open central band, so
+    /// the zoom bisects.
+    #[test]
+    fn a_quadratic_outside_the_central_band_bisects() {
+        for root in [0.05, 0.95] {
+            let f = |a: f64| (a - root) * (a - root);
+            let slope = |a: f64| 2.0 * (a - root);
+            for far in [f64::NAN, f64::INFINITY] {
+                let t = Lbfgs::dedicated_zoom_trial(0.0, f(0.0), slope(0.0), 1.0, f(1.0), far);
+                assert_eq!(t, 0.5, "root {root}, far {far} gave {t}");
+            }
+        }
+    }
+
+    /// `phi(a) = c (a - 0.375)^2` on `[0, 1]`. A non-finite far slope
+    /// selects the quadratic, and that minimizer stays `0.375` when the
+    /// objective is multiplied by `1e-20` or by `1e20`. The same shape
+    /// on a bracket of width `1e-12` keeps the fraction `0.375`.
+    #[test]
+    fn a_rescaled_quadratic_keeps_its_minimizer() {
+        let root = 0.375;
+        for c in [1e-20, 1.0, 1e20] {
+            let f = |a: f64| c * (a - root) * (a - root);
+            let slope = |a: f64| c * 2.0 * (a - root);
+            for far in [f64::NAN, f64::INFINITY] {
+                let t = Lbfgs::dedicated_zoom_trial(0.0, f(0.0), slope(0.0), 1.0, f(1.0), far);
+                assert!((t - root).abs() < 1e-12, "c {c} far {far} gave {t}");
+                assert!(
+                    (t - 0.5).abs() > 1e-3,
+                    "c {c} far {far} fell back to the midpoint: {t}"
+                );
+            }
+        }
+
+        let width = 1e-12;
+        let root_a = root * width;
+        let f = |a: f64| (a - root_a) * (a - root_a);
+        let slope = |a: f64| 2.0 * (a - root_a);
+        for far in [f64::NAN, f64::INFINITY] {
+            let t = Lbfgs::dedicated_zoom_trial(0.0, f(0.0), slope(0.0), width, f(width), far);
+            assert!(
+                (t - root_a).abs() <= 1e-9 * width,
+                "width {width} far {far} gave {t}"
+            );
+            assert!(
+                (t - 0.5 * width).abs() > 1e-3 * width,
+                "width {width} far {far} fell back to the midpoint: {t}"
+            );
+        }
+    }
+
+    /// `phi(a) = c (a - 0.375)^2` on `[0, 1]`. Finite slopes select the
+    /// cubic, and that minimizer stays `0.375` when the objective is
+    /// multiplied by `1e-20` or by `1e20`.
+    #[test]
+    fn a_rescaled_cubic_keeps_its_minimizer() {
+        let root = 0.375;
+        for c in [1e-20, 1.0, 1e20] {
+            let f = |a: f64| c * (a - root) * (a - root);
+            let slope = |a: f64| c * 2.0 * (a - root);
+            let t = Lbfgs::dedicated_zoom_trial(0.0, f(0.0), slope(0.0), 1.0, f(1.0), slope(1.0));
+            assert!((t - root).abs() < 1e-12, "c {c} gave {t}");
+            assert!(
+                (t - 0.5).abs() > 1e-3,
+                "c {c} fell back to the midpoint: {t}"
+            );
+        }
+    }
+
+    /// `phi(a) = c (a - 0.375)^2` with the right end below the left.
+    /// Finite slopes take the cubic and a non-finite far slope takes the
+    /// quadratic. Both keep `0.375` when `c` is `1e-20`, `1`, or `1e20`.
+    /// The same shape on a reversed bracket of width `1e-12` keeps the
+    /// fraction `0.375`.
+    #[test]
+    fn a_reversed_bracket_keeps_both_minimizers() {
+        let root = 0.375;
+        for c in [1e-20, 1.0, 1e20] {
+            let f = |a: f64| c * (a - root) * (a - root);
+            let slope = |a: f64| c * 2.0 * (a - root);
+            for far in [slope(0.0), f64::NAN, f64::INFINITY] {
+                let t = Lbfgs::dedicated_zoom_trial(1.0, f(1.0), slope(1.0), 0.0, f(0.0), far);
+                assert!((t - root).abs() < 1e-12, "c {c} far {far} gave {t}");
+                assert!(
+                    (t - 0.5).abs() > 1e-3,
+                    "c {c} far {far} fell back to the midpoint: {t}"
+                );
+            }
+        }
+
+        let width = 1e-12;
+        let root_a = root * width;
+        let f = |a: f64| (a - root_a) * (a - root_a);
+        let slope = |a: f64| 2.0 * (a - root_a);
+        for far in [slope(0.0), f64::NAN, f64::INFINITY] {
+            let t = Lbfgs::dedicated_zoom_trial(width, f(width), slope(width), 0.0, f(0.0), far);
+            assert!(
+                (t - root_a).abs() <= 1e-9 * width,
+                "width {width} far {far} gave {t}"
+            );
+            assert!(
+                (t - 0.5 * width).abs() > 1e-3 * width,
+                "width {width} far {far} fell back to the midpoint: {t}"
+            );
+        }
+    }
+
+    /// `phi(a) = c (a / w - 0.375)^2` on `[0, w]` and on `[w, 0]`. A
+    /// wide bracket shrinks the slopes the way a small `c` does. Past
+    /// `1e-154` the products in the discriminant underflow, and that
+    /// cubic still lands on the fraction `0.375`.
+    #[test]
+    fn a_tiny_or_wide_cubic_keeps_its_minimizer() {
+        let root = 0.375;
+        for (c, w) in [(1.0, 1e20), (1e-300, 1.0), (1.0, 1e200), (1e-100, 1e100)] {
+            let f = |a: f64| c * (a / w - root) * (a / w - root);
+            let slope = |a: f64| c * 2.0 * (a / w - root) / w;
+            let ahead = Lbfgs::dedicated_zoom_trial(0.0, f(0.0), slope(0.0), w, f(w), slope(w));
+            let back = Lbfgs::dedicated_zoom_trial(w, f(w), slope(w), 0.0, f(0.0), slope(0.0));
+            for t in [ahead, back] {
+                assert!(
+                    (t / w - root).abs() < 1e-12,
+                    "c {c:e} width {w:e} gave the fraction {}",
+                    t / w
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn wolfe_converges_on_rosenbrock() {
+        let mut opt = Lbfgs::builder().wolfe().tolerance(1e-8).build();
+        let fg = |x: ArrayView1<f64>| {
+            let a = 1.0 - x[0];
+            let b = x[1] - x[0] * x[0];
+            let f = a * a + 100.0 * b * b;
+            let g = array![-2.0 * a - 400.0 * x[0] * b, 200.0 * b];
+            Some((f, g))
+        };
+        let (f, x, evals) = opt.minimize(array![-1.2, 1.0].view(), 80, fg);
+        assert!(f < 1e-14, "f {f} x {x:?} evals {evals}");
+        assert!(
+            (x[0] - 1.0).abs() < 1e-6 && (x[1] - 1.0).abs() < 1e-6,
+            "{x:?}"
+        );
+        assert!(evals < 80, "evals {evals}");
+    }
+
+    /// `exp(x) + (x - 1)^2` is steep at the start and smooth at the minimum.
+    #[test]
+    fn wolfe_converges_on_a_steep_exponential() {
+        let mut opt = Lbfgs::builder().wolfe().tolerance(1e-8).build();
+        let fg = |x: ArrayView1<f64>| {
+            let z = x[0];
+            let f = z.exp() + (z - 1.0) * (z - 1.0);
+            let g = array![z.exp() + 2.0 * (z - 1.0)];
+            Some((f, g))
+        };
+        let (f, x, evals) = opt.minimize(array![4.0].view(), 40, fg);
+        let g = x[0].exp() + 2.0 * (x[0] - 1.0);
+        assert!(g.abs() < 1e-6, "x {x:?} f {f} g {g} evals {evals}");
+        assert!(f.is_finite() && evals < 40, "f {f} evals {evals}");
     }
 }
 

@@ -283,24 +283,25 @@ fn project_search_direction(manifold: &ManifoldKind, x: &Array1<f64>, dir: &mut 
 
 /// Derivative of `t -> retract(x, t * unit)` at `t`, as a tangent vector.
 ///
-/// Two Richardson steps on a central difference. `unit` has length 1 in
-/// the manifold metric, and the retraction parameter is that metric
-/// length, so the width is a fraction of [`Manifold::norm`] of `unit`.
+/// Two Richardson steps on a central difference.
+/// `unit` has length 1 in the manifold metric, and the retraction parameter
+/// is that metric length, so the width stays between `1e-4` and `1e-2`
+/// times [`Manifold::norm`] of `unit`.
 /// An embedding length such as `1e-4 * ||point||_2` leaves the linear
-/// regime when the point is far from the origin. The width is at least
-/// `1e-4` metric lengths, so a probe of `1e-6` does not lose the slope
-/// to cancellation, and the `h^2` and `h^4` terms cancel.
+/// regime when the point is far from the origin.
+/// The width is at least `1e-4` metric lengths, so a probe of `1e-6` does
+/// not lose the slope to cancellation, and the `h^2` and `h^4` terms
+/// cancel.
 ///
-/// On the hyperboloid the retraction then rescales the exponential onto
-/// the sheet. Far from the origin that correction is larger than the
-/// metric width, and a coordinate difference follows the rescaling. The
-/// probe is therefore the exponential image itself, and the velocity is
-/// its derivative `n sinh(n t) x + cosh(n t) u`, with `n` the metric
-/// norm of `u`, projected at that image.
+/// Retract applies the sheet map from the
+/// [hyperboloid module docs](crate::manifold::hyperbolic).
+/// The velocity is the derivative of the exponential image,
+/// `n sinh(n t) x + cosh(n t) u`, with `n` the metric norm of `u`.
+/// The probe reads the gradient on that image, so the slope and the
+/// velocity share one parameter.
 ///
-/// This is the transport of `unit` along the retraction: the metric
-/// product of the probe gradient with it is the slope of the pulled-back
-/// cost.
+/// This is the transport of `unit` along the retraction: the metric product
+/// of the probe gradient with it is the slope of the pulled-back cost.
 fn retraction_velocity(
     manifold: &ManifoldKind,
     x: &Array1<f64>,
@@ -335,11 +336,12 @@ fn retraction_velocity(
 
 /// Exponential image of `t * unit` on the hyperboloid.
 ///
-/// [`Manifold::retract`] then rescales that image onto the sheet. At a
-/// large radius the Minkowski norm of an image that is already on the
-/// sheet is off by a few ulps, and the rescaling moves the sample by
-/// more than the probe. The secant uses this image so the gradient and
-/// the velocity belong to the same parameter.
+/// The function returns the unscaled image
+/// `x * cosh(s) + unit * (sinh(s) / n)` and does not sheet-map it.
+/// Retract applies the sheet map from the
+/// [hyperboloid module docs](crate::manifold::hyperbolic).
+/// The secant reads the unscaled image, so the gradient and the velocity
+/// belong to the same parameter.
 fn hyperbolic_exponential(x: &Array1<f64>, unit: &Array1<f64>, t: f64) -> Option<Array1<f64>> {
     if x.len() != unit.len() || x.len() < 2 || !t.is_finite() {
         return None;
@@ -468,10 +470,9 @@ where
     let Some((retracted, _)) = retract_within_cap(obj, x, &probe_step, None, None, manifold) else {
         return length * &unit;
     };
-    // The hyperboloid retraction rescales the exponential onto the sheet.
-    // That rescaling moves a far point by more than the probe, so the
-    // gradient is read on the exponential image. The image is used only
-    // when it stays inside the box the retraction already accepted.
+    // The gradient is read on the exponential image. Its derivative is
+    // the velocity below. The image is used only when it stays inside the
+    // box the retraction already accepted.
     let point = if let ManifoldKind::Hyperbolic = manifold {
         hyperbolic_exponential(x, &unit, probe)
             .filter(|image| {

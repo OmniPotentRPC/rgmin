@@ -14,6 +14,8 @@ pub use known::{LineOutcome, LineSearchResult, LineSearchStopReason};
 pub use supplied::{SearchStep, SuppliedSearch};
 pub use zoom::zoom;
 
+pub(crate) use interp::cubic_min;
+
 /// Floating-point slack for deciding that a Wolfe bracket carries no
 /// resolvable step or value change.
 ///
