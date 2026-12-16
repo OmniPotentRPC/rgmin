@@ -6,21 +6,28 @@ Changelog
 Unreleased
 ~~~~~~~~~~
 
+1.1.2 (2026-12-08)
+~~~~~~~~~~~~~~~~~~
+
+Changed
+^^^^^^^
+
+- Removed ``myst-parser`` from the Org-mode Sphinx documentation build and updated GitHub Actions artifact pins.
+
 1.1.1 (2026-12-06)
 ~~~~~~~~~~~~~~~~~~
 
 Changed
 ^^^^^^^
 
-- ``rgmin::laplace_quad``: replaced bare numeric literals with
-  ``f64::EPSILON``-derived finite-difference steps (``ε^{1/3}``, ``ε^{1/4}``),
-  golden-section iteration bounds, and Cholesky jitter scales; derived the 1D
-  Split-Laplace core radius from the target refinement tolerance
-  ``c = √(-2 ln tol)`` and added adaptive Gauss–Legendre order doubling
-  (``gl_initial_order`` up to ``gl_max_order``) plus configurable
+- ``rgmin::laplace_quad``: replaced bare numeric literals with ``f64::EPSILON``-derived
+  finite-difference steps (``ε^{1/3}``, ``ε^{1/4}``), golden-section iteration bounds,
+  and Cholesky jitter scales; derived the 1D Split-Laplace core radius from the
+  target refinement tolerance ``c = √(-2 ln tol)`` and added adaptive Gauss–Legendre
+  order doubling (``gl_initial_order`` up to ``gl_max_order``) plus configurable
   ``bridge_agreement_sigmas`` on ``LaplaceQuadOptions``; named and cited all
-  Zhang–Stephens (2009), Vehtari et al. (2024), Neal (2003), and Rue et al.
-  (2009) algorithm constants.
+  Zhang–Stephens (2009), Vehtari et al. (2024), Neal (2003), and Rue et al. (2009)
+  algorithm constants.
 
 1.1.0 (2026-12-06)
 ~~~~~~~~~~~~~~~~~~
@@ -36,16 +43,19 @@ Added
     ``rgmin::quadrature::gauss_legendre`` with optional ``breakpoints_1d`` seams)
     plus arctan far tails, and ``d ≥ 2`` Rue (2009) INLA Central Composite Design
     (CCD) / axial quadrature in standardized eigen-coordinates.
+
   - Tier 2: multivariate Student-``t_ν`` Pareto-Smoothed Importance Sampling
     (PSIS-Laplace) exposing Zhang & Stephens (2009) / Vehtari et al. (2024)
     Generalized Pareto upper-tail shape ``k̂``, smoothed log weights, and Kish
     effective sample size (``ESS``).
+
   - Tier 3: affine-invariant random-direction Neal (2003) Algorithm 4 doubling
     slice MCMC with exact ray-box clipping paired with Meng & Wong (1996)
     optimal bridge sampling centered on the empirical posterior covariance
     (Gronau et al. 2020), Frühwirth–Schnatter (2004) relative RMSE, and
     per-coordinate posterior mean, standard deviation, skewness, and excess
     kurtosis.
+
   - Entry points ``integrate_laplace_nd``, ``integrate_laplace_nd_at_mode``,
     ``integrate_laplace_1d``, and reusable primitives ``fit_gpd_zhang_stephens``,
     ``psis_smooth_log_weights``, ``bridge_sampling_log_z``, and
@@ -54,6 +64,7 @@ Added
 - Runnable benchmark example ``examples/tutorial_laplace_quad.rs`` covering 1D
   skewed Gamma, 1D boundary-truncated half-Gaussian, 2D curved Rosenbrock
   banana, and 3D correlated Gaussian densities.
+
 - Diátaxis tutorial (``docs/source/tutorials/laplace-quad.rst``) and explanation
   (``docs/source/explanation/laplace-quad.rst``) pages with benchmark diagnostic
   figure ``docs/source/_static/laplace-quad-tiers.png``.

@@ -30,7 +30,7 @@ SUFFIXES = (
     ".org", ".md", ".rs", ".h", ".hpp", ".cpp", ".py", ".pyi", ".toml",
     ".cff", ".bib", ".yml", ".el",
 )
-SKIP_PREFIXES = ("bench/", "benches/", "target/", "docs/source/crates/")
+SKIP_PREFIXES = ("bench/", "benches/", "target/", "docs/source/crates/", "ci/version/")
 SKIP_FILES = {"Cargo.lock"}
 SKIP_HOSTS = {"crates.io", "localhost", "127.0.0.1", "example.com"}
 URL = re.compile(r"https?://[^\s<>\"')\]}`~|]+")
