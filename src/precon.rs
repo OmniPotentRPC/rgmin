@@ -33,11 +33,17 @@
 //! `P` is symmetric positive definite for `μ > 0` and `C_stab > 0`.
 //! The linear solve is Jacobi-preconditioned conjugate gradients.
 
+#[cfg(feature = "descriptor")]
+mod descriptor;
 mod ff;
 mod geom;
 mod lindh;
 mod select;
 
+#[cfg(feature = "descriptor")]
+pub(crate) use descriptor::DescriptorState;
+#[cfg(feature = "descriptor")]
+pub use descriptor::{DescriptorParams, DescriptorPrecon};
 pub(crate) use ff::FfState;
 pub use ff::{AngleTerm, BondTerm, DihedralTerm, Ff, FfParams, FfTerms, MorseTerm, bonded_terms};
 pub(crate) use lindh::LindhState;
@@ -79,6 +85,21 @@ pub enum PreconSpec<'a> {
         terms: FfTerms<'a>,
         /// `μ` `None` estimates the scale on the next step.
         params: &'a FfParams,
+    },
+    /// Scale-normalized Riemannian descriptor pullback metric
+    /// `J^T J + lambda_eff I` (`rgdesc_core::Descriptor`, `descriptor` feature).
+    #[cfg(feature = "descriptor")]
+    Descriptor {
+        /// Differentiable structural descriptor (SOAP, ACE, MorsePair, InvDist).
+        descriptor: Arc<dyn rgdesc_core::Descriptor>,
+        /// Coordinates, length `3 N`, C order.
+        positions: ArrayView1<'a, f64>,
+        /// Optional atomic numbers (`Some` for multi-species SOAP/ACE).
+        atomic_numbers: Option<Vec<u32>>,
+        /// Free or periodic cell specification.
+        cell: rgdesc_core::CellSpec,
+        /// Regularization, rebuild, and energy-scale parameters.
+        params: &'a DescriptorParams,
     },
 }
 
@@ -597,6 +618,8 @@ pub(crate) enum Slot {
     Exp(ExpState),
     Lindh(lindh::LindhState),
     Ff(ff::FfState),
+    #[cfg(feature = "descriptor")]
+    Descriptor(DescriptorState),
 }
 
 impl Slot {
@@ -605,6 +628,8 @@ impl Slot {
             Self::Exp(state) => state.matrix().map(Exp::metric),
             Self::Lindh(state) => state.metric(),
             Self::Ff(state) => state.metric(),
+            #[cfg(feature = "descriptor")]
+            Self::Descriptor(state) => state.metric(),
         }
     }
 
@@ -622,6 +647,8 @@ impl Slot {
             Self::Exp(state) => state.refresh(positions, grad_here, grad),
             Self::Lindh(state) => state.refresh(positions, grad_here, grad),
             Self::Ff(state) => state.refresh(positions, grad_here, grad),
+            #[cfg(feature = "descriptor")]
+            Self::Descriptor(state) => state.refresh(positions, grad_here, grad),
         }
     }
 
@@ -630,6 +657,8 @@ impl Slot {
             Self::Exp(state) => state.mu(),
             Self::Lindh(state) => state.mu(),
             Self::Ff(state) => state.mu(),
+            #[cfg(feature = "descriptor")]
+            Self::Descriptor(state) => state.mu(),
         }
     }
 }
