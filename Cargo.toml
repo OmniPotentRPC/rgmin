@@ -45,7 +45,7 @@ eindir-core = { version = "0.6.0", features = ["capi"] }
 dlpk = { version = "0.1.5", features = ["ndarray"] }
 ndarray = "0.17"
 libm = "0.2.16"
-rgsafemath-core = { version = "=0.2.0", git = "https://github.com/OmniPotentRPC/rgsafemath", rev = "b802d5faa0fb21e4601ab55af861578a2f262695" }
+rgsafemath-core = "=0.6.0"
 thiserror = "2"
 rand = "0.9"
 rayon = { version = "1.10", optional = true }
