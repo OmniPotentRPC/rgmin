@@ -237,8 +237,15 @@ fn dogleg_end<O: HessianObjective>(objective: &O, start: Array1<f64>) -> Array1<
 }
 
 fn assert_end(got: &Array1<f64>, want: [f64; 3]) {
+    assert_end_tol(got, want, 1e-12);
+}
+
+fn assert_end_tol(got: &Array1<f64>, want: [f64; 3], tol: f64) {
     for (g, w) in got.iter().zip(want) {
-        assert!((g - w).abs() <= 1e-12, "endpoint {got}, want {want:?}");
+        assert!(
+            (g - w).abs() <= tol,
+            "endpoint {got}, want {want:?}, tol {tol}"
+        );
     }
 }
 
@@ -356,9 +363,10 @@ fn fnv1a(hash: u64, word: f64) -> u64 {
 #[test]
 fn flat_walks_keep_their_digests() {
     const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+    // Newton-PCG's Krylov products follow the SIMD dot, so the bit digest
+    // is not stable across CPUs. The other three walks are.
     let cases = [
         (Method::NewtonCg, 0xf760_362d_9a91_9afa_u64),
-        (Method::NewtonPcg, 0x988d_159b_1dc5_d42e),
         (Method::fire(FireKind::V2), 0x552b_a4b9_b0eb_63a9),
         (Method::lbfgs(), 0x9753_1d14_9209_f75e),
     ];
@@ -375,6 +383,26 @@ fn flat_walks_keep_their_digests() {
         }
         assert_eq!(hash, recorded, "{method:?} digest {hash:#018x}");
     }
+
+    let pcg = flat_walk_end(Method::NewtonPcg);
+    let again = flat_walk_end(Method::NewtonPcg);
+    assert_eq!(pcg.0, again.0, "Newton-PCG is not repeatable");
+    assert_eq!(pcg.1.to_bits(), again.1.to_bits());
+    let cg = flat_walk_end(Method::NewtonCg);
+    assert_end_tol(&pcg.0, [cg.0[0], cg.0[1], cg.0[2]], 1e-8);
+    assert!((pcg.1 - cg.1).abs() <= 1e-8, "pcg {} cg {}", pcg.1, cg.1);
+}
+
+fn flat_walk_end(method: Method) -> (Array1<f64>, f64) {
+    let objective = Tilt::new(1.0);
+    let mut solver = Solver::new(method, control(), 3);
+    let mut x = array![1.0, 0.0, 0.0];
+    let mut value = 0.0;
+    for _ in 0..STEPS {
+        let report = solver.step(&objective, &mut x).unwrap();
+        value = report.value;
+    }
+    (x, value)
 }
 
 /// f(x) = -(x_1 + x_2 + x_3) on the positive orthant. Descent grows x,
@@ -472,9 +500,14 @@ fn newton_cg_on_the_sphere_keeps_its_endpoints_and_calls() {
         ),
     ];
     for (method, tilt_end, tilt_calls, bowl_end, bowl_calls) in cases {
+        let tol = if matches!(method, Method::NewtonPcg) {
+            1e-8
+        } else {
+            1e-12
+        };
         let tilt = Tilt::new(1.0);
         let end = newton_end(method.clone(), &tilt, array![1.0, 0.0, 0.0]);
-        assert_end(&end, tilt_end);
+        assert_end_tol(&end, tilt_end, tol);
         assert_eq!(
             tilt.energies.into_inner().unwrap(),
             tilt_calls,
@@ -486,7 +519,7 @@ fn newton_cg_on_the_sphere_keeps_its_endpoints_and_calls() {
             energies: Mutex::new(0),
         };
         let end = newton_end(method.clone(), &bowl, array![0.48, 0.6, 0.64]);
-        assert_end(&end, bowl_end);
+        assert_end_tol(&end, bowl_end, tol);
         assert_eq!(
             bowl.energies.into_inner().unwrap(),
             bowl_calls,
