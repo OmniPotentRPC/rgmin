@@ -10,7 +10,7 @@ authors:
     affiliation: "TurtleTech ehf"
 repository-code: "https://github.com/OmniPotentRPC/rgmin"
 # [[[cog import rgmin_version as v; cog.outl(f'version: "{v.VERSION}"'); cog.outl(f'date-released: {v.RELEASE_DATE}')]]]
-version: "1.2.1"
+version: "1.2.2"
 date-released: 2026-12-17
 # [[[end]]]
 license: MIT
