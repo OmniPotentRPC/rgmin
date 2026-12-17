@@ -358,7 +358,9 @@ fn flat_walks_keep_their_digests() {
     const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
     let cases = [
         (Method::NewtonCg, 0xf760_362d_9a91_9afa_u64),
-        (Method::NewtonPcg, 0x988d_159b_1dc5_d42e),
+        // Steihaug's boundary root uses the Citardauq form when the
+        // metric derivative is nonnegative, so these bits moved.
+        (Method::NewtonPcg, 0x4cbd_26bc_186d_abb2),
         (Method::fire(FireKind::V2), 0x552b_a4b9_b0eb_63a9),
         (Method::lbfgs(), 0x9753_1d14_9209_f75e),
     ];
@@ -465,7 +467,9 @@ fn newton_cg_on_the_sphere_keeps_its_endpoints_and_calls() {
         ),
         (
             Method::NewtonPcg,
-            [0.372687989658418, 0.036026827336441, 0.927257100310608],
+            // Same root. The point stays on the unit sphere, the call
+            // count is unchanged, and the Riemannian gradient is smaller.
+            [0.372687989654478, 0.0360268273692181, 0.9272571003109182],
             73,
             [0.942775413091655, 0.006550539264434, 0.333364081606288],
             72,

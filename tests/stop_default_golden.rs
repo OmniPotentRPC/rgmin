@@ -175,8 +175,11 @@ const GOLDEN: &[&str] = &[
     "rosenbrock/ode12r steps=120 status=Budget value=3fac1e3189f228e3 grad=3fdb11bdea77a5c9 coords=8e0105cdddadade7",
     "morse/diis steps=21 status=Tolerance value=c000ff6a3210c7a6 grad=3e41d0003f84f7be coords=97704a13b6f369d6",
     "rosenbrock/diis steps=120 status=Budget value=3ed4d63044c3b4af grad=3f620ae705522f60 coords=d93b46d175e99264",
-    "morse/newton-cg steps=8 status=Tolerance value=c000ff6a3210c7a6 grad=3cf4838b35a8ae65 coords=a8db5ce8d7503b0b",
-    "rosenbrock/newton-cg steps=35 status=Tolerance value=3a885d0a00000000 grad=3d935d981c3d500e coords=450caff9540bd04d",
+    // Steihaug's boundary root uses the Citardauq form when the
+    // metric derivative is nonnegative. Step counts stay put and both
+    // gradient norms are smaller.
+    "morse/newton-cg steps=8 status=Tolerance value=c000ff6a3210c7a6 grad=3cf4838b35a8ae5e coords=e24b97525f3b9004",
+    "rosenbrock/newton-cg steps=35 status=Tolerance value=3a6c5f4800000000 grad=3d84e272b055025f coords=7bd308237e768a20",
     "rosenbrock/pso steps=60 status=Budget value=3f5ce58875dd0e04 grad=3fb08df6f2c33387 coords=bb9028d813d76aeb",
     "morse/scg steps=10 status=StepTolerance value=c000ff6a3210c6e4 grad=3eb2e6ec4a05c8de coords=e45d85bf79340566",
 ];
