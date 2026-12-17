@@ -1296,7 +1296,7 @@ dependencies = [
 
 [[package]]
 name = "rgmin"
-version = "1.2.0"
+version = "1.2.1"
 dependencies = [
  "approx",
  "cc",
