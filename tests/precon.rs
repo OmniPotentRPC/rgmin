@@ -240,6 +240,147 @@ fn estimate_mu_recovers_a_scaled_metric() {
     assert!((mu - mu_true).abs() < 1e-8, "mu {mu}");
 }
 
+fn scaled_chain(mu_true: f64) -> (Array1<f64>, Neighbours, ExpParams, Exp) {
+    let (geom, neigh, mut params) = chain(6);
+    params.lengths = Some([8.0, 2.0, 2.0]);
+    params.mu = None;
+    let metric = Exp::assemble(geom.view(), &neigh, &params, mu_true, 1.0).unwrap();
+    (geom, neigh, params, metric)
+}
+
+fn mu_of(scale: f64, floor: bool) -> Result<f64, rgmin::Error> {
+    let (geom, neigh, params, metric) = scaled_chain(1.0);
+    let params = params.with_floor_mu(floor);
+    let grad = |x: ArrayView1<f64>| scale * metric.apply(x);
+    estimate_mu(geom.view(), &neigh, &params, grad)
+}
+
+#[test]
+fn the_default_keeps_a_ratio_below_one() {
+    let mu = mu_of(0.25, false).unwrap();
+    assert!(
+        (mu - 0.25).abs() < 1e-8,
+        "default estimate {mu} should stay below 1"
+    );
+}
+
+#[test]
+fn the_floor_replaces_a_ratio_below_one_with_one() {
+    assert_eq!(mu_of(0.25, true).unwrap().to_bits(), 1.0_f64.to_bits());
+    assert_eq!(mu_of(0.0, true).unwrap().to_bits(), 1.0_f64.to_bits());
+    assert_eq!(mu_of(-0.5, true).unwrap().to_bits(), 1.0_f64.to_bits());
+}
+
+#[test]
+fn the_floor_leaves_a_ratio_above_one() {
+    let mu = mu_of(3.5, true).unwrap();
+    assert!((mu - 3.5).abs() < 1e-8, "floored estimate {mu}");
+}
+
+#[test]
+fn a_nonpositive_ratio_is_still_an_error_without_the_floor() {
+    assert!(mu_of(0.0, false).is_err());
+    assert!(mu_of(-0.5, false).is_err());
+}
+
+#[test]
+fn the_floor_makes_the_inverse_step_four_times_shorter() {
+    let (geom, neigh, params, _) = scaled_chain(1.0);
+    let low = Exp::assemble(geom.view(), &neigh, &params, 0.25, 1.0).unwrap();
+    let unit = Exp::assemble(geom.view(), &neigh, &params, 1.0, 1.0).unwrap();
+    let mut g = Array1::zeros(geom.len());
+    g[1] = 0.2;
+    let long = low.solve(g.view()).expect("solve at 0.25");
+    let short = unit.solve(g.view()).expect("solve at 1");
+    let nlong = long.dot(&long).sqrt();
+    let nshort = short.dot(&short).sqrt();
+    assert!(
+        (nlong / nshort - 4.0).abs() < 1e-8,
+        "||P(0.25)^-1 g|| / ||P(1)^-1 g|| = {}",
+        nlong / nshort
+    );
+}
+
+fn session_scale(floor: bool, supplied: Option<f64>) -> f64 {
+    let mu_true = 0.25;
+    let (geom, neigh, mut params, _) = scaled_chain(1.0);
+    let metric = Exp::assemble(geom.view(), &neigh, &params, mu_true, 1.0).unwrap();
+    let obj = FixedMetric {
+        p: metric,
+        bounds: Bounds::new(
+            Array1::from_elem(geom.len(), -1e6),
+            Array1::from_elem(geom.len(), 1e6),
+            0.0,
+        ),
+    };
+    params.floor_mu = floor;
+    params.mu = supplied;
+    let mut x = geom.clone();
+    x[1] = 0.2;
+    let control = Control::default()
+        .with_maxiter(1)
+        .with_gtol(1e-14)
+        .with_istep(1.0)
+        .with_maxmove(None);
+    let mut solver = Solver::new(Method::lbfgs_with_memory(5), control, x.len());
+    solver
+        .set_lbfgs_step(rgmin::LbfgsStep::capped(10.0))
+        .unwrap();
+    solver.set_atom_maxmove(0.0);
+    solver.set_exp(geom.view(), &neigh, &params).unwrap();
+    solver.step(&obj, &mut x).unwrap();
+    solver.precon_scale().unwrap()
+}
+
+#[test]
+fn a_session_keeps_a_low_estimate_until_the_floor_is_set() {
+    let raw = session_scale(false, None);
+    let capped = session_scale(true, None);
+    assert!(
+        (raw - 0.25).abs() < 1e-6,
+        "session estimate without the floor is {raw}"
+    );
+    assert_eq!(capped.to_bits(), 1.0_f64.to_bits());
+}
+
+#[test]
+fn set_exp_mu_floor_caps_the_next_estimate() {
+    let (geom, neigh, params, _) = scaled_chain(1.0);
+    let metric = Exp::assemble(geom.view(), &neigh, &params, 0.25, 1.0).unwrap();
+    let obj = FixedMetric {
+        p: metric,
+        bounds: Bounds::new(
+            Array1::from_elem(geom.len(), -1e6),
+            Array1::from_elem(geom.len(), 1e6),
+            0.0,
+        ),
+    };
+    let mut bare = Solver::new(Method::lbfgs_with_memory(5), Control::default(), geom.len());
+    assert!(!bare.set_exp_mu_floor(true));
+    let mut x = geom.clone();
+    x[1] = 0.2;
+    let control = Control::default()
+        .with_maxiter(1)
+        .with_gtol(1e-14)
+        .with_istep(1.0)
+        .with_maxmove(None);
+    let mut solver = Solver::new(Method::lbfgs_with_memory(5), control, x.len());
+    solver.set_atom_maxmove(0.0);
+    solver
+        .set_lbfgs_step(rgmin::LbfgsStep::capped(10.0))
+        .unwrap();
+    solver.set_exp(geom.view(), &neigh, &params).unwrap();
+    assert!(solver.set_exp_mu_floor(true));
+    solver.step(&obj, &mut x).unwrap();
+    assert_eq!(solver.precon_scale().unwrap().to_bits(), 1.0_f64.to_bits());
+}
+
+#[test]
+fn a_supplied_scale_is_not_replaced_by_the_floor() {
+    let scale = session_scale(true, Some(0.25));
+    assert_eq!(scale.to_bits(), 0.25_f64.to_bits());
+}
+
 struct ModelQuad<P> {
     apply: P,
     dim: usize,

@@ -2749,6 +2749,7 @@ fn exp_params_from_c(p: &rgmin_exp_t) -> ExpParams {
         },
         recalc_mu: p.recalc_mu != 0,
         lengths,
+        floor_mu: false,
     }
 }
 
@@ -10060,7 +10061,16 @@ mod default_tests {
         Option<usize>,
         (bool, bool),
     );
-    type ExpBits = (u64, u64, Option<u64>, Option<u64>, Option<u64>, bool, Cell);
+    type ExpBits = (
+        u64,
+        u64,
+        Option<u64>,
+        Option<u64>,
+        Option<u64>,
+        bool,
+        Cell,
+        bool,
+    );
     type LindhBits = (u64, Option<u64>, bool, bool, Cell, Option<u64>, bool);
     type FfBits = (u64, Option<u64>, Cell, Option<u64>, bool);
     type EigenBits = (EigensolverKind, usize, usize, usize, u64, usize, usize);
@@ -10119,6 +10129,7 @@ mod default_tests {
             r_cut,
             recalc_mu,
             lengths,
+            floor_mu,
         } = params;
         (
             a.to_bits(),
@@ -10128,6 +10139,7 @@ mod default_tests {
             opt(r_cut),
             recalc_mu,
             cell(lengths),
+            floor_mu,
         )
     }
 

@@ -7801,6 +7801,22 @@ impl Solver {
         }
     }
 
+    /// Cap the next exponential energy-scale estimate at 1.
+    ///
+    /// A finite estimate below 1 becomes 1, as in ASE 3.29.0
+    /// `Exp.estimate_mu`. The default is off. A scale the caller
+    /// supplied, and a scale already stored, stay until the next
+    /// estimate. Returns false when no exponential preconditioner
+    /// is installed.
+    #[must_use]
+    pub fn set_exp_mu_floor(&mut self, on: bool) -> bool {
+        let Some(Slot::Exp(state)) = self.precon.as_mut() else {
+            return false;
+        };
+        state.set_floor_mu(on);
+        true
+    }
+
     /// Keep every pair of `set` at its length. The method memory restarts.
     pub fn set_distance_constraints(&mut self, set: DistanceConstraints) -> Result<()> {
         self.refuse_constraint_settings(&set)?;

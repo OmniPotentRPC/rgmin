@@ -154,6 +154,13 @@ pub struct ExpParams {
     /// `None` uses the span of the supplied positions. A nonpositive
     /// component falls back to that span.
     pub lengths: Option<[f64; 3]>,
+    /// Replace a finite energy-scale estimate below 1 with 1.
+    ///
+    /// ASE 3.29.0 `Exp.estimate_mu` does this when `mu < 1.0`
+    /// (ase/optimize/precon/precon.py, the capping branch). The default
+    /// is off, so a positive estimate below 1 is kept. A caller-supplied
+    /// [`Self::mu`] is not replaced.
+    pub floor_mu: bool,
 }
 
 with_setters!(ExpParams {
@@ -164,6 +171,7 @@ with_setters!(ExpParams {
     with_r_cut => r_cut: opt f64,
     with_recalc_mu => recalc_mu: val bool,
     with_lengths => lengths: opt [f64; 3],
+    with_floor_mu => floor_mu: val bool,
 });
 
 impl Default for ExpParams {
@@ -176,6 +184,7 @@ impl Default for ExpParams {
             r_cut: None,
             recalc_mu: false,
             lengths: None,
+            floor_mu: false,
         }
     }
 }
@@ -490,6 +499,11 @@ impl ExpState {
         self.mu
     }
 
+    /// The next estimate uses the ASE cap when `on` is true.
+    pub(crate) fn set_floor_mu(&mut self, on: bool) {
+        self.params.floor_mu = on;
+    }
+
     pub(crate) fn matrix(&self) -> Option<&Exp> {
         self.matrix.as_ref()
     }
@@ -749,6 +763,8 @@ pub fn sine_probe(positions: ArrayView1<f64>, r_nn: f64, lengths: Option<[f64; 3
 /// `grad` is `∇E`. The denominator is this preconditioner at `μ = 1`,
 /// including `C_stab`. A nonpositive or nonfinite ratio is an error;
 /// the session then keeps the previous scale, or `1` if it has none.
+/// [`ExpParams::floor_mu`] replaces a finite ratio below 1 with 1 before
+/// that test, so a nonpositive finite ratio becomes 1 instead of an error.
 pub fn estimate_mu<G>(
     positions: ArrayView1<f64>,
     neighbours: &Neighbours,
@@ -803,7 +819,18 @@ where
             what: "mu estimate denominator vanished",
         });
     }
-    let mu = num / den;
+    finish_mu(num / den, params.floor_mu)
+}
+
+/// A finite ratio below 1 becomes 1 when `floor` is set.
+///
+/// The comparison is the one in ASE 3.29.0 `Exp.estimate_mu`: `mu < 1.0`.
+/// A ratio that is not finite, and a nonpositive ratio with the floor
+/// off, is the same error as before.
+fn finish_mu(mu: f64, floor: bool) -> Result<f64> {
+    if floor && mu.is_finite() && mu < 1.0 {
+        return Ok(1.0);
+    }
     if !(mu.is_finite() && mu > 0.0) {
         return Err(Error::Precon {
             what: "mu estimate is not positive",
