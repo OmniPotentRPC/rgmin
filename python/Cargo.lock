@@ -600,6 +600,7 @@ dependencies = [
  "multiversion",
  "ndarray",
  "rand",
+ "rgsafemath-core",
  "thiserror",
 ]
 
@@ -611,6 +612,11 @@ dependencies = [
  "pyo3",
  "rgmin",
 ]
+
+[[package]]
+name = "rgsafemath-core"
+version = "0.2.0"
+source = "git+https://github.com/OmniPotentRPC/rgsafemath?rev=b802d5faa0fb21e4601ab55af861578a2f262695#b802d5faa0fb21e4601ab55af861578a2f262695"
 
 [[package]]
 name = "rustix"
