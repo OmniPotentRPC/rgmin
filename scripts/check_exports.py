@@ -39,7 +39,9 @@ from check_abi import BASELINE, ROOT, names
 # and tests/cxx_headers.cpp link that way. v0.7.0 and v0.8.0 shipped
 # these names, so hiding them would break released callers.
 # readcon-core: linked only with `readcon`.
-DEPENDENCY_CRATES = ("eindir_core", "readcon_core")
+# minimage: linked only with `descriptor`, through rgdesc-core, whose
+# dependency keeps the minimage `capi` default feature on.
+DEPENDENCY_CRATES = ("eindir_core", "minimage", "readcon_core")
 # A name eindir-core adds becomes public only once it is listed here.
 EINDIR_REEXPORTS = frozenset(
     {
