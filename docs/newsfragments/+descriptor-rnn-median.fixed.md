@@ -1,0 +1,1 @@
+- `DescriptorPrecon` derives its default rebuild radius from the median minimum-image nearest-neighbor distance. The maximum over atoms grew with any departed fragment and ignored periodic images.

@@ -25,7 +25,7 @@
 use std::sync::Arc;
 
 use ndarray::{Array1, Array2, ArrayView1};
-use rgdesc_core::{CellSpec, Descriptor};
+use rgdesc_core::{CellSpec, Descriptor, SystemView, median_nearest_neighbor_distance};
 use rgsafemath_core::dot2;
 
 use super::geom::require_atoms;
@@ -115,33 +115,26 @@ fn validate_params(params: &DescriptorParams) -> Result<()> {
     Ok(())
 }
 
-/// Physical nearest-neighbor distance \(r_{\mathrm{nn}} = \max_i \min_{j \ne i} \|r_i - r_j\|\)
-/// directly from coordinates (Packwood et al., *J. Chem. Phys.* 144, 164109, 2016, Eq. 12).
-fn nearest_neighbor_scale(positions: ArrayView1<f64>) -> f64 {
+/// Typical nearest-neighbor distance \(r_{\mathrm{nn}}\): the median over atoms of
+/// each atom's minimum-image nearest-neighbor distance under `cell`.
+///
+/// The median, not the maximum, keeps the scale at the bonded length when one
+/// fragment drifts away (dissociation, a desorbing adsorbate), and the minimum
+/// image keeps it at the bonded length across periodic boundaries. Returns 1.0
+/// when fewer than two distinct atoms exist.
+fn nearest_neighbor_scale(positions: ArrayView1<f64>, cell: CellSpec) -> f64 {
     let n_atoms = positions.len() / 3;
     if n_atoms < 2 {
         return 1.0;
     }
-    let mut r_nn = 0.0_f64;
-    for i in 0..n_atoms {
-        let mut d_min = f64::INFINITY;
-        for j in 0..n_atoms {
-            if i == j {
-                continue;
-            }
-            let dx = positions[3 * j] - positions[3 * i];
-            let dy = positions[3 * j + 1] - positions[3 * i + 1];
-            let dz = positions[3 * j + 2] - positions[3 * i + 2];
-            let d = (dx * dx + dy * dy + dz * dz).sqrt();
-            if d.is_finite() && d > 0.0 && d < d_min {
-                d_min = d;
-            }
-        }
-        if d_min.is_finite() {
-            r_nn = r_nn.max(d_min);
-        }
-    }
-    if r_nn > f64::EPSILON { r_nn } else { 1.0 }
+    let coords: Vec<[f64; 3]> = (0..n_atoms)
+        .map(|a| [positions[3 * a], positions[3 * a + 1], positions[3 * a + 2]])
+        .collect();
+    SystemView::new(&coords, None, cell, None)
+        .and_then(|sys| median_nearest_neighbor_distance(&sys))
+        .ok()
+        .filter(|r| r.is_finite() && *r > f64::EPSILON)
+        .unwrap_or(1.0)
 }
 
 /// Estimate initial curvature scale \(\mu_0\) along the horizontal preconditioned
@@ -314,7 +307,7 @@ impl DescriptorPrecon {
         let rebuild_radius = if params.rebuild_radius > 0.0 {
             params.rebuild_radius
         } else {
-            nearest_neighbor_scale(positions)
+            nearest_neighbor_scale(positions, cell)
         };
         let lambda_eff = if hp.rho >= 1.0 {
             hp.mean_sv2
@@ -476,6 +469,31 @@ mod tests {
     use rgdesc_core::{
         Aggregation, MorsePairConfig, MorsePairDescriptor, SoapConfig, SoapDescriptor,
     };
+
+    #[test]
+    fn nearest_neighbor_scale_ignores_a_departed_fragment_and_wraps_periodic_images() {
+        // Two bonded dimers (1.0 A) plus one atom 40 A away: the maximum of the
+        // per-atom minima would be 40 A; the median stays at the bond length.
+        let pos = array![
+            0.0, 0.0, 0.0, 1.0, 0.0, 0.0, // dimer 1
+            0.0, 5.0, 0.0, 1.0, 5.0, 0.0, // dimer 2
+            40.0, 40.0, 40.0, // departed atom
+        ];
+        let r = nearest_neighbor_scale(pos.view(), CellSpec::Free);
+        assert!((r - 1.0).abs() < 1e-12, "r_nn = {r}");
+        // Atoms 0.2 A and 9.8 A along x in a 10 A periodic box are 0.4 A apart.
+        let pbc = array![0.2, 0.0, 0.0, 9.8, 0.0, 0.0];
+        let cell = CellSpec::Orthorhombic {
+            lengths: [10.0, 10.0, 10.0],
+            periodic: [true; 3],
+        };
+        let r = nearest_neighbor_scale(pbc.view(), cell);
+        assert!((r - 0.4).abs() < 1e-12, "periodic r_nn = {r}");
+        assert_eq!(
+            nearest_neighbor_scale(array![0.0, 0.0, 0.0].view(), CellSpec::Free),
+            1.0
+        );
+    }
 
     #[test]
     fn soap_pullback_precon_is_spd_and_matches_cholesky() {
