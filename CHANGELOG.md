@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- towncrier release notes start -->
 
+## [1.2.3] - 2026-12-17
+
+### Added
+
+- Feature `conf` bridges rgconf v0.4.0 Cap'n Proto patches.
+
+### Fixed
+
+- `rgsafemath-core` 0.6.0 comes from crates.io.
+  The source revision pin is gone.
+  `Neumaier`, `Sum2`, and `dot2` keep the same call sites.
+
 ## [1.2.2] - 2026-12-17
 
 ### Fixed
