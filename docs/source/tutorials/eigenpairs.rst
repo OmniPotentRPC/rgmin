@@ -21,7 +21,7 @@ The listing is ``examples/tutorial_lowest_eigenpairs.py``, whole. Continuous int
 
 
     def hvp(_x: np.ndarray, vector: np.ndarray) -> np.ndarray:
-        return lam * np.asarray(vector, dtype=np.float64)
+        return np.asarray(lam * vector, dtype=np.float64)
 
 
     seed = np.zeros((3, 2))
