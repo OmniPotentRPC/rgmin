@@ -21,6 +21,7 @@ rgmin_constraints_set_settle
 rgmin_constraints_set_solver
 rgmin_constraints_set_tolerance
 rgmin_control_default
+rgmin_control_from_capnp
 rgmin_control_init
 rgmin_eigen_options_default
 rgmin_eigen_params_default

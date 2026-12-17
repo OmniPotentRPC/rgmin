@@ -9719,6 +9719,69 @@ pub unsafe extern "C" fn rgmin_control_init(
     rgmin_status_t::RGMIN_SUCCESS
 }
 
+/// Overlay a framed `OptimizerPatch` on [`rgmin_control_t::default`].
+///
+/// `bytes` is one message from `capnp::serialize::write_message`.
+/// An unset arm keeps the default record. The stop norm, the energy
+/// tolerance, and the force-call cap have no slot in this record, so
+/// those arms are applied on the Rust [`Control`] and then dropped.
+/// Returns [`rgmin_status_t::RGMIN_SUCCESS`] or a nonzero status.
+/// Linked when this crate is built with `capi` and `conf`.
+///
+/// # Safety
+/// `out` is non-null and writable for one [`rgmin_control_t`].
+/// `bytes` is non-null and readable for `len` bytes.
+#[cfg(all(feature = "capi", feature = "conf"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rgmin_control_from_capnp(
+    bytes: *const u8,
+    len: usize,
+    out: *mut rgmin_control_t,
+) -> rgmin_status_t {
+    ffi_status("rgmin_control_from_capnp", || {
+        if bytes.is_null() || out.is_null() {
+            set_last_error("rgmin_control_from_capnp: null pointer");
+            return rgmin_status_t::RGMIN_INVALID_PARAMETER;
+        }
+        let slice = unsafe { std::slice::from_raw_parts(bytes, len) };
+        let base = rgmin_control_t::default();
+        let mut control = control_from_c(&base);
+        let mut method = Method::Lbfgs {
+            memory: if base.memory == 0 { 10 } else { base.memory },
+        };
+        if let Err(err) = crate::conf::apply_optimizer_patch_bytes(&mut control, &mut method, slice)
+        {
+            set_last_error(&err.to_string());
+            return rgmin_status_t::RGMIN_INVALID_PARAMETER;
+        }
+        let mut written = base;
+        written.maxiter = control.maxiter;
+        written.gtol = control.gtol;
+        written.istep = control.istep;
+        written.maxmove = control.maxmove.unwrap_or(0.0);
+        if let Method::Lbfgs { memory } = method
+            && memory != 10
+        {
+            written.memory = memory;
+        }
+        match control.noise_floor {
+            Some(floor) => {
+                written.noise_eps = floor.eps_g;
+                written.noise_c = floor.c;
+                written.noise_eps_f = floor.eps_f.unwrap_or(0.0);
+            }
+            None => {
+                written.noise_eps = 0.0;
+                written.noise_c = base.noise_c;
+                written.noise_eps_f = 0.0;
+            }
+        }
+        written.require_convergence = i32::from(control.require_convergence);
+        unsafe { out.write(written) };
+        rgmin_status_t::RGMIN_SUCCESS
+    })
+}
+
 /// [`ExpParams::default`] as a C record. ABI minor 46.
 #[unsafe(no_mangle)]
 pub extern "C" fn rgmin_exp_default() -> rgmin_exp_t {

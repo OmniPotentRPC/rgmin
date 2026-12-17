@@ -57,6 +57,9 @@ mod compact_tr;
 /// CON checkpoint of an accepted point. Compiled only with `readcon`.
 #[cfg(feature = "readcon")]
 pub mod con_checkpoint;
+/// `rgconf` Cap'n Proto patch overlay. Compiled with `conf`.
+#[cfg(feature = "conf")]
+pub mod conf;
 mod control;
 mod diis;
 mod eon_cg;

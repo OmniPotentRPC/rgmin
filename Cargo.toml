@@ -20,6 +20,7 @@ crate-type = ["lib", "cdylib", "staticlib"]
 [features]
 default = ["simd"]
 capi = []
+conf = ["dep:rgconf", "dep:capnp"]
 par = ["dep:rayon"]
 simd = ["dep:multiversion"]
 highs = ["dep:highs", "dep:highs-sys"]
@@ -54,6 +55,8 @@ highs-sys = { version = "1.12", optional = true }
 readcon-core = { version = "=0.17.1", optional = true }
 rgdesc-core = { version = "0.1.1", optional = true }
 rug = { version = "1.30.0", default-features = false, features = ["complex", "float"], optional = true }
+capnp = { version = "0.20", optional = true }
+rgconf = { version = "=0.4.0", git = "https://github.com/OmniPotentRPC/rgconf", rev = "35b72927f5ffda8fdc90ad38f48e8eed983a2675", optional = true, features = ["capnp-wire"] }
 
 [dev-dependencies]
 approx = "0.5"

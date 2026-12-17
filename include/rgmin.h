@@ -324,6 +324,19 @@ typedef struct rgmin_control_t {
  *  \a c or any other size writes nothing and returns
  *  \c RGMIN_INVALID_PARAMETER. ABI minor 55. */
 rgmin_status_t rgmin_control_init(rgmin_control_t *c, size_t struct_size);
+/** Overlay one framed Cap'n Proto `OptimizerPatch` on
+ *  \ref rgmin_control_default and write that record to \a out.
+ *  An unset patch arm keeps the default, including gtol 1e-5, istep 1,
+ *  maxiter 100, and L-BFGS memory 0 (ten pairs). Returns 0 on success.
+ *  A null \a bytes or \a out, a frame that does not decode, or a method
+ *  this crate does not run (`rtr`, `samm`, `spectralCg`, `boxLbfgsB`,
+ *  `projectedGradient`, `highsLpQp`, `prfo`) returns a nonzero
+ *  \ref rgmin_status_t. The symbol is exported when the crate is built
+ *  with the `capi` and `conf` features. \c rgmin_control_t is unchanged.
+ *  The C record has no slot for the stop norm, the energy tolerance,
+ *  or the force-call cap, so those patch arms are not stored. */
+rgmin_status_t rgmin_control_from_capnp(const uint8_t *bytes, size_t len,
+                                        rgmin_control_t *out);
 /** Rust \c Control::default: maxiter 100, gtol 1e-5, istep 1, memory 0
  *  (10 L-BFGS pairs, 6 for DIIS), maxmove 0 (the default caps),
  *  noise_eps 0 (no floor), noise_c 3, require_convergence 0, and
