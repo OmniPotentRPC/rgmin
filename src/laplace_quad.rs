@@ -659,7 +659,7 @@ pub fn psis_smooth_log_weights(raw_log_w: &[f64]) -> (Vec<f64>, f64, f64) {
     let lw_cut = raw_log_w[order[cut_idx - 1]];
     let exceed: Vec<f64> = order[cut_idx..]
         .iter()
-        .map(|&i| (raw_log_w[i] - lw_cut).exp() - 1.0)
+        .map(|&i| (raw_log_w[i] - lw_cut).exp_m1())
         .collect();
     let (k_hat, sigma) = fit_gpd_zhang_stephens(&exceed);
     let mut smoothed = raw_log_w.to_vec();
@@ -672,10 +672,11 @@ pub fn psis_smooth_log_weights(raw_log_w: &[f64]) -> (Vec<f64>, f64, f64) {
     if sigma > 0.0 && sigma.is_finite() && k_hat.is_finite() {
         for (rank, &orig_idx) in order[cut_idx..].iter().enumerate() {
             let p = (rank as f64 + 0.5) / m_tail as f64;
+            let neg_log1mp = -(-p).ln_1p();
             let q = if k_hat.abs() < k_small_tol {
-                -sigma * (1.0 - p).ln()
+                sigma * neg_log1mp
             } else {
-                sigma * ((1.0 - p).powf(-k_hat) - 1.0) / k_hat
+                sigma * (k_hat * neg_log1mp).exp_m1() / k_hat
             };
             let lw_new = (lw_cut + (1.0 + q.max(0.0)).ln()).min(max_lw);
             if lw_new.is_finite() {
