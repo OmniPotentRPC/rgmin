@@ -265,6 +265,23 @@ fn infallible<T>(result: std::result::Result<T, Infallible>) -> T {
     }
 }
 
+// Positive root of `|p + tau d|_M^2 = r2`, from the M-inner products on hand.
+fn boundary_tau(r2: f64, p_mp: f64, p_md: f64, d_md: f64) -> f64 {
+    if d_md <= 0.0 {
+        return 0.0;
+    }
+    let gap = (r2 - p_mp).max(0.0);
+    let disc = p_md.mul_add(p_md, d_md * gap).max(0.0);
+    let sd = disc.sqrt();
+    // Kahan Citardauq positive root: avoids -p_md + sqrt(disc) cancellation when p_md >= 0
+    if p_md >= 0.0 {
+        let denom = p_md + sd;
+        if denom > 0.0 { gap / denom } else { 0.0 }
+    } else {
+        (-p_md + sd) / d_md
+    }
+}
+
 /// [`steihaug_pcg`] on a product that can fail. The first error ends
 /// the solve.
 pub(crate) fn steihaug_pcg_with<F, P, E>(
@@ -300,21 +317,6 @@ where
     let model_drop = |p: &Array1<f64>, hp: &Array1<f64>| {
         -(dot(grad.view(), p.view()) + 0.5 * dot(p.view(), hp.view()))
     };
-    let boundary_tau = |p_mp: f64, p_md: f64, d_md: f64| -> f64 {
-        if d_md <= 0.0 {
-            return 0.0;
-        }
-        let gap = (r2 - p_mp).max(0.0);
-        let disc = p_md.mul_add(p_md, d_md * gap).max(0.0);
-        let sd = disc.sqrt();
-        // Kahan Citardauq positive root: avoids -p_md + sqrt(disc) cancellation when p_md >= 0
-        if p_md >= 0.0 {
-            let denom = p_md + sd;
-            if denom > 0.0 { gap / denom } else { 0.0 }
-        } else {
-            (-p_md + sd) / d_md
-        }
-    };
 
     if !(rz.is_finite() && rz > 0.0) {
         // A broken or indefinite preconditioner forfeits its metric;
@@ -338,7 +340,7 @@ where
         }
         if dhd <= 0.0 {
             // Negative curvature: follow d to the boundary.
-            let tau = boundary_tau(p_mp, p_md, d_md);
+            let tau = boundary_tau(r2, p_mp, p_md, d_md);
             axpy(tau, d.view(), &mut p);
             axpy(tau, hd.view(), &mut hp);
             let drop = model_drop(&p, &hp);
@@ -347,7 +349,7 @@ where
         let alpha = rz / dhd;
         let p_mp_next = p_mp + 2.0 * alpha * p_md + alpha * alpha * d_md;
         if p_mp_next >= r2 {
-            let tau = boundary_tau(p_mp, p_md, d_md);
+            let tau = boundary_tau(r2, p_mp, p_md, d_md);
             axpy(tau, d.view(), &mut p);
             axpy(tau, hd.view(), &mut hp);
             let drop = model_drop(&p, &hp);
@@ -1381,5 +1383,69 @@ mod tests {
         // against a first-order tilt of -8/7 * 1e-160.
         let tilt = evecs[(1, 0)] / evecs[(0, 0)];
         assert!(tilt < -5e-161 && tilt > -2e-160, "tilt = {tilt:e}");
+    }
+
+    fn m_dot(m: &[f64], a: &[f64], b: &[f64]) -> f64 {
+        m.iter()
+            .zip(a.iter())
+            .zip(b.iter())
+            .map(|((mi, ai), bi)| mi * ai * bi)
+            .sum()
+    }
+
+    #[test]
+    fn boundary_tau_lands_on_the_boundary_for_both_p_md_signs() {
+        // p_md > 0 and p_md == 0 take the Citardauq root.
+        // p_md < 0 takes the direct root, including a near-boundary
+        // direction where the Citardauq denominator cancels.
+        let radial = 1.0 - 2f64.powi(-40);
+        let axis = 0.5_f64.sqrt() * radial;
+        let rows = [
+            (
+                1.5,
+                vec![2.0, 0.5, 3.0],
+                vec![0.2, -0.3, 0.1],
+                vec![0.4, 0.2, -0.1],
+            ),
+            (2.0, vec![4.0, 1.0], vec![0.25, 0.0], vec![0.0, 0.5]),
+            (1.0, vec![1.0], vec![radial], vec![1.0]),
+            (
+                1.5,
+                vec![2.0, 0.5, 3.0],
+                vec![0.2, -0.3, 0.1],
+                vec![-0.4, -0.2, 0.1],
+            ),
+            (1.0, vec![1.0, 1.0], vec![axis, axis], vec![-3.0, -0.5]),
+        ];
+        let mut saw_negative = false;
+        let mut saw_nonnegative = false;
+        for (delta, m, p, d) in rows {
+            let p_mp = m_dot(&m, &p, &p);
+            let p_md = m_dot(&m, &p, &d);
+            let d_md = m_dot(&m, &d, &d);
+            assert!(d_md > 0.0, "d_md = {d_md}");
+            assert!(p_mp < delta * delta, "p_mp = {p_mp}");
+            if p_md < 0.0 {
+                saw_negative = true;
+            } else {
+                saw_nonnegative = true;
+            }
+            let tau = boundary_tau(delta * delta, p_mp, p_md, d_md);
+            assert!(tau >= 0.0, "tau = {tau}, p_md = {p_md}");
+            let step: Vec<f64> = p
+                .iter()
+                .zip(d.iter())
+                .map(|(pi, di)| pi + tau * di)
+                .collect();
+            let norm = m_dot(&m, &step, &step).sqrt();
+            let tol = 8.0 * f64::EPSILON * delta;
+            let err = (norm - delta).abs();
+            assert!(
+                err <= tol,
+                "p_md = {p_md:e}, tau = {tau:e}, norm = {norm:.16e}, delta = {delta}, err = {err:e}, tol = {tol:e}"
+            );
+        }
+        assert!(saw_negative, "no row has p_md < 0");
+        assert!(saw_nonnegative, "no row has p_md >= 0");
     }
 }

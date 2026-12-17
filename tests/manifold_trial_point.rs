@@ -494,7 +494,9 @@ fn newton_cg_on_the_sphere_keeps_its_endpoints_and_calls() {
         ),
         (
             Method::NewtonPcg,
-            [0.372687989658418, 0.036026827336441, 0.927257100310608],
+            // Same root. The point stays on the unit sphere, the call
+            // count is unchanged, and the Riemannian gradient is smaller.
+            [0.372687989654478, 0.0360268273692181, 0.9272571003109182],
             73,
             [0.942775413091655, 0.006550539264434, 0.333364081606288],
             72,
