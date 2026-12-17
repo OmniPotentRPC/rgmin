@@ -61,7 +61,7 @@ jobs:
           # Named features, not `--all-features`. The `readcon` feature
           # is a separate row so this staticlib does not link it.
           - name: all-features
-            args: --features capi,par,highs,slepc,primme,chase,libkrylov
+            args: --features capi,par,highs,slepc,primme,chase,libkrylov,descriptor
             readcon: "0"
           - name: readcon
             args: --features readcon
@@ -306,7 +306,7 @@ jobs:
           - name: capi-highs
             args: --features capi,highs
           - name: all-features
-            args: --features capi,par,highs,slepc,primme,chase,libkrylov
+            args: --features capi,par,highs,slepc,primme,chase,libkrylov,descriptor
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
