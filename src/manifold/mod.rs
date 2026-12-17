@@ -260,6 +260,10 @@ pub use poincare::PoincareBall;
 pub use positive::{Positive, inner as inner_pos, is_positive, typical_dist as typical_dist_pos};
 pub use product::{ProductFactor, ProductManifold, TangentMetric};
 pub use riemannian::{ManifoldFactor, RiemannianManifold, SpdMetric, StiefelRetraction};
+#[cfg(feature = "descriptor")]
+mod descriptor;
+#[cfg(feature = "descriptor")]
+pub use descriptor::DescriptorManifold;
 pub use rigid_quotient::RigidQuotient;
 pub use se3::Se3;
 pub use skewsymmetric::{

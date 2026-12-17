@@ -304,8 +304,16 @@ where
         if d_md <= 0.0 {
             return 0.0;
         }
-        let disc = (p_md * p_md + d_md * (r2 - p_mp)).max(0.0);
-        (-p_md + disc.sqrt()) / d_md
+        let gap = (r2 - p_mp).max(0.0);
+        let disc = p_md.mul_add(p_md, d_md * gap).max(0.0);
+        let sd = disc.sqrt();
+        // Kahan Citardauq positive root: avoids -p_md + sqrt(disc) cancellation when p_md >= 0
+        if p_md >= 0.0 {
+            let denom = p_md + sd;
+            if denom > 0.0 { gap / denom } else { 0.0 }
+        } else {
+            (-p_md + sd) / d_md
+        }
     };
 
     if !(rz.is_finite() && rz > 0.0) {

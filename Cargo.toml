@@ -2,7 +2,7 @@
 name = "rgmin"
 version = "1.1.2"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 license = "MIT"
 description = "Local first-order minimization and Riemannian steppers."
 repository = "https://github.com/OmniPotentRPC/rgmin"
@@ -31,6 +31,7 @@ libkrylov = ["dep:cc", "dep:pkg-config"]
 # other feature by name, so `--all-features` is not that row: this
 # dependency would otherwise be linked into the staticlib.
 readcon = ["dep:readcon-core"]
+descriptor = ["dep:rgdesc-core"]
 # rug is LGPL-3.0+ and its gmp-mpfr-sys builds GMP, MPFR and MPC from source
 # with autotools (m4, make, diffutils and a C compiler). The crate always
 # builds a staticlib and a cdylib. When `capi` is also enabled, including
@@ -43,6 +44,7 @@ eindir-core = { version = "0.6.0", features = ["capi"] }
 dlpk = { version = "0.1.5", features = ["ndarray"] }
 ndarray = "0.17"
 libm = "0.2.16"
+rgsafemath-core = { version = "=0.2.0", git = "https://github.com/OmniPotentRPC/rgsafemath", rev = "b802d5faa0fb21e4601ab55af861578a2f262695" }
 thiserror = "2"
 rand = "0.9"
 rayon = { version = "1.10", optional = true }
@@ -50,6 +52,7 @@ multiversion = { version = "=0.9.0", optional = true }
 highs = { version = "2.1", optional = true }
 highs-sys = { version = "1.12", optional = true }
 readcon-core = { version = "=0.17.1", optional = true }
+rgdesc-core = { version = "0.1.1", optional = true }
 rug = { version = "1.30.0", default-features = false, features = ["complex", "float"], optional = true }
 
 [dev-dependencies]

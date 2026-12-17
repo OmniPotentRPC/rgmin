@@ -263,6 +263,8 @@ pub use lowest_mode::{
     lowest_mode_precond, lowest_mode_precond_with, lowest_mode_primme, lowest_mode_slepc,
     lowest_mode_with, try_lowest_eigenpairs, try_lowest_eigenpairs_precond,
 };
+#[cfg(feature = "descriptor")]
+pub use manifold::DescriptorManifold;
 pub use manifold::{
     CenteredMatrix, ComplexCircle, Constant, EuclideanComplex, Grassmann, Hyperbolic, Manifold,
     ManifoldFactor, ManifoldKind, Multinomial, MultinomialDoublyStochastic, MultinomialSymmetric,
@@ -301,6 +303,8 @@ pub use precon::{
     bonded_terms, estimate_mu, max_atom_displacement, nearest_neighbour_distance, needs_rebuild,
     select_precon, sine_probe,
 };
+#[cfg(feature = "descriptor")]
+pub use precon::{DescriptorParams, DescriptorPrecon};
 pub use pso::minimize_pso;
 pub use qn::{
     SR1_DENOMINATOR_SKIP, minimize_bfgs, minimize_lbfgs, minimize_sd, minimize_sr1, minimize_sr2,

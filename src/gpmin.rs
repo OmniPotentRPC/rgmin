@@ -1003,8 +1003,8 @@ impl GaussianProcess {
         let w2 = self.weight * self.weight;
         let d1 = self.dim + 1;
 
-        let mut energy = self.prior_value;
-        let mut comp = 0.0;
+        let mut energy_acc = rgsafemath_core::Neumaier::new();
+        energy_acc.add(self.prior_value);
         let mut abs_sum = self.prior_value.abs();
         let mut grad: Array1<f64> = Array1::zeros(self.dim);
 
@@ -1024,14 +1024,8 @@ impl GaussianProcess {
             let k = w2 * portable_exp(-0.5 * r2);
             let combined = alpha_e + q;
             let term = k * combined;
-            // Neumaier compensated summation for energy.
-            let t = energy + term;
-            if energy.abs() >= term.abs() {
-                comp += (energy - t) + term;
-            } else {
-                comp += (term - t) + energy;
-            }
-            energy = t;
+            // Neumaier compensated summation for energy via rgsafemath-core.
+            energy_acc.add(term);
             abs_sum += term.abs();
 
             let k_inv_l2 = k * inv_l2;
@@ -1041,7 +1035,7 @@ impl GaussianProcess {
                 grad[a] += k_inv_l2 * alpha_g[a] - k_comb_inv_l2 * d;
             }
         }
-        energy += comp;
+        let energy = energy_acc.total();
         if !energy.is_finite() || grad.iter().any(|v| !v.is_finite()) {
             return Err(Error::GpMin {
                 what: "non-finite GP posterior prediction",

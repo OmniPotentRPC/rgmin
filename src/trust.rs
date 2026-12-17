@@ -48,8 +48,16 @@ pub fn dogleg_direction(hess: &Array2<f64>, grad: &Array1<f64>, delta: f64) -> A
     }
     let b = 2.0 * p_u.dot(&diff);
     let c = p_u.dot(&p_u) - radius * radius;
-    let disc = (b * b - 4.0 * a * c).max(0.0);
-    let tau = ((-b + disc.sqrt()) / (2.0 * a)).clamp(0.0, 1.0);
+    // Kahan Citardauq positive root: avoids -b + sqrt(disc) cancellation when b >= 0 and |4ac| << b^2
+    let disc = b.mul_add(b, -4.0 * a * c).max(0.0);
+    let sd = disc.sqrt();
+    let tau_raw = if b >= 0.0 {
+        let denom = b + sd;
+        if denom > 0.0 { -2.0 * c / denom } else { 0.0 }
+    } else {
+        (-b + sd) / (2.0 * a)
+    };
+    let tau = tau_raw.clamp(0.0, 1.0);
     &p_u + &(&diff * tau)
 }
 

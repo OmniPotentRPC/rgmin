@@ -1301,6 +1301,23 @@ impl Solver {
                 self.require_precon_dim(positions.len())?;
                 Slot::Ff(crate::precon::FfState::new(positions, terms, params)?)
             }
+            #[cfg(feature = "descriptor")]
+            PreconSpec::Descriptor {
+                descriptor,
+                positions,
+                atomic_numbers,
+                cell,
+                params,
+            } => {
+                self.require_precon_dim(positions.len())?;
+                Slot::Descriptor(crate::precon::DescriptorState::new(
+                    descriptor,
+                    positions,
+                    atomic_numbers,
+                    cell,
+                    params,
+                )?)
+            }
         };
         self.install_slot(slot);
         Ok(())
@@ -1376,6 +1393,29 @@ impl Solver {
         self.set_precon(PreconSpec::Ff {
             positions,
             terms,
+            params,
+        })
+    }
+
+    /// Install a scale-normalized Riemannian descriptor pullback metric
+    /// \(P(x) = J(x)^\top J(x) + \lambda_{\mathrm{eff}} I_{3N}\) at `positions`.
+    ///
+    /// Requires the `descriptor` feature (`rgdesc-core`). Rebuilds whenever the
+    /// largest atomic move exceeds `0.5 * params.rebuild_radius`.
+    #[cfg(feature = "descriptor")]
+    pub fn set_descriptor(
+        &mut self,
+        descriptor: std::sync::Arc<dyn rgdesc_core::Descriptor>,
+        positions: ArrayView1<f64>,
+        atomic_numbers: Option<Vec<u32>>,
+        cell: rgdesc_core::CellSpec,
+        params: &crate::precon::DescriptorParams,
+    ) -> Result<()> {
+        self.set_precon(PreconSpec::Descriptor {
+            descriptor,
+            positions,
+            atomic_numbers,
+            cell,
             params,
         })
     }
