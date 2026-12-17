@@ -7,7 +7,9 @@
 //! when the report clears the tolerance. Steps are `Solver::step`
 //! calls. Every oracle call counts. The final forces are evaluated
 //! again outside the session.
-//! `cargo bench --bench stop_norm`.
+//! `cargo bench --bench stop_norm -- --full`, or `RGMIN_BENCH_FULL=1`.
+//! `cargo test --all-targets` executes this harness-free binary and
+//! returns before the LJ38 and Pt256 runs.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
@@ -271,7 +273,14 @@ where
     }
 }
 
+fn full_campaign() -> bool {
+    std::env::var_os("RGMIN_BENCH_FULL").is_some() || std::env::args().any(|arg| arg == "--full")
+}
+
 fn main() {
+    if !full_campaign() {
+        return;
+    }
     let lbfgs = || Method::lbfgs_with_memory(20);
     let fire = || Method::fire(FireKind::V1);
     let fire2 = || Method::fire(FireKind::V2);

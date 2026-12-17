@@ -39,7 +39,9 @@
 //! method that stalls there stalls for a reason the set does not add.
 //! A third table gives every time of every rgmin row in round order, to
 //! the nanosecond, so the quartiles can be recomputed.
-//! `cargo bench --bench holonomic`.
+//! `cargo bench --bench holonomic -- --full`, or `RGMIN_BENCH_FULL=1`.
+//! `cargo test --all-targets` executes this harness-free binary and
+//! returns before the SPC/E campaign.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
@@ -645,7 +647,14 @@ struct Cell {
     times: Vec<f64>,
 }
 
+fn full_campaign() -> bool {
+    std::env::var_os("RGMIN_BENCH_FULL").is_some() || std::env::args().any(|arg| arg == "--full")
+}
+
 fn main() {
+    if !full_campaign() {
+        return;
+    }
     let (emstep, systems) = gromacs();
     let ase = ase();
     println!("{}", hardware());

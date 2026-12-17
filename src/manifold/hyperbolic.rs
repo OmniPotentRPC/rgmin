@@ -1122,10 +1122,18 @@ mod tests {
             assert_ne!(bits(&y), bits(&stayed3));
         }
         // A length-1 boost whose squares fit lands on the radius-2 sheet.
+        // `cosh(1)^2 - sinh(1)^2` is one ulp above 1, and libm `cosh`/`sinh`
+        // do not make the composed boost bit-identical to `cosh(2)` on every
+        // platform. The two sheet points stay within one ulp.
         let boost = array![rho.sinh(), rho.cosh()];
         let landed = Hyperbolic.retract(&x, &boost);
         let radius2 = zero_retract(&array![2.0_f64.cosh(), 2.0_f64.sinh()]);
-        assert_eq!(bits(&landed), bits(&radius2));
+        for (got, want) in landed.iter().zip(radius2.iter()) {
+            let gap = got.to_bits().abs_diff(want.to_bits());
+            assert!(gap <= 1, "boost {got} radius-2 {want} gap {gap}");
+        }
+        assert_stable_on_sheet(&landed);
+        assert_stable_on_sheet(&radius2);
         assert!((landed[0].acosh() - 2.0).abs() <= 2.0 * f64::EPSILON * 2.0);
         let wide = array![rho.cosh(), rho.sinh(), 0.0, 0.0];
         let v4 = array![1.0e200, 1.0e200, 1.0, 0.0];
