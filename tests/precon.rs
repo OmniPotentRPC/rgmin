@@ -376,6 +376,42 @@ fn set_exp_mu_floor_caps_the_next_estimate() {
 }
 
 #[test]
+fn set_exp_mu_floor_off_restores_the_low_estimate() {
+    let (geom, neigh, params, _) = scaled_chain(1.0);
+    let metric = Exp::assemble(geom.view(), &neigh, &params, 0.25, 1.0).unwrap();
+    let obj = FixedMetric {
+        p: metric,
+        bounds: Bounds::new(
+            Array1::from_elem(geom.len(), -1e6),
+            Array1::from_elem(geom.len(), 1e6),
+            0.0,
+        ),
+    };
+    let mut x = geom.clone();
+    x[1] = 0.2;
+    let control = Control::default()
+        .with_maxiter(1)
+        .with_gtol(1e-14)
+        .with_istep(1.0)
+        .with_maxmove(None);
+    let mut solver = Solver::new(Method::lbfgs_with_memory(5), control, x.len());
+    solver.set_atom_maxmove(0.0);
+    solver
+        .set_lbfgs_step(rgmin::LbfgsStep::capped(10.0))
+        .unwrap();
+    solver
+        .set_exp(geom.view(), &neigh, &params.with_floor_mu(true))
+        .unwrap();
+    assert!(solver.set_exp_mu_floor(false));
+    solver.step(&obj, &mut x).unwrap();
+    let mu = solver.precon_scale().unwrap();
+    assert!(
+        (mu - 0.25).abs() < 1e-6,
+        "estimate with the floor cleared is {mu}"
+    );
+}
+
+#[test]
 fn a_supplied_scale_is_not_replaced_by_the_floor() {
     let scale = session_scale(true, Some(0.25));
     assert_eq!(scale.to_bits(), 0.25_f64.to_bits());

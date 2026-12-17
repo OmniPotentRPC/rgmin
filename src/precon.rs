@@ -1667,4 +1667,29 @@ mod tests {
         assert!(!exp_gate_open(-1.0, 2.0, EXP_GATE_MAX_SPREAD));
         assert!((curvature_spread(2.0, 8.0) - 4.0).abs() < 1e-15);
     }
+
+    #[test]
+    fn the_mu_floor_is_the_ase_comparison() {
+        assert!(!ExpParams::default().floor_mu);
+        let below = 1.0_f64.next_down();
+        let above = 1.0_f64.next_up();
+        for mu in [below, 0.999, 0.5, 0.25, f64::MIN_POSITIVE, 0.0, -0.0, -0.5] {
+            assert_eq!(finish_mu(mu, true).unwrap().to_bits(), 1.0_f64.to_bits());
+        }
+        for mu in [1.0, above, 1.001, 3.5] {
+            assert_eq!(finish_mu(mu, true).unwrap().to_bits(), mu.to_bits());
+            assert_eq!(finish_mu(mu, false).unwrap().to_bits(), mu.to_bits());
+        }
+        for mu in [below, 0.25, f64::MIN_POSITIVE] {
+            assert_eq!(finish_mu(mu, false).unwrap().to_bits(), mu.to_bits());
+        }
+        for mu in [0.0, -0.0, -0.5] {
+            assert!(finish_mu(mu, false).is_err());
+        }
+        for floor in [false, true] {
+            for mu in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+                assert!(finish_mu(mu, floor).is_err(), "{mu} floor {floor}");
+            }
+        }
+    }
 }

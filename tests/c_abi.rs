@@ -3335,6 +3335,122 @@ fn c_abi_exp_mu_floor_rejects_a_missing_preconditioner() {
     unsafe { rgmin_solver_free(session) };
 }
 
+unsafe extern "C" fn soft_chain_eval(
+    _user: *mut c_void,
+    x: *const DLManagedTensorVersioned,
+    value_out: *mut f64,
+) -> rgmin_status_t {
+    let (p, n) = unsafe { cpu_f64(x) };
+    let mut v = 0.0;
+    for i in 0..n {
+        let c = unsafe { *p.add(i) };
+        v += c * c;
+    }
+    unsafe { *value_out = 0.025 * v };
+    rgmin_status_t::RGMIN_SUCCESS
+}
+
+/// `0.05 x`. The Rayleigh quotient against the two-atom metric at
+/// `mu = 1` is at most `0.05 / 0.1`, so the estimate is below 1.
+unsafe extern "C" fn soft_chain_grad(
+    _user: *mut c_void,
+    x: *const DLManagedTensorVersioned,
+    g: *mut DLManagedTensorVersioned,
+) -> rgmin_status_t {
+    let (p, n) = unsafe { cpu_f64(x) };
+    let (gp, gn) = unsafe { cpu_f64(g as *const _) };
+    assert_eq!(gn, n);
+    for i in 0..n {
+        unsafe { *(gp as *mut f64).add(i) = 0.05 * *p.add(i) };
+    }
+    rgmin_status_t::RGMIN_SUCCESS
+}
+
+/// Energy scale after one step with the floor calls in `floors`.
+fn c_exp_mu_after_floors(floors: &[i32]) -> f64 {
+    let ctrl = rgmin_control_t {
+        maxiter: 1,
+        gtol: 1e-12,
+        istep: 1.0,
+        memory: 4,
+        maxmove: 0.0,
+        noise_eps: 0.0,
+        noise_c: 0.0,
+        require_convergence: 0,
+        noise_eps_f: 0.0,
+    };
+    let session = unsafe { rgmin_solver_create(rgmin_method_t::RGMIN_LBFGS, &ctrl, 6) };
+    assert!(!session.is_null());
+    let params = rgmin_exp_t {
+        a: f64::NAN,
+        c_stab: f64::NAN,
+        mu: f64::NAN,
+        r_nn: 1.0,
+        r_cut: 0.0,
+        length_x: 0.0,
+        length_y: 0.0,
+        length_z: 0.0,
+        recalc_mu: 0,
+    };
+    let pair_i = [0u32];
+    let pair_j = [1u32];
+    let dist = [1.0f64];
+    let st = unsafe {
+        rgmin_solver_set_exp(
+            session,
+            &params,
+            pair_i.as_ptr(),
+            pair_j.as_ptr(),
+            dist.as_ptr(),
+            1,
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+        )
+    };
+    assert_eq!(st, rgmin_status_t::RGMIN_SUCCESS);
+    for &on in floors {
+        let st = unsafe { rgmin_solver_set_exp_mu_floor(session, on) };
+        assert_eq!(st, rgmin_status_t::RGMIN_SUCCESS);
+    }
+    let mut x = [0.4, 0.1, -0.2, -0.3, 0.2, 0.05];
+    let mut out = rgmin_report_t {
+        value: 0.0,
+        steps: 0,
+        grad_norm: 0.0,
+        stop: rgmin_stop_t::RGMIN_STOP_TOLERANCE,
+        converged: 0,
+    };
+    let xt = unsafe { rgmin_tensor_borrow_cpu_f64(x.as_mut_ptr(), 6) };
+    let st = unsafe {
+        rgmin_solver_step(
+            session,
+            Some(soft_chain_eval),
+            Some(soft_chain_grad),
+            std::ptr::null_mut(),
+            xt,
+            &mut out,
+        )
+    };
+    unsafe { rgmin_tensor_free(xt) };
+    assert_eq!(st, rgmin_status_t::RGMIN_SUCCESS);
+    let mu = unsafe { rgmin_solver_exp_mu(session) };
+    unsafe { rgmin_solver_free(session) };
+    mu
+}
+
+#[test]
+fn c_abi_exp_mu_floor_caps_the_estimate_and_clears() {
+    let raw = c_exp_mu_after_floors(&[]);
+    assert!(
+        raw > 0.0 && raw < 1.0,
+        "estimate without the floor is {raw}"
+    );
+    assert_eq!(c_exp_mu_after_floors(&[1]).to_bits(), 1.0_f64.to_bits());
+    assert_eq!(c_exp_mu_after_floors(&[7]).to_bits(), 1.0_f64.to_bits());
+    assert_eq!(c_exp_mu_after_floors(&[1, 0]).to_bits(), raw.to_bits());
+}
+
 /// Counts calls in `user`, a `(calls, saw a non-finite coordinate)` pair.
 unsafe extern "C" fn sent_eval(
     user: *mut c_void,
