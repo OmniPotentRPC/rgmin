@@ -501,14 +501,42 @@ enum InitialInverse {
     #[allow(dead_code)]
     Exp(crate::precon::Exp),
     Metric(crate::precon::Metric),
+    /// Scale-adaptive geometry metric: applies exact metric-whitened
+    /// Oren-Luenberger (1974) / Nocedal-Wright Eq. (7.20) scaling
+    /// \(\gamma_k = (s_k^\top y_k) / (y_k^\top P^{-1} y_k)\) whenever at least
+    /// one curvature pair is stored, and \(P^{-1}\) on empty memory.
+    #[allow(dead_code)]
+    MetricScaled(crate::precon::Metric),
 }
 
 impl InitialInverse {
     fn solve(&self, rhs: ArrayView1<'_, f64>) -> Option<Array1<f64>> {
         match self {
             Self::Exp(exp) => exp.solve(rhs),
-            Self::Metric(metric) => metric.solve(rhs),
+            Self::Metric(metric) | Self::MetricScaled(metric) => metric.solve(rhs),
         }
+    }
+
+    fn apply_with_pair(
+        &self,
+        rhs: ArrayView1<'_, f64>,
+        latest: Option<&Pair>,
+    ) -> Option<Array1<f64>> {
+        let mut solved = self.solve(rhs)?;
+        if let (Self::MetricScaled(metric), Some(pair)) = (self, latest)
+            && pair.sy.is_finite()
+            && pair.sy > 0.0
+            && let Some(py) = metric.solve(pair.y.view())
+        {
+            let ypinv_y = crate::vecops::dot(pair.y.view(), py.view());
+            if ypinv_y.is_finite() && ypinv_y > 0.0 {
+                let gamma_ol = pair.sy / ypinv_y;
+                if gamma_ol.is_finite() && gamma_ol > 0.0 {
+                    solved *= gamma_ol;
+                }
+            }
+        }
+        Some(solved)
     }
 }
 
@@ -706,6 +734,13 @@ impl Lbfgs {
     /// Install or clear a geometry-metric \(H_0 = P^{-1}\).
     pub(crate) fn set_h0(&mut self, h0: Option<crate::precon::Metric>) {
         self.h0 = h0.map(InitialInverse::Metric);
+    }
+
+    /// Install or clear a metric-whitened Oren-Luenberger scaled
+    /// geometry-metric \(H_0^{(k)} = \gamma_k^{\mathrm{OL}} P^{-1}\).
+    #[cfg(feature = "descriptor")]
+    pub(crate) fn set_h0_scaled(&mut self, h0: Option<crate::precon::Metric>) {
+        self.h0 = h0.map(InitialInverse::MetricScaled);
     }
 
     /// Install or clear an exponential \(H_0 = P^{-1}\).
@@ -971,7 +1006,9 @@ impl Lbfgs {
             // P; an indefinite Hessian falls back to gamma I and is counted.
             let solved = match (precon, installed) {
                 (Some(pmat), _) => Some(solve_spd(pmat, q)),
-                (None, Some(installed)) => Some(installed.solve(q.view())),
+                (None, Some(installed)) => {
+                    Some(installed.apply_with_pair(q.view(), self.memory.last()))
+                }
                 (None, None) => None,
             };
             match solved {
@@ -1004,7 +1041,11 @@ impl Lbfgs {
     pub(crate) fn direction_h0(&self, g: ArrayView1<f64>, h0: f64) -> Array1<f64> {
         let mut q = g.to_owned();
         let Ok(()) = two_loop_in_place(&self.memory, self.extra_updates, &mut q, |q| {
-            match self.exp_apply(q.view()) {
+            let applied = self
+                .h0
+                .as_ref()
+                .and_then(|inv| inv.apply_with_pair(q.view(), self.memory.last()));
+            match applied {
                 Some(solved) => *q = solved,
                 None => *q *= h0,
             }

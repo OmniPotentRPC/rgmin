@@ -1332,11 +1332,18 @@ impl Solver {
 
     fn install_slot(&mut self, slot: Slot) {
         let is_exp = matches!(&slot, Slot::Exp(_));
+        #[cfg(feature = "descriptor")]
+        let is_descriptor = matches!(&slot, Slot::Descriptor(_));
         let matrix = slot.metric().cloned();
         self.precon = Some(slot);
         self.exp = if is_exp { Some(()) } else { None };
         self.metric_epoch = self.metric_epoch.wrapping_add(1);
         if let Inner::Lbfgs(solver) = &mut self.inner {
+            #[cfg(feature = "descriptor")]
+            if is_descriptor {
+                solver.set_h0_scaled(matrix);
+                return;
+            }
             solver.set_h0(matrix);
         }
     }
@@ -1479,7 +1486,14 @@ impl Solver {
             self.metric_epoch = self.metric_epoch.wrapping_add(1);
         }
         let matrix = self.precon.as_ref().and_then(|s| s.metric().cloned());
+        #[cfg(feature = "descriptor")]
+        let is_descriptor = matches!(self.precon.as_ref(), Some(Slot::Descriptor(_)));
         if let Inner::Lbfgs(solver) = &mut self.inner {
+            #[cfg(feature = "descriptor")]
+            if is_descriptor {
+                solver.set_h0_scaled(matrix);
+                return Ok(());
+            }
             solver.set_h0(matrix);
         }
         Ok(())

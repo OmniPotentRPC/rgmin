@@ -64,3 +64,16 @@ metric build their own pairs with a cell list. The bench's ~-ff~ arm
 uses unit bond curvatures and an angle curvature of 0.1. That is a
 bonded geometric metric rather than the parameterised field of Makri, Ortner,
 and Kermode 2019.
+
+** Descriptor pullback preconditioner (~descriptor~ feature)
+
+Enable the optional ~descriptor~ Cargo feature to install a Riemannian
+pullback preconditioner (~PreconSpec::Descriptor~ / ~Solver::set_descriptor~)
+built from any ~rgdesc~ structural descriptor (SOAP, ACE, Morse pair, or
+inverse distance). By default (~DescriptorParams::default()~, ~damping = 0.0~),
+~DescriptorPrecon~ applies parameter-free Oracle Approximating Shrinkage (OAS)
+on the horizontal subspace, embeds the rigid kernel at unit eigenvalue,
+triggers rebuilds from the physical nearest-neighbor distance scale, estimates
+initial curvature with a descent-direction Rayleigh-quotient probe, and pairs
+with metric-whitened Oren-Luenberger scaling
+~gamma_k = (s_k^T y_k) / (y_k^T P^{-1} y_k)~ inside L-BFGS.

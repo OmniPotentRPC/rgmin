@@ -24,7 +24,7 @@
 use eindir_core::DifferentiableObjective;
 use ndarray::Array1;
 
-use crate::control::Control;
+use crate::control::{Control, StopNorm};
 use crate::error::{Error, Result};
 use crate::manifold::Manifold;
 use crate::report::{Report, Status, StopReason};
@@ -245,6 +245,22 @@ fn report_at(
     control.deliver(one_shot_report(value, pos, steps, gnorm, status).with_grad(Some(grad.clone())))
 }
 
+fn stop_metric<M>(
+    control: &Control,
+    manifold: &M,
+    point: &Array1<f64>,
+    rgrad: &Array1<f64>,
+    egrad: &Array1<f64>,
+) -> f64
+where
+    M: Manifold + ?Sized,
+{
+    match control.stop_norm {
+        StopNorm::MaxAtom => StopNorm::MaxAtom.of(manifold.project(point, egrad).view()),
+        _ => manifold.norm(point, rgrad),
+    }
+}
+
 fn stop_after<M, O>(
     stops: &mut StopRules,
     control: &Control,
@@ -254,6 +270,7 @@ fn stop_after<M, O>(
     value: f64,
     moved: bool,
     grad: &Array1<f64>,
+    egrad: &Array1<f64>,
 ) -> Option<Status>
 where
     M: Manifold + ?Sized,
@@ -262,8 +279,8 @@ where
     if control.etol.is_none() && control.max_evals.is_none() {
         return None;
     }
-    let gradient_met =
-        control.classify(manifold.norm(point, grad), grad.len()) != Status::Iterating;
+    let gnorm = stop_metric(control, manifold, point, grad, egrad);
+    let gradient_met = control.classify(gnorm, grad.len()) != Status::Iterating;
     stops.after(control, value, moved, obj.count(), true, gradient_met)
 }
 
@@ -286,6 +303,7 @@ struct Accepted {
     point: Array1<f64>,
     value: f64,
     grad: Array1<f64>,
+    egrad: Array1<f64>,
     s: Array1<f64>,
     y: Array1<f64>,
     transported: Vec<Pair>,
@@ -370,7 +388,7 @@ where
     M: Manifold + ?Sized,
     O: DifferentiableObjective<f64> + ?Sized,
 {
-    let (mut value, egrad) = obj.value_and_gradient(pos.view());
+    let (mut value, mut egrad) = obj.value_and_gradient(pos.view());
     if !value.is_finite() || egrad.len() != pos.len() || !all_finite(&egrad) {
         return Err(Error::Oracle {
             what: "non-finite value or gradient",
@@ -382,7 +400,7 @@ where
             what: "non-finite Riemannian gradient",
         });
     }
-    let g0 = manifold.norm(&pos, &grad);
+    let g0 = stop_metric(control, manifold, &pos, &grad, &egrad);
     if !g0.is_finite() {
         return Err(Error::Oracle {
             what: "non-finite Riemannian gradient",
@@ -393,10 +411,11 @@ where
     let mut stops = StopRules::from_start(value);
 
     for step in 0..control.maxiter {
-        let gnorm = manifold.norm(&pos, &grad);
+        let gnorm = stop_metric(control, manifold, &pos, &grad, &egrad);
         if let Some(report) = stop_now(control, value, &pos, step, &grad, gnorm, g0, params)? {
             return Ok(report);
         }
+        let rgnorm = manifold.norm(&pos, &grad);
         let accepted = match armijo(
             manifold, obj, control, params, &pos, value, &grad, &pairs, gamma,
         ) {
@@ -405,7 +424,7 @@ where
             }
             Armijo::Failed => {
                 if let Some(status) = stop_after(
-                    &mut stops, control, obj, manifold, &pos, value, false, &grad,
+                    &mut stops, control, obj, manifold, &pos, value, false, &grad, &egrad,
                 ) {
                     return report_at(control, value, pos, step + 1, &grad, gnorm, status);
                 }
@@ -413,10 +432,11 @@ where
             }
             Armijo::Accepted(accepted) => accepted,
         };
-        let left = gnorm;
+        let left = rgnorm;
         pos = accepted.point;
         value = accepted.value;
         grad = accepted.grad;
+        egrad = accepted.egrad;
         pairs = accepted.transported;
         if accept_pair(params, manifold, &pos, &accepted.s, &accepted.y, left) {
             let ys = manifold.inner(&pos, &accepted.s, &accepted.y);
@@ -432,14 +452,14 @@ where
             );
             gamma = ys / yy;
         }
-        if let Some(status) =
-            stop_after(&mut stops, control, obj, manifold, &pos, value, true, &grad)
-        {
-            let gnorm = manifold.norm(&pos, &grad);
+        if let Some(status) = stop_after(
+            &mut stops, control, obj, manifold, &pos, value, true, &grad, &egrad,
+        ) {
+            let gnorm = stop_metric(control, manifold, &pos, &grad, &egrad);
             return report_at(control, value, pos, step + 1, &grad, gnorm, status);
         }
     }
-    let gnorm = manifold.norm(&pos, &grad);
+    let gnorm = stop_metric(control, manifold, &pos, &grad, &egrad);
     let status = if ratio_met(gnorm, g0, params) {
         Status::Tolerance
     } else {
@@ -516,12 +536,23 @@ where
         }
     }
     let mut alpha = trial_scale(&eta, control);
+    if pairs.is_empty() && control.istep.is_finite() && control.istep > 0.0 {
+        let step_len = manifold.norm(pos, &eta);
+        let unit_open = if step_len.is_finite() && step_len > INITIAL_SCALE {
+            INITIAL_SCALE / step_len
+        } else {
+            INITIAL_SCALE
+        };
+        alpha = alpha.min(control.istep.min(unit_open));
+    }
     let mut best_decrease = 0.0;
+    let lo_factor = params.backtrack * params.backtrack * params.backtrack;
     for _ in 0..params.linesearch_max {
         if !(alpha.is_finite() && alpha > 0.0) {
             break;
         }
         let step = scaled(alpha, &eta);
+        let mut next_alpha = alpha * params.backtrack;
         match try_trial(manifold, obj, pos, grad, pairs, &step) {
             Trial::Bad => {}
             Trial::Oracle => return Armijo::Failed,
@@ -533,9 +564,18 @@ where
                 if ready.value <= value + params.armijo * alpha * slope {
                     return Armijo::Accepted(ready);
                 }
+                // Safeguarded exact quadratic interpolation (Nocedal-Wright Eq. 3.58),
+                // clamped to [backtrack^3 * alpha, backtrack * alpha] with zero extra constants.
+                let denom = 2.0 * (ready.value - value - alpha * slope);
+                if denom.is_finite() && denom > 0.0 {
+                    let quad = -slope * alpha * alpha / denom;
+                    if quad.is_finite() && quad > 0.0 {
+                        next_alpha = quad.clamp(lo_factor * alpha, params.backtrack * alpha);
+                    }
+                }
             }
         }
-        alpha *= params.backtrack;
+        alpha = next_alpha;
     }
     if control
         .noise_floor
@@ -607,6 +647,7 @@ where
         point,
         value: value_new,
         grad: rgrad,
+        egrad,
         s,
         y,
         transported,

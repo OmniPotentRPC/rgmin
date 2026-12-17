@@ -1,0 +1,3 @@
+- `DescriptorManifold` (`DescriptorManifold::oas`) and `DescriptorPrecon` now default to parameter-free Oracle Approximating Shrinkage (OAS) regularization with unit-trace horizontal metric normalization, exact horizontal/rigid embedding, compensated `dot2` Gram assembly, and a bit-exact single-entry coordinate cache.
+- `Solver` installs descriptor preconditioners with metric-whitened Oren-Luenberger scaling (`gamma_k = (s_k^T y_k) / (y_k^T P^{-1} y_k)`), physical nearest-neighbor rebuild thresholds, and descent-direction Rayleigh-quotient initial scale estimation.
+- `Rlbfgs` evaluates `StopNorm::MaxAtom` on the horizontal projected Euclidean force and uses safeguarded quadratic backtracking within the Armijo search.

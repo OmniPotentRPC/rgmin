@@ -420,5 +420,15 @@ Packing notes
   product inside a product is flattened and the weights multiply.
   ``Oblique { n, m }`` stays the token for a power of spheres.
 
+- ``DescriptorManifold`` (enabled with ``--features descriptor``) equips the
+  horizontal space ``R^{3N}/SE(3)`` (or ``R^{3N}/T(3)`` for periodic cells)
+  with the unit-trace pullback metric of any ``rgdesc`` structural
+  descriptor (SOAP, ACE, Morse pair, or inverse distance).
+  ``DescriptorManifold::oas`` selects closed-form Oracle Approximating
+  Shrinkage (OAS) with zero hand-tuned damping constants, compensated
+  ``dot2`` Gram assembly, and a bit-exact single-entry coordinate cache.
+  Pass it directly to ``Rlbfgs`` / ``Rcg``; with ``StopNorm::MaxAtom``,
+  convergence is checked on the physical horizontal Euclidean force.
+
 - ``set_project_rigid`` is the same horizontal projection as
   ``RigidQuotient`` and stays available on Euclidean.

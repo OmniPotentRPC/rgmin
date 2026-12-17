@@ -1,62 +1,64 @@
-//! Scale-normalized Riemannian descriptor pullback metric as a geometry preconditioner.
+//! Unit-trace OAS Riemannian descriptor pullback metric as a geometry preconditioner.
 //!
 //! For any smooth \(E(3)\)-invariant structural descriptor
 //! \(p:\mathbb{R}^{3N}\to\mathbb{R}^D\) with analytic Jacobian
-//! \(J(x) = \partial p/\partial x\) (`rgdesc_core::Descriptor`), the
-//! regularized pullback metric tensor is
+//! \(J(x) = \partial p/\partial x\) (`rgdesc_core::Descriptor`), let
+//! \(Z(x) \in \mathbb{R}^{3N \times k}\) be an orthonormal basis of the
+//! horizontal (rigid-mode-free or translation-free) tangent subspace and let
+//! \(\widehat{G}(x) = (1 - \rho) (J_Z^\top J_Z / \mu) + \rho I_k\) be the
+//! unit-trace Oracle-Approximating Shrinkage (OAS) horizontal pullback metric
+//! (Chen, Wiesel, Eldar, and Hero, *IEEE Trans. Signal Process.* 58(10),
+//! 5016--5029, 2010, Eq. (23)). Embedding \(\widehat{G}(x)\) with an exact
+//! unit rigid-mode complement yields
 //! \[
-//!   P(x) = J(x)^\top J(x) + \lambda_{\mathrm{eff}} I_{3N},
-//!   \qquad
-//!   \lambda_{\mathrm{eff}}
-//!   = \lambda \max\!\left(\frac{\|J(x)\|_F^2}{3N},\, 10^{-12}\right).
+//!   P_{\mathrm{horiz}}(x) = I_{3N} + Z(x)\bigl(\widehat{G}(x) - I_k\bigr)Z(x)^\top.
 //! \]
-//! Unlike bonded force-field metrics ([`super::Lindh`], [`super::Ff`]),
-//! \(P(x)\) requires no bond topology graph; unlike pairwise exponential
-//! metrics ([`super::Exp`]), SOAP and ACE pullbacks capture many-body
-//! angular stiffness directly and support periodic cells natively.
+//! Every rigid mode has exact eigenvalue \(1\) (preventing rigid-force
+//! amplification), the average eigenvalue over all \(3N\) coordinates is
+//! identically \(1\), and no arbitrary regularization constants are required.
 //!
-//! Gram products and Frobenius norms use 106-bit compensated inner products
-//! (`rgsafemath_core::dot2`). The assembled sparse SPD matrix shares the
-//! Jacobi-preconditioned conjugate-gradient solver, sine-probe energy scale
-//! [`super::model_scale`], and [`super::needs_rebuild`] hold policy with
-//! [`super::Exp`], [`super::Lindh`], and [`super::Ff`].
+//! Unlike bonded force-field metrics ([`super::Lindh`], [`super::Ff`]),
+//! \(P_{\mathrm{horiz}}(x)\) requires no bond topology graph; unlike pairwise
+//! exponential metrics ([`super::Exp`]), SOAP and ACE pullbacks capture
+//! many-body angular stiffness directly and support periodic cells natively.
 
 use std::sync::Arc;
 
 use ndarray::{Array1, Array2, ArrayView1};
-use rgdesc_core::{CellSpec, Descriptor, SystemView};
+use rgdesc_core::{CellSpec, Descriptor};
 use rgsafemath_core::dot2;
 
 use super::geom::require_atoms;
 use super::{
-    Csr, Metric, N_PAR_LINDH_APPLY, N_PAR_LINDH_SOLVE, max_atom_displacement, model_scale,
-    needs_rebuild,
+    Csr, Metric, N_PAR_LINDH_APPLY, N_PAR_LINDH_SOLVE, max_atom_displacement, needs_rebuild,
 };
+use crate::control::StopNorm;
 use crate::error::{Error, Result};
 use crate::lowest_mode::{ApplyPreconditioner, PreconditionerKind};
+use crate::manifold::descriptor::assemble_horizontal_pullback;
+use crate::rigid::project_out_rot_trans;
 
 /// Parameters of the descriptor pullback preconditioner [`DescriptorPrecon`].
 #[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct DescriptorParams {
-    /// Dimensionless scale-normalized Tikhonov damping \(\lambda > 0\)
-    /// multiplying \(\max(\|J\|_F^2 / (3N), 10^{-12})\). Default `1e-2`.
+    /// Dimensionless Tikhonov damping \(\lambda > 0\), or `0.0` (default) to
+    /// select closed-form parameter-free OAS shrinkage.
     pub damping: f64,
-    /// Optional energy scale \(\mu\). `None` estimates \(\mu\) on the next
-    /// solver step via the Packwood sine-probe Rayleigh quotient.
+    /// Optional energy scale \(\mu\). `None` estimates \(\mu_0\) on the first
+    /// refresh via the horizontal preconditioned descent Rayleigh quotient.
     pub mu: Option<f64>,
-    /// Rebuild threshold length scale in Angstrom (passed to
-    /// [`super::needs_rebuild`]: rebuilds when max atomic displacement exceeds
-    /// `0.5 * rebuild_radius`). Default `1.5`.
+    /// Rebuild threshold length scale in Angstrom, or `0.0` (default) to derive
+    /// the physical nearest-neighbor scale \(r_{\mathrm{nn}}\) directly from
+    /// the atomic coordinates (Packwood et al. 2016, Eq. 12).
     pub rebuild_radius: f64,
     /// Relative off-diagonal drop tolerance when storing \(P(x)\) in CSR:
     /// entries with \(|P_{ij}| \le \text{drop\_tol}\sqrt{P_{ii} P_{jj}}\)
-    /// are omitted. Default `1e-10`.
+    /// are omitted. Default \(\sqrt{\varepsilon_{\mathrm{mach}}}\).
     pub drop_tol: f64,
     /// Re-estimate \(\mu\) whenever the metric is rebuilt. Default `false`.
     pub recalc_mu: bool,
-    /// Optional orthorhombic lattice lengths for the sine probe when
-    /// `cell` is periodic. `None` uses the coordinate span.
+    /// Optional orthorhombic lattice lengths for periodic cells.
     pub lengths: Option<[f64; 3]>,
 }
 
@@ -72,10 +74,10 @@ with_setters!(DescriptorParams {
 impl Default for DescriptorParams {
     fn default() -> Self {
         Self {
-            damping: 1e-2,
+            damping: 0.0,
             mu: None,
-            rebuild_radius: 1.5,
-            drop_tol: 1e-10,
+            rebuild_radius: 0.0,
+            drop_tol: f64::EPSILON.sqrt(),
             recalc_mu: false,
             lengths: None,
         }
@@ -94,14 +96,14 @@ fn usable_mu(mu: Option<f64>) -> Result<Option<f64>> {
 }
 
 fn validate_params(params: &DescriptorParams) -> Result<()> {
-    if !(params.damping.is_finite() && params.damping > 0.0) {
+    if !(params.damping.is_finite() && params.damping >= 0.0) {
         return Err(Error::Precon {
-            what: "descriptor damping is not positive",
+            what: "descriptor damping must be finite and non-negative",
         });
     }
-    if !(params.rebuild_radius.is_finite() && params.rebuild_radius > 0.0) {
+    if !(params.rebuild_radius.is_finite() && params.rebuild_radius >= 0.0) {
         return Err(Error::Precon {
-            what: "descriptor rebuild_radius is not positive",
+            what: "descriptor rebuild_radius must be finite and non-negative",
         });
     }
     if !(params.drop_tol.is_finite() && params.drop_tol >= 0.0) {
@@ -113,16 +115,117 @@ fn validate_params(params: &DescriptorParams) -> Result<()> {
     Ok(())
 }
 
-/// Assembled scale-normalized descriptor pullback preconditioner \(P(x)\).
+/// Physical nearest-neighbor distance \(r_{\mathrm{nn}} = \max_i \min_{j \ne i} \|r_i - r_j\|\)
+/// directly from coordinates (Packwood et al., *J. Chem. Phys.* 144, 164109, 2016, Eq. 12).
+fn nearest_neighbor_scale(positions: ArrayView1<f64>) -> f64 {
+    let n_atoms = positions.len() / 3;
+    if n_atoms < 2 {
+        return 1.0;
+    }
+    let mut r_nn = 0.0_f64;
+    for i in 0..n_atoms {
+        let mut d_min = f64::INFINITY;
+        for j in 0..n_atoms {
+            if i == j {
+                continue;
+            }
+            let dx = positions[3 * j] - positions[3 * i];
+            let dy = positions[3 * j + 1] - positions[3 * i + 1];
+            let dz = positions[3 * j + 2] - positions[3 * i + 2];
+            let d = (dx * dx + dy * dy + dz * dz).sqrt();
+            if d.is_finite() && d > 0.0 && d < d_min {
+                d_min = d;
+            }
+        }
+        if d_min.is_finite() {
+            r_nn = r_nn.max(d_min);
+        }
+    }
+    if r_nn > f64::EPSILON { r_nn } else { 1.0 }
+}
+
+/// Estimate initial curvature scale \(\mu_0\) along the horizontal preconditioned
+/// descent direction via a single finite-difference Rayleigh quotient
+/// \(\mu_0 = \frac{(g(x + v) - g(x))^\top v}{v^\top P v}\) with optimal
+/// mixed-precision step \(\delta = \sqrt{\varepsilon_{\mathrm{f32}}}\, r_{\mathrm{nn}}\).
+fn descent_rayleigh_scale<G>(
+    metric: &Metric,
+    positions: ArrayView1<f64>,
+    cell: CellSpec,
+    r_nn: f64,
+    grad_here: &Array1<f64>,
+    grad: G,
+) -> Option<f64>
+where
+    G: Fn(ArrayView1<f64>) -> Array1<f64>,
+{
+    let mut g_h = grad_here.clone();
+    if matches!(cell, CellSpec::Free) {
+        project_out_rot_trans(&mut g_h, positions);
+    } else {
+        let n = g_h.len() / 3;
+        if n > 0 {
+            let mut mean = [0.0_f64; 3];
+            for a in 0..n {
+                mean[0] += g_h[3 * a];
+                mean[1] += g_h[3 * a + 1];
+                mean[2] += g_h[3 * a + 2];
+            }
+            let inv = 1.0 / (n as f64);
+            for a in 0..n {
+                g_h[3 * a] -= mean[0] * inv;
+                g_h[3 * a + 1] -= mean[1] * inv;
+                g_h[3 * a + 2] -= mean[2] * inv;
+            }
+        }
+    }
+    let mut dir = metric.solve(g_h.view())?;
+    if matches!(cell, CellSpec::Free) {
+        project_out_rot_trans(&mut dir, positions);
+    }
+    let max_atom = StopNorm::MaxAtom.of(dir.view());
+    if !(max_atom.is_finite() && max_atom > f64::EPSILON) {
+        return None;
+    }
+    // Optimal forward finite-difference step for mixed fp32/fp64 MLIP forces.
+    let delta = f64::from(f32::EPSILON).sqrt() * r_nn;
+    let scale = -delta / max_atom;
+    let v = &dir * scale;
+    let pv = metric.apply(v.view());
+    let denom = dot2(
+        v.as_slice().unwrap_or(&v.to_vec()),
+        pv.as_slice().unwrap_or(&pv.to_vec()),
+    );
+    if !(denom.is_finite() && denom > 0.0) {
+        return None;
+    }
+    let mut probe = positions.to_owned();
+    probe += &v;
+    let g_probe = grad(probe.view());
+    if g_probe.len() != grad_here.len() || g_probe.iter().any(|x| !x.is_finite()) {
+        return None;
+    }
+    let dg = &g_probe - grad_here;
+    let numer = dot2(
+        dg.as_slice().unwrap_or(&dg.to_vec()),
+        v.as_slice().unwrap_or(&v.to_vec()),
+    );
+    let mu = numer / denom;
+    (mu.is_finite() && mu > f64::EPSILON).then_some(mu)
+}
+
+/// Assembled horizontal unit-trace OAS descriptor pullback preconditioner
+/// \(P_{\mathrm{horiz}}(x)\).
 #[derive(Clone, Debug)]
 pub struct DescriptorPrecon {
     metric: Metric,
     lambda_eff: f64,
+    rho: f64,
     rebuild_radius: f64,
 }
 
 impl DescriptorPrecon {
-    /// Assemble \(P(x) = J(x)^\top J(x) + \lambda_{\mathrm{eff}} I_{3N}\)
+    /// Assemble \(P_{\mathrm{horiz}}(x) = I_{3N} + Z(\widehat{G}(x) - I_k)Z^\top\)
     /// at `positions` (length `3 N`, C order).
     ///
     /// # Errors
@@ -151,60 +254,46 @@ impl DescriptorPrecon {
             });
         }
 
-        let mut coords = Vec::with_capacity(n_atoms);
-        for a in 0..n_atoms {
-            coords.push([positions[3 * a], positions[3 * a + 1], positions[3 * a + 2]]);
-        }
-        let sys =
-            SystemView::new(&coords, atomic_numbers, cell, None).map_err(|_| Error::Precon {
-                what: "failed to construct rgdesc SystemView",
-            })?;
-        let d_dim = descriptor.dim_for_system(&sys).map_err(|_| Error::Precon {
-            what: "descriptor dim_for_system failed",
+        let explicit_damping = (params.damping > 0.0).then_some(params.damping);
+        let hp = assemble_horizontal_pullback(
+            descriptor,
+            positions,
+            atomic_numbers,
+            cell,
+            true,
+            explicit_damping,
+        )
+        .ok_or(Error::Precon {
+            what: "failed to assemble horizontal descriptor pullback metric",
         })?;
+
         let n_dof = 3 * n_atoms;
-        let mut values = vec![0.0_f64; d_dim];
-        let mut jac = Array2::<f64>::zeros((d_dim, n_dof));
-        descriptor
-            .eval_with_jacobian(&sys, &mut values, &mut jac.view_mut())
-            .map_err(|_| Error::Precon {
-                what: "descriptor eval_with_jacobian failed",
-            })?;
-
-        // Extract contiguous columns for 106-bit compensated dot2 Gram assembly.
-        let mut cols: Vec<Vec<f64>> = Vec::with_capacity(n_dof);
-        for c in 0..n_dof {
-            cols.push(jac.column(c).iter().copied().collect());
+        let k = hp.z_mat.ncols();
+        // P_horiz = I + Z (G_hat - I_k) Z^T
+        let mut g_minus_i = hp.g_hat.clone();
+        for i in 0..k {
+            g_minus_i[(i, i)] -= 1.0;
         }
-        let mut diag_raw = vec![0.0_f64; n_dof];
-        let mut frob2 = 0.0_f64;
-        for c in 0..n_dof {
-            let d = dot2(&cols[c], &cols[c]).max(0.0);
-            diag_raw[c] = d;
-            frob2 += d;
-        }
-        let mean_sv2 = (frob2 / (n_dof as f64)).max(1e-12);
-        let lambda_eff = params.damping * mean_sv2;
-
-        // Normalize metric so average diagonal is O(1) before optional energy scale mu.
-        let inv_scale = 1.0 / (mean_sv2 + lambda_eff);
-        let mut diag = vec![0.0_f64; n_dof];
-        for c in 0..n_dof {
-            diag[c] = (diag_raw[c] + lambda_eff) * inv_scale;
+        let z_delta = hp.z_mat.dot(&g_minus_i);
+        let mut p_dense = z_delta.dot(&hp.z_mat.t());
+        for i in 0..n_dof {
+            p_dense[(i, i)] += 1.0;
+            for j in (i + 1)..n_dof {
+                let sym = 0.5 * (p_dense[(i, j)] + p_dense[(j, i)]);
+                p_dense[(i, j)] = sym;
+                p_dense[(j, i)] = sym;
+            }
         }
 
+        let diag: Vec<f64> = (0..n_dof).map(|i| p_dense[(i, i)]).collect();
         let mut row_ptr = Vec::with_capacity(n_dof + 1);
         let mut col_idx = Vec::new();
         let mut val = Vec::new();
         row_ptr.push(0);
         for i in 0..n_dof {
             for j in 0..n_dof {
-                let entry = if i == j {
-                    diag[i]
-                } else {
-                    dot2(&cols[i], &cols[j]) * inv_scale
-                };
-                let thresh = params.drop_tol * (diag[i] * diag[j]).sqrt();
+                let entry = p_dense[(i, j)];
+                let thresh = params.drop_tol * (diag[i] * diag[j]).max(0.0).sqrt();
                 if i == j || entry.abs() > thresh {
                     col_idx.push(j);
                     val.push(entry);
@@ -222,10 +311,21 @@ impl DescriptorPrecon {
             apply_gate: N_PAR_LINDH_APPLY,
             solve_gate: N_PAR_LINDH_SOLVE,
         };
+        let rebuild_radius = if params.rebuild_radius > 0.0 {
+            params.rebuild_radius
+        } else {
+            nearest_neighbor_scale(positions)
+        };
+        let lambda_eff = if hp.rho >= 1.0 {
+            hp.mean_sv2
+        } else {
+            (hp.rho / (1.0 - hp.rho)) * hp.mean_sv2
+        };
         Ok(Self {
             metric: Metric::from_csr(csr),
             lambda_eff,
-            rebuild_radius: params.rebuild_radius,
+            rho: hp.rho,
+            rebuild_radius,
         })
     }
 
@@ -235,10 +335,16 @@ impl DescriptorPrecon {
         self.metric.dim()
     }
 
-    /// Scale-normalized damping \(\lambda_{\mathrm{eff}}\) used during assembly.
+    /// Effective scale-normalized damping \(\lambda_{\mathrm{eff}}\) used during assembly.
     #[must_use]
     pub fn lambda_eff(&self) -> f64 {
         self.lambda_eff
+    }
+
+    /// Shrinkage intensity \(\rho \in (0, 1]\) used during assembly.
+    #[must_use]
+    pub fn shrinkage(&self) -> f64 {
+        self.rho
     }
 
     /// Compute `P v`.
@@ -342,13 +448,14 @@ impl DescriptorState {
             self.cell,
             &self.params,
         )?;
+        self.rebuild_radius = built.rebuild_radius;
         let mu = match self.mu {
             Some(m) if !self.params.recalc_mu => m,
-            _ => model_scale(
+            _ => descent_rayleigh_scale(
                 &built.metric,
                 positions,
-                self.rebuild_radius,
-                self.params.lengths,
+                self.cell,
+                built.rebuild_radius,
                 grad_here,
                 grad,
             )
@@ -457,5 +564,47 @@ mod tests {
         let mut x = x0;
         let report = solver.run(&oracle, &mut x).unwrap();
         assert!(report.grad_norm < 1e-5, "did not converge: {report:?}");
+    }
+
+    #[test]
+    fn horizontal_oas_precon_preserves_unit_rigid_eigenvalues_and_unit_trace() {
+        let pos = array![0.0, 0.0, 0.0, 1.16, 0.0, 0.0, -1.06, 0.35, 0.0];
+        let z = [6u32, 7, 1];
+        let soap = SoapDescriptor::new(SoapConfig {
+            cutoff: 5.0,
+            max_radial: 4,
+            max_angular: 3,
+            gaussian_width: 0.35,
+            species_vocab: vec![1, 6, 7],
+            aggregation: Aggregation::PerAtom,
+            ..Default::default()
+        })
+        .unwrap();
+        let precon = DescriptorPrecon::assemble(
+            &soap,
+            pos.view(),
+            Some(&z),
+            CellSpec::Free,
+            &DescriptorParams::default(),
+        )
+        .unwrap();
+        let dense = precon.to_dense();
+        let tr: f64 = (0..9).map(|i| dense[(i, i)]).sum();
+        assert!(
+            (tr / 9.0 - 1.0).abs() < 1e-10,
+            "unit trace violated: tr={tr}"
+        );
+
+        // Pure translation vector must be an exact eigenvector with eigenvalue 1.0.
+        let trans = array![1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        let p_trans = precon.apply(trans.view());
+        let err = (&p_trans - &trans)
+            .iter()
+            .map(|v| v.abs())
+            .fold(0.0_f64, f64::max);
+        assert!(
+            err < 1e-10,
+            "rigid translation not unit eigenvector: err={err}"
+        );
     }
 }

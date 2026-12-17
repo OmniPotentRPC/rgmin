@@ -261,7 +261,7 @@ pub use positive::{Positive, inner as inner_pos, is_positive, typical_dist as ty
 pub use product::{ProductFactor, ProductManifold, TangentMetric};
 pub use riemannian::{ManifoldFactor, RiemannianManifold, SpdMetric, StiefelRetraction};
 #[cfg(feature = "descriptor")]
-mod descriptor;
+pub(crate) mod descriptor;
 #[cfg(feature = "descriptor")]
 pub use descriptor::DescriptorManifold;
 pub use rigid_quotient::RigidQuotient;
