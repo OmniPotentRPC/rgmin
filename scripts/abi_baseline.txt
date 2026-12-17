@@ -6,6 +6,7 @@
 # ABI minor 74 adds rgmin_solver_set_cg_probe.
 # ABI minor 75 adds rgmin_sr1_hessian_update.
 # ABI minor 76 adds rgmin_lbfgs_bb2_inverse_scale and rgmin_lbfgs_exclude_nonpositive_block.
+# ABI minor 78 adds rgmin_solver_set_exp_mu_floor.
 rgmin_abi_compatible
 rgmin_abi_stamp
 rgmin_backward_error_floor
@@ -139,6 +140,7 @@ rgmin_solver_set_error_on_unmet
 rgmin_solver_set_etol
 rgmin_solver_set_euclidean_complex
 rgmin_solver_set_exp
+rgmin_solver_set_exp_mu_floor
 rgmin_solver_set_extra_updates
 rgmin_solver_set_factor_shape
 rgmin_solver_set_fire_abc

@@ -117,7 +117,7 @@ pub struct rgmin_abi_stamp_t {
 }
 
 pub const RGMIN_ABI_VERSION_MAJOR: u16 = 1;
-pub const RGMIN_ABI_VERSION_MINOR: u16 = 77;
+pub const RGMIN_ABI_VERSION_MINOR: u16 = 78;
 pub const RGMIN_ABI_LAYOUT_REVISION: u16 = 7;
 
 /// Method tag. Keep this a closed C enum; Rust [`Method`] is the source.
@@ -2778,6 +2778,35 @@ pub unsafe extern "C" fn rgmin_solver_exp_mu(solver: *const rgmin_solver_t) -> f
         return f64::NAN;
     }
     unsafe { (*solver).solver.exp_mu().unwrap_or(f64::NAN) }
+}
+
+/// Cap the next exponential energy-scale estimate at 1.
+///
+/// Nonzero `on` sets the floor and zero clears it. See
+/// [`crate::Solver::set_exp_mu_floor`]. A null solver, or a solver
+/// with no exponential preconditioner, returns
+/// [`rgmin_status_t::RGMIN_INVALID_PARAMETER`]. [`rgmin_last_error`]
+/// names this function. A successful call clears a stale error.
+/// ABI minor 78. No struct changes.
+///
+/// # Safety
+///
+/// `solver` must be null or a live handle from [`rgmin_solver_create`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rgmin_solver_set_exp_mu_floor(
+    solver: *mut rgmin_solver_t,
+    on: i32,
+) -> rgmin_status_t {
+    let Some(solver) = (unsafe { solver.as_mut() }) else {
+        set_last_error("rgmin_solver_set_exp_mu_floor: null solver");
+        return rgmin_status_t::RGMIN_INVALID_PARAMETER;
+    };
+    if solver.solver.set_exp_mu_floor(on != 0) {
+        set_last_error("");
+        return rgmin_status_t::RGMIN_SUCCESS;
+    }
+    set_last_error("rgmin_solver_set_exp_mu_floor: no exponential preconditioner");
+    rgmin_status_t::RGMIN_INVALID_PARAMETER
 }
 
 /// How a session takes a proposed step (eOn `lbfgs_accept`).

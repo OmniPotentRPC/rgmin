@@ -811,6 +811,13 @@ public:
     void clear_exp() { rgmin_solver_clear_exp(ptr_); }
     /// Energy scale, or NaN when none is installed.
     double exp_mu() const noexcept { return rgmin_solver_exp_mu(ptr_); }
+    /// Cap the next exponential energy-scale estimate at 1.
+    /// Nonzero on sets the floor and zero clears it. A null session,
+    /// or a session with no exponential preconditioner, returns
+    /// RGMIN_INVALID_PARAMETER.
+    rgmin_status_t set_exp_mu_floor(int on) {
+        return rgmin_solver_set_exp_mu_floor(ptr_, on);
+    }
     void set_accept(rgmin_accept_t accept) { rgmin_solver_set_accept(ptr_, accept); }
     /// GROMACS steep refused-trial shrink and constraint-failure budget.
     int set_gromacs_steep(double shrink, std::uint32_t max_constraint_shrinks) {

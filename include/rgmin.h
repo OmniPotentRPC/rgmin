@@ -95,7 +95,7 @@ typedef struct rgmin_abi_stamp_t {
 } rgmin_abi_stamp_t;
 
 #define RGMIN_ABI_VERSION_MAJOR 1
-#define RGMIN_ABI_VERSION_MINOR 77
+#define RGMIN_ABI_VERSION_MINOR 78
 /* 37 linesearch, 38 lbfgs_direction, 39 rgmin_lowest_eigenpairs.
  * 40 is the 0.6.0 union with the 0.5.2 C surface.
  * 41 rgmin_manifold_handle_t, 42 rgmin_lowest_eigenpairs_ex,
@@ -160,7 +160,10 @@ typedef struct rgmin_abi_stamp_t {
  *    stays the no-op in which the formula stores the same bits, and
  *    the SR1 no-op for a step, gradient change, or denominator that
  *    is not finite. Before this minor the floor refusal returned
- *    code 8. No struct changes, so the layout revision stays 7. */
+ *    code 8. No struct changes, so the layout revision stays 7.
+ * 78 rgmin_solver_set_exp_mu_floor. A finite exponential energy-scale
+ *    estimate below 1 becomes 1 when the floor is on. The default is
+ *    off. No struct changes, so the layout revision stays 7. */
 #define RGMIN_ABI_LAYOUT_REVISION 7
 /* Layout revision 7. rgmin_control_t is maxiter, gtol, istep, memory,
  * maxmove, noise_eps, noise_c, require_convergence, noise_eps_f.
@@ -601,6 +604,14 @@ rgmin_status_t rgmin_solver_set_exp(rgmin_solver_t *solver, const rgmin_exp_t *p
 void rgmin_solver_clear_exp(rgmin_solver_t *solver);
 /** Energy scale, or NaN when none is installed. */
 double rgmin_solver_exp_mu(const rgmin_solver_t *solver);
+/** Cap the next exponential energy-scale estimate at 1.
+ *  Nonzero \a on sets the floor and zero clears it. A finite estimate
+ *  below 1 becomes 1. The default is off. A caller-supplied scale is
+ *  not replaced. A null solver, or a solver with no exponential
+ *  preconditioner, returns \c RGMIN_INVALID_PARAMETER and
+ *  \ref rgmin_last_error names this function. A successful call clears
+ *  a stale error. ABI minor 78. */
+rgmin_status_t rgmin_solver_set_exp_mu_floor(rgmin_solver_t *solver, int on);
 
 /** Which geometry preconditioner \ref rgmin_solver_set_precon installs.
  *  ABI minor 32. */

@@ -22,8 +22,8 @@ use rgmin::ffi::{
     rgmin_scg_params_t, rgmin_solver_clear_exp, rgmin_solver_create, rgmin_solver_exp_mu,
     rgmin_solver_free, rgmin_solver_gradient_calls, rgmin_solver_hvp_calls,
     rgmin_solver_set_accept, rgmin_solver_set_ase_linesearch, rgmin_solver_set_exp,
-    rgmin_solver_set_fixed_h0, rgmin_solver_set_gromacs_cg, rgmin_solver_set_gromacs_lbfgs,
-    rgmin_solver_set_gromacs_steep, rgmin_solver_set_quickmin_cell,
+    rgmin_solver_set_exp_mu_floor, rgmin_solver_set_fixed_h0, rgmin_solver_set_gromacs_cg,
+    rgmin_solver_set_gromacs_lbfgs, rgmin_solver_set_gromacs_steep, rgmin_solver_set_quickmin_cell,
     rgmin_solver_set_quickmin_variant, rgmin_solver_step, rgmin_solver_step_fg,
     rgmin_solver_step_hvp, rgmin_sr1_hessian_update, rgmin_status_t, rgmin_stop_t,
     rgmin_tensor_borrow_cpu_f64, rgmin_tensor_free,
@@ -1265,6 +1265,7 @@ fn lowest_eigenpair_elpa_is_unavailable() {
     assert_eq!(status, rgmin_status_t::RGMIN_UNAVAILABLE);
 }
 
+/// ABI minor 78 adds `rgmin_solver_set_exp_mu_floor`.
 /// ABI minor 77 splits a Hessian curvature-floor refusal from the
 /// same-bits skip. `RGMIN_HESSIAN_UPDATE_SKIPPED` stays 8.
 /// ABI minor 76 adds `rgmin_lbfgs_bb2_inverse_scale` and
@@ -1311,7 +1312,7 @@ fn lowest_eigenpair_elpa_is_unavailable() {
 fn abi_stamp_identifies_this_optimizer_layout() {
     let stamp = rgmin_abi_stamp();
     assert_eq!(stamp.abi_major, 1);
-    assert_eq!(stamp.abi_minor, 77);
+    assert_eq!(stamp.abi_minor, 78);
     assert_eq!(stamp.layout_revision, 7);
     assert_eq!(rgmin_stop_t::RGMIN_STOP_LINE_SEARCH_ROUNDING as i32, 9);
     assert_eq!(unsafe { rgmin_abi_compatible(&stamp) }, 1);
@@ -3269,6 +3270,69 @@ fn c_abi_exp_installs_and_steps() {
         assert!(rgmin_solver_exp_mu(session).is_nan());
         rgmin_solver_free(session);
     }
+}
+
+#[test]
+fn c_abi_exp_mu_floor_rejects_a_missing_preconditioner() {
+    let missing = unsafe { rgmin_solver_set_exp_mu_floor(std::ptr::null_mut(), 1) };
+    assert_eq!(missing, rgmin_status_t::RGMIN_INVALID_PARAMETER);
+    let err = last_error_text();
+    assert!(err.contains("rgmin_solver_set_exp_mu_floor"), "{err}");
+    assert!(err.contains("null"), "{err}");
+
+    let ctrl = rgmin_control_t {
+        maxiter: 1,
+        gtol: 1e-12,
+        istep: 1.0,
+        memory: 4,
+        maxmove: 0.0,
+        noise_eps: 0.0,
+        noise_c: 0.0,
+        require_convergence: 0,
+        noise_eps_f: 0.0,
+    };
+    let session = unsafe { rgmin_solver_create(rgmin_method_t::RGMIN_LBFGS, &ctrl, 6) };
+    assert!(!session.is_null());
+    let bare = unsafe { rgmin_solver_set_exp_mu_floor(session, 1) };
+    assert_eq!(bare, rgmin_status_t::RGMIN_INVALID_PARAMETER);
+    let err = last_error_text();
+    assert!(err.contains("no exponential preconditioner"), "{err}");
+
+    let params = rgmin_exp_t {
+        a: f64::NAN,
+        c_stab: f64::NAN,
+        mu: 2.0,
+        r_nn: 1.0,
+        r_cut: 0.0,
+        length_x: 0.0,
+        length_y: 0.0,
+        length_z: 0.0,
+        recalc_mu: 0,
+    };
+    let pair_i = [0u32];
+    let pair_j = [1u32];
+    let dist = [1.0f64];
+    let st = unsafe {
+        rgmin_solver_set_exp(
+            session,
+            &params,
+            pair_i.as_ptr(),
+            pair_j.as_ptr(),
+            dist.as_ptr(),
+            1,
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+        )
+    };
+    assert_eq!(st, rgmin_status_t::RGMIN_SUCCESS);
+    let on = unsafe { rgmin_solver_set_exp_mu_floor(session, 1) };
+    assert_eq!(on, rgmin_status_t::RGMIN_SUCCESS);
+    assert_eq!(last_error_text(), "");
+    let off = unsafe { rgmin_solver_set_exp_mu_floor(session, 0) };
+    assert_eq!(off, rgmin_status_t::RGMIN_SUCCESS);
+    assert_eq!(last_error_text(), "");
+    unsafe { rgmin_solver_free(session) };
 }
 
 /// Counts calls in `user`, a `(calls, saw a non-finite coordinate)` pair.
