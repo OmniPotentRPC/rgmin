@@ -194,16 +194,38 @@ fn unset_stops_reproduce_the_recorded_runs() {
         if got == want {
             continue;
         }
-        // Newton-CG's Krylov products follow the SIMD dot. The stop, the
-        // step count, and the value bits stay put; the coordinate hash does not.
-        let newton = got.starts_with("morse/newton-cg ") || got.starts_with("rosenbrock/newton-cg ");
-        if newton && through_value(got) == through_value(want) {
+        // Newton-CG's Krylov products follow the SIMD dot. The stop and the
+        // step count stay put. A Morse energy is bit-identical; a Rosenbrock
+        // residual near zero is not, and 1e-18 still rejects a missed minimum.
+        if newton_cg_close(got, want) {
             continue;
         }
         assert_eq!(got, want);
     }
 }
 
-fn through_value(row: &str) -> &str {
-    row.split(" grad=").next().unwrap_or(row)
+fn newton_cg_close(got: &str, want: &str) -> bool {
+    let Some((gname, gsteps, gstatus, gvalue)) = run_fields(got) else {
+        return false;
+    };
+    let Some((wname, wsteps, wstatus, wvalue)) = run_fields(want) else {
+        return false;
+    };
+    if gname != wname || !gname.ends_with("/newton-cg") {
+        return false;
+    }
+    if gsteps != wsteps || gstatus != wstatus {
+        return false;
+    }
+    let left = f64::from_bits(gvalue);
+    let right = f64::from_bits(wvalue);
+    left == right || (left - right).abs() <= 1e-18
+}
+
+fn run_fields(row: &str) -> Option<(&str, &str, &str, u64)> {
+    let (name, rest) = row.split_once(" steps=")?;
+    let (steps, rest) = rest.split_once(" status=")?;
+    let (status, rest) = rest.split_once(" value=")?;
+    let value = rest.split_whitespace().next()?;
+    Some((name, steps, status, u64::from_str_radix(value, 16).ok()?))
 }
