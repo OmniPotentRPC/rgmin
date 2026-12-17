@@ -744,7 +744,7 @@ mod tests {
         let got = pairs
             .direction(g.view(), LbfgsH0::Diagonal(diag.view()))
             .unwrap();
-        let want = numpy_dense(
+        let want = dense_product_form(
             diag.as_slice().unwrap(),
             &[
                 (s1.as_slice().unwrap(), y1.as_slice().unwrap()),
@@ -755,7 +755,7 @@ mod tests {
         assert_eq!(got.len(), want.len());
         for (i, (a, b)) in got.iter().zip(want).enumerate() {
             let tol = 1e-10 * (1.0 + a.abs().max(b.abs()));
-            assert!((a - b).abs() <= tol, "i={i} got {a} numpy {b}");
+            assert!((a - b).abs() <= tol, "i={i} got {a} dense {b}");
         }
     }
 
@@ -833,22 +833,55 @@ mod tests {
         assert!(negative.is_err(), "{negative:?}");
     }
 
-    fn numpy_dense(diag: &[f64], pairs: &[(&[f64], &[f64])], g: &[f64]) -> Vec<f64> {
+    /// Product-form BFGS inverse, oldest pair first, then `-H g`.
+    ///
+    /// The stdlib script is the oracle. The two-loop agrees with it; a
+    /// NumPy import made the check fail on machines that only have
+    /// python3.
+    fn dense_product_form(diag: &[f64], pairs: &[(&[f64], &[f64])], g: &[f64]) -> Vec<f64> {
         use std::io::Write;
         use std::process::{Command, Stdio};
 
         let script = r#"
 import json, sys
-import numpy as np
 req = json.load(sys.stdin)
-h = np.diag(np.asarray(req["diag"], dtype=float))
+diag = [float(v) for v in req["diag"]]
+n = len(diag)
+h = [[diag[i] if i == j else 0.0 for j in range(n)] for i in range(n)]
+
+def dot(a, b):
+    return sum(x * y for x, y in zip(a, b))
+
+def matmul(a, b):
+    rows, mid, cols = len(a), len(b), len(b[0])
+    out = [[0.0] * cols for _ in range(rows)]
+    for i in range(rows):
+        for k in range(mid):
+            aik = a[i][k]
+            if aik == 0.0:
+                continue
+            bk = b[k]
+            row = out[i]
+            for j in range(cols):
+                row[j] += aik * bk[j]
+    return out
+
+def transpose(a):
+    return [list(col) for col in zip(*a)]
+
+def add(a, b):
+    return [[x + y for x, y in zip(ra, rb)] for ra, rb in zip(a, b)]
+
 for s, y in req["pairs"]:
-    s = np.asarray(s, dtype=float)
-    y = np.asarray(y, dtype=float)
-    rho = 1.0 / float(np.dot(s, y))
-    b = np.eye(s.size) - rho * np.outer(y, s)
-    h = b.T @ h @ b + rho * np.outer(s, s)
-json.dump((-h @ np.asarray(req["g"], dtype=float)).tolist(), sys.stdout)
+    s = [float(v) for v in s]
+    y = [float(v) for v in y]
+    rho = 1.0 / dot(s, y)
+    b = [[(1.0 if i == j else 0.0) - rho * y[i] * s[j] for j in range(n)] for i in range(n)]
+    ss = [[rho * s[i] * s[j] for j in range(n)] for i in range(n)]
+    h = add(matmul(matmul(transpose(b), h), b), ss)
+g = [float(v) for v in req["g"]]
+hg = [sum(h[i][j] * g[j] for j in range(n)) for i in range(n)]
+json.dump([-v for v in hg], sys.stdout)
 "#;
         let mut body = String::from("{\"diag\":");
         body.push_str(&json_list(diag));
@@ -885,7 +918,7 @@ json.dump((-h @ np.asarray(req["g"], dtype=float)).tolist(), sys.stdout)
         let text = String::from_utf8_lossy(&out.stdout);
         assert!(
             out.status.success(),
-            "numpy dense reference failed: {text} {}",
+            "dense product-form reference failed: {text} {}",
             String::from_utf8_lossy(&out.stderr)
         );
         let inner = text.trim().trim_start_matches('[').trim_end_matches(']');
