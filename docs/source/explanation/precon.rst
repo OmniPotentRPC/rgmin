@@ -23,8 +23,12 @@ distance. ``μ`` is the Rayleigh quotient of a sine probe against this
 matrix at ``μ = 1``. The probe's shifted gradient is an extra force
 evaluation and is counted with the other force calls. ASE's
 ``estimate_mu`` replaces a value below 1 with 1. rgmin keeps the
-quotient. That cap is in eV/Å², so it is not invariant under a
-change of energy or length unit. The pair weight and the sine probe
+quotient by default. That cap is in eV/Å², so it is not invariant
+under a change of energy or length unit. ``ExpParams::floor_mu``,
+``Solver::set_exp_mu_floor`` and ``rgmin_solver_set_exp_mu_floor`` opt
+into the cap for a finite estimate. A ratio that is not finite stays
+an error, and the session keeps the previous scale, or 1 if it has
+none. The pair weight and the sine probe
 use one portable libm, so those bits match on x86\ :sub:`64`\ and aarch64.
 
 Lindh

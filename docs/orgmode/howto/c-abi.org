@@ -156,6 +156,16 @@ installed. L-BFGS uses the factor as ~H0~. FIRE and nonlinear CG
 use it as the metric. ~rgmin_solver_clear_exp~ drops it.
 ~abi_minor~ 28.
 
+~rgmin_solver_set_exp_mu_floor~ with nonzero ~on~ caps the next
+estimate at 1, as ASE ~Exp.estimate_mu~ does. A finite estimate below
+1 becomes 1, and zero ~on~ clears the floor. The default is off, and
+~rgmin_solver_set_exp~ or ~rgmin_solver_set_precon~ installs the
+preconditioner with the floor off. A null solver, or a solver with no
+exponential preconditioner, returns ~RGMIN_INVALID_PARAMETER~ and
+~rgmin_last_error~ names the function. A successful call clears a
+stale error. It is ~abi_minor~ 78, so check
+~rgmin_abi_stamp().abi_minor >= 78~ before calling it.
+
 A HiGHS feasible set is ~rgmin_solver_set_highs~ plus
 ~rgmin_solver_set_box~ (NULL side unbounded), optional
 ~rgmin_solver_set_trust~, and ~rgmin_solver_add_equality~. Each

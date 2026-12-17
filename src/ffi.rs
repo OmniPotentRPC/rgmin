@@ -2783,7 +2783,9 @@ pub unsafe extern "C" fn rgmin_solver_exp_mu(solver: *const rgmin_solver_t) -> f
 /// Cap the next exponential energy-scale estimate at 1.
 ///
 /// Nonzero `on` sets the floor and zero clears it. See
-/// [`crate::Solver::set_exp_mu_floor`]. A null solver, or a solver
+/// [`crate::Solver::set_exp_mu_floor`]. [`rgmin_solver_set_exp`] and
+/// [`rgmin_solver_set_precon`] install the preconditioner with the
+/// floor off. A null solver, or a solver
 /// with no exponential preconditioner, returns
 /// [`rgmin_status_t::RGMIN_INVALID_PARAMETER`]. [`rgmin_last_error`]
 /// names this function. A successful call clears a stale error.

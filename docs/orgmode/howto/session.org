@@ -154,6 +154,7 @@ together is not asked twice.
 | ~set_exp~ | Packwood preconditioner from a caller neighbour list. An opt-in geometry step takes ~H0 = P^{-1}~ |
 | ~clear_exp~ | Drop that preconditioner |
 | ~exp_mu~ | Its energy scale after estimation, or none when it is not installed |
+| ~set_exp_mu_floor~ | Opt-in ASE cap: the next finite estimate below 1 becomes 1. Off by default. A supplied or stored scale stays until the next estimate. Returns false with no exponential preconditioner. Installing that preconditioner again takes the floor from its parameters. C: ~rgmin_solver_set_exp_mu_floor~ |
 | ~set_accept~ | ~none~ / ~energy~ / ~nonmonotone~ / ~step~ |
 | ~set_stop_norm~ | Replace ~Control::stop_norm~: ~two~ / ~max_atom~ / ~inf~ / ~rms~ |
 | ~set_linesearch~ | Line search for the line-searched arms; default strong Wolfe. The default L-BFGS step ignores it |

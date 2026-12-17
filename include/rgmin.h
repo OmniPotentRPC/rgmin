@@ -607,7 +607,9 @@ double rgmin_solver_exp_mu(const rgmin_solver_t *solver);
 /** Cap the next exponential energy-scale estimate at 1.
  *  Nonzero \a on sets the floor and zero clears it. A finite estimate
  *  below 1 becomes 1. The default is off. A caller-supplied scale is
- *  not replaced. A null solver, or a solver with no exponential
+ *  not replaced. \ref rgmin_solver_set_exp and
+ *  \ref rgmin_solver_set_precon install the preconditioner with the
+ *  floor off. A null solver, or a solver with no exponential
  *  preconditioner, returns \c RGMIN_INVALID_PARAMETER and
  *  \ref rgmin_last_error names this function. A successful call clears
  *  a stale error. ABI minor 78. */
