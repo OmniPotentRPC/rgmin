@@ -8,6 +8,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- towncrier release notes start -->
 
+## [1.4.0] - 2026-12-18
+
+### Added
+
+- `DescriptorManifold` now carries the Levi-Civita geometry of the rgdesc 0.2.0
+  pullback metric: an exact geodesic exponential map, a curvature-adaptive
+  geodesic retraction (`with_geodesic_retraction`), parallel transport, and the
+  Christoffel contraction, plus normal, sectional, Ricci and scalar curvature
+  reports. `with_unit_trace` selects the unit-trace OAS-shrunk metric, and
+  `with_frozen_atoms` / `with_frozen_coordinates` restrict it to the free
+  coordinates. The `descriptor` feature now requires rgdesc-core 0.2.0.
+
+### Fixed
+
+- The Armijo search in `minimize_rlbfgs` now opens at t = 1.
+  This is a user-visible change against v1.3.0.
+  The opt-in `maxmove` cap still limits the first trial.
+  A moved trial that does not lower the value is rejected.
+
+
 ## [1.3.0] - 2026-12-17
 
 ### Added

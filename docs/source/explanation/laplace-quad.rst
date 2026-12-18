@@ -2,6 +2,7 @@
 Adaptive Laplace, PSIS, and Bridge Quadrature in d Dimensions
 =============================================================
 
+    :Author: Rohit Goswami
 
 .. contents::
 
