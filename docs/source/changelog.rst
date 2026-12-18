@@ -6,6 +6,35 @@ Changelog
 Unreleased
 ~~~~~~~~~~
 
+1.3.0 (2026-12-17)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+- ``ExpParams::floor_mu`` and ``Solver::set_exp_mu_floor`` replace a finite exponential energy-scale estimate below 1 with 1, matching ASE 3.29.0 ``Exp.estimate_mu``.
+  The default stays off, so a positive estimate below 1 is kept, and a caller-supplied scale is not replaced.
+  ``rgmin_solver_set_exp_mu_floor`` exposes the same floor at ABI minor 78, with no struct change.
+
+- ``Solver::set_fire_mix_pre_kick`` opts a FIRE 2.0 session into reading the mix norm from the velocity before the Euler kick.
+  The default stays off, so a session that never calls it keeps its previous steps.
+
+Changed
+^^^^^^^
+
+- - ``DescriptorManifold`` (``DescriptorManifold::oas``) and ``DescriptorPrecon`` now default to parameter-free Oracle Approximating Shrinkage (OAS) regularization with unit-trace horizontal metric normalization, exact horizontal/rigid embedding, compensated ``dot2`` Gram assembly, and a bit-exact single-entry coordinate cache.
+
+  - ``Solver`` installs descriptor preconditioners with metric-whitened Oren-Luenberger scaling (``gamma_k = (s_k^T y_k) / (y_k^T P^{-1} y_k)``), physical nearest-neighbor rebuild thresholds, and descent-direction Rayleigh-quotient initial scale estimation.
+
+  - ``Rlbfgs`` evaluates ``StopNorm::MaxAtom`` on the horizontal projected Euclidean force and uses safeguarded quadratic backtracking within the Armijo search.
+
+Fixed
+^^^^^
+
+- - RLBFGS ends the line search when a trial step leaves the point unchanged. With quadratic backtracking, alpha could shrink below the resolution of the coordinates; Armijo then accepted the unchanged point and the solver reported ``MaxIter`` instead of ``LineSearchFailed``.
+
+- - ``DescriptorPrecon`` derives its default rebuild radius from the median minimum-image nearest-neighbor distance. The maximum over atoms grew with any departed fragment and ignored periodic images.
+
 1.2.3 (2026-12-17)
 ~~~~~~~~~~~~~~~~~~
 
