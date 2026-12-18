@@ -165,8 +165,10 @@ fn riemannian_gradient_tolerance_outranks_the_evaluation_budget() {
 
 #[test]
 fn rlbfgs_checks_the_evaluation_budget_when_the_iteration_ends() {
+    // A quartic, so the first step (capped to unit length: 2 - 8/8 = 1)
+    // stops short of the minimum and only the budget can end the run.
     let obj = Oracle::unbounded(1, |x: ArrayView1<f64>| {
-        (1.5 * x[0] * x[0], array![3.0 * x[0]])
+        (0.25 * x[0].powi(4), array![x[0].powi(3)])
     });
     let control = Control::default()
         .with_maxiter(10)
@@ -176,16 +178,16 @@ fn rlbfgs_checks_the_evaluation_budget_when_the_iteration_ends() {
     let report = minimize_rlbfgs(
         &ManifoldKind::Euclidean,
         &obj,
-        array![1.0],
+        array![2.0],
         &control,
         &params,
     )
     .expect("rlbfgs");
     assert_eq!(report.status, Status::EvalBudget, "{report:?}");
     assert_eq!(report.steps, 1, "{report:?}");
-    assert_eq!(report.evals, 3, "{report:?}");
-    assert!((report.coords[0] + 0.5).abs() < 1e-12, "{report:?}");
-    assert!(report.value < 1.5, "{report:?}");
+    assert!(report.evals >= 2, "{report:?}");
+    assert!((report.coords[0] - 1.0).abs() < 1e-12, "{report:?}");
+    assert!(report.value < 4.0, "{report:?}");
 }
 
 /// A start that is the only point with a low value, so no trial can

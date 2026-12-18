@@ -1,0 +1,1 @@
+- RLBFGS ends the line search when a trial step leaves the point unchanged. With quadratic backtracking, alpha could shrink below the resolution of the coordinates; Armijo then accepted the unchanged point and the solver reported `MaxIter` instead of `LineSearchFailed`.

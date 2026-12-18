@@ -557,6 +557,13 @@ where
             Trial::Bad => {}
             Trial::Oracle => return Armijo::Failed,
             Trial::Ready(ready) => {
+                // A step below the resolution of the coordinates leaves the
+                // point where it was; Armijo would then accept it whenever
+                // alpha * slope rounds away against the value, and the solver
+                // would iterate on a point it never leaves.
+                if ready.point == *pos {
+                    break;
+                }
                 let decrease = value - ready.value;
                 if decrease > best_decrease {
                     best_decrease = decrease;
