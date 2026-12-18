@@ -124,9 +124,11 @@ pub const RGMIN_ABI_LAYOUT_REVISION: u16 = 7;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum rgmin_method_t {
-    /// Polak-Ribiere NLCG + Brent.
+    /// Polak-Ribiere NLCG. The one-shot solver uses Brent.
+    /// The session path uses its own step.
     RGMIN_POLAK_RIBIERE = 0,
-    /// Fletcher-Reeves NLCG + Brent.
+    /// Fletcher-Reeves NLCG. The one-shot solver uses Brent.
+    /// The session path uses its own step.
     RGMIN_FLETCHER_REEVES = 1,
     /// Dense inverse-BFGS.
     RGMIN_BFGS = 2,
@@ -134,7 +136,8 @@ pub enum rgmin_method_t {
     RGMIN_LBFGS = 3,
     /// Inverse SR1.
     RGMIN_SR1 = 4,
-    /// Adam + Brent.
+    /// Adam. The one-shot solver uses Brent.
+    /// The session path uses its own step.
     RGMIN_ADAM = 5,
     /// Steepest descent.
     RGMIN_STEEPEST = 6,
@@ -142,17 +145,23 @@ pub enum rgmin_method_t {
     RGMIN_SR2 = 7,
     /// Particle swarm.
     RGMIN_PSO = 8,
-    /// Hestenes-Stiefel NLCG + Brent.
+    /// Hestenes-Stiefel NLCG. The one-shot solver uses Brent.
+    /// The session path uses its own step.
     RGMIN_HESTENES_STIEFEL = 9,
-    /// Dai-Yuan NLCG + Brent.
+    /// Dai-Yuan NLCG. The one-shot solver uses Brent.
+    /// The session path uses its own step.
     RGMIN_DAI_YUAN = 10,
-    /// Fletcher conjugate-descent NLCG + Brent.
+    /// Fletcher conjugate-descent NLCG. The one-shot solver uses Brent.
+    /// The session path uses its own step.
     RGMIN_CONJUGATE_DESCENT = 11,
-    /// Hager-Zhang NLCG + Brent.
+    /// Hager-Zhang NLCG. The one-shot solver uses Brent.
+    /// The session path uses its own step.
     RGMIN_HAGER_ZHANG = 12,
-    /// Liu-Storey NLCG + Brent.
+    /// Liu-Storey NLCG. The one-shot solver uses Brent.
+    /// The session path uses its own step.
     RGMIN_LIU_STOREY = 13,
-    /// Gilbert-Nocedal FR-PR hybrid NLCG + Brent.
+    /// Gilbert-Nocedal FR-PR hybrid NLCG. The one-shot solver uses Brent.
+    /// The session path uses its own step.
     RGMIN_FR_PR = 14,
     /// Shifted Newton on a caller-supplied Hessian.
     RGMIN_NEWTON = 15,
