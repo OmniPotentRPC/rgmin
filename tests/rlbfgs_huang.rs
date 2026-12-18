@@ -10,11 +10,14 @@
 //! (Stiefel `St(3, 1)`). A diagonalizer is the first basis vector and
 //! the cost there is `-9`. The same section 7.2 stop applies.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use eindir_core::DifferentiableObjective;
 use ndarray::{Array1, ArrayView1, array};
+
 use rgmin::{
-    Control, HUANG_GRADIENT_RATIO, Manifold, ManifoldKind, Oracle, Rlbfgs, Status, StopReason,
-    minimize_rlbfgs,
+    Control, HUANG_ARMIJO, HUANG_GRADIENT_RATIO, Manifold, ManifoldKind, Oracle, Rlbfgs, Status,
+    StopReason, minimize_rlbfgs,
 };
 
 fn quadratic() -> Oracle<impl Fn(ArrayView1<f64>) -> (f64, Array1<f64>) + Send + Sync> {
@@ -251,6 +254,98 @@ fn rlbfgs_reports_a_failed_line_search_while_the_evaluation_budget_holds() {
     );
     assert_eq!(report.steps, 0, "{report:?}");
     assert_eq!(report.coords, array![1.0], "{report:?}");
+}
+
+#[test]
+fn rlbfgs_rejects_a_decrease_reported_at_the_same_point() {
+    // The first evaluation at x = 1 returns 1. A later evaluation at
+    // that same coordinate returns 0, which is under the Armijo bound.
+    // The point did not move, so the trial is not a step.
+    let seen = AtomicBool::new(false);
+    let obj = Oracle::unbounded(1, |x: ArrayView1<f64>| {
+        let value = if x[0] == 1.0 {
+            if seen.swap(true, Ordering::Relaxed) {
+                0.0
+            } else {
+                1.0
+            }
+        } else {
+            10.0
+        };
+        (value, array![1.0])
+    });
+    let control = Control::default().with_maxiter(4).with_gtol(1e-12);
+    let params = Rlbfgs::default().with_grad_ratio(0.0);
+    let report = minimize_rlbfgs(
+        &ManifoldKind::Euclidean,
+        &obj,
+        array![1.0],
+        &control,
+        &params,
+    )
+    .expect("rlbfgs");
+    assert_eq!(
+        report.stop_reason(),
+        StopReason::LineSearchFailed,
+        "{report:?}"
+    );
+    assert_eq!(report.steps, 0, "{report:?}");
+    assert_eq!(report.coords, array![1.0], "{report:?}");
+    assert_eq!(report.value, 1.0, "{report:?}");
+}
+
+#[test]
+fn rlbfgs_rejects_a_moved_trial_that_does_not_lower_the_value() {
+    // The value stays 1. The gradient is 1e-10, so the unit trial moves
+    // x and the Armijo bound underflows back to the current value.
+    // A trial that does not lower the value is not a success.
+    let obj = Oracle::unbounded(1, |_x: ArrayView1<f64>| (1.0, array![1e-10]));
+    let control = Control::default().with_maxiter(4).with_gtol(0.0);
+    let params = Rlbfgs::default().with_grad_ratio(0.0);
+    let report = minimize_rlbfgs(
+        &ManifoldKind::Euclidean,
+        &obj,
+        array![1.0],
+        &control,
+        &params,
+    )
+    .expect("rlbfgs");
+    assert_eq!(
+        report.stop_reason(),
+        StopReason::LineSearchFailed,
+        "{report:?}"
+    );
+    assert_eq!(report.steps, 0, "{report:?}");
+    assert_eq!(report.coords, array![1.0], "{report:?}");
+    assert_eq!(report.value, 1.0, "{report:?}");
+}
+
+#[test]
+fn rlbfgs_accepts_the_safeguarded_step_that_meets_the_armijo_bound() {
+    // Every moved point has value 1 - sigma/2. The unit trial asks for a
+    // drop of sigma, so it misses. The bracket ceiling is half the trial,
+    // and that step meets the bound with equality.
+    let armijo = HUANG_ARMIJO;
+    let obj = Oracle::unbounded(1, |x: ArrayView1<f64>| {
+        let value = if x[0] == 1.0 { 1.0 } else { 1.0 - armijo / 2.0 };
+        (value, array![1.0])
+    });
+    let control = Control::default().with_maxiter(1).with_gtol(1e-12);
+    let params = Rlbfgs::default().with_grad_ratio(0.0);
+    let report = minimize_rlbfgs(
+        &ManifoldKind::Euclidean,
+        &obj,
+        array![1.0],
+        &control,
+        &params,
+    )
+    .expect("rlbfgs");
+    assert_eq!(report.steps, 1, "{report:?}");
+    assert!((report.coords[0] - 0.5).abs() < 1e-12, "{report:?}");
+    assert!(
+        (report.value - (1.0 - armijo / 2.0)).abs() < 1e-12,
+        "{report:?}"
+    );
 }
 
 #[cfg(feature = "capi")]
