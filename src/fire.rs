@@ -704,7 +704,8 @@ pub fn fire_after_v1(state: &mut FireState, force: &Array1<f64>) {
 /// `steepest` is the kick and the mix direction (`P^{-1} F` when a metric
 /// is installed). On FIRE 2.0, `mix_at` is called with the post-kick
 /// velocity unless [`FireState::set_mix_pre_kick`] is set, which calls it
-/// with the velocity before the kick. It is not called on FIRE 1.0.
+/// with the velocity before the kick. A zero velocity still calls it
+/// after the kick. It is not called on FIRE 1.0.
 /// FIRE 2.0 then mixes and advances the integration counter. FIRE 1.0
 /// only takes the Verlet kick; the caller mixes on the new force via
 /// [`fire_after_v1_metric`].
@@ -720,7 +721,8 @@ where
     debug_assert_eq!(power_force.len(), steepest.len());
     match state.kind {
         FireKind::V2 => {
-            let early = if state.mix_pre_kick {
+            let pre_kick = state.mix_pre_kick && state.vel.iter().any(|v| *v != 0.0);
+            let early = if pre_kick {
                 mix_at(&state.vel).or_else(|| state.pre_kick_euclid(steepest))
             } else {
                 None
@@ -728,11 +730,7 @@ where
             for i in 0..state.vel.len() {
                 state.vel[i] += steepest[i] * state.dt;
             }
-            let mix = if state.mix_pre_kick {
-                early
-            } else {
-                mix_at(&state.vel)
-            };
+            let mix = if pre_kick { early } else { mix_at(&state.vel) };
             abc_floor(state);
             mix_toward(state, steepest, mix);
             abc_correct(state);
@@ -1291,6 +1289,28 @@ mod tests {
         for i in 0..2 {
             assert!((state.vel[i] - want[i]).abs() <= 1e-15, "{}", state.vel);
             assert!((dx[i] - 0.1 * want[i]).abs() <= 1e-15, "{dx}");
+        }
+    }
+
+    #[test]
+    fn a_metric_kick_from_rest_keeps_the_post_kick_norm() {
+        let force = array![1.0, -2.0];
+        let metric = |vel: &Array1<f64>| {
+            Some(FireMix {
+                vel: 2.0 * l2(vel),
+                direction: 2.0 * l2(&array![1.0, -2.0]),
+            })
+        };
+        let mut off = FireState::new(FireKind::V2, 2, 0.1);
+        off.set_preset(FirePreset::Guenole2020);
+        let mut on = off.clone();
+        on.set_mix_pre_kick(true);
+        let dx_off = fire_displacement_metric(&mut off, &force, &force, metric);
+        let dx_on = fire_displacement_metric(&mut on, &force, &force, metric);
+        assert_eq!(dx_on, dx_off);
+        assert_eq!(on.vel, off.vel);
+        for i in 0..2 {
+            assert!((dx_on[i] - 0.01 * force[i]).abs() <= 1e-15, "{dx_on}");
         }
     }
 
