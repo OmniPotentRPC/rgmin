@@ -215,6 +215,9 @@ pub struct FireState {
     /// FIRE 2.0 only: divide the mixed velocity by
     /// `1 - (1 - alpha)^(n_pos + 1)` (ABC-FIRE).
     pub abc: bool,
+    /// FIRE 2.0 mix norm from the velocity before the kick.
+    /// Off uses the velocity after the kick.
+    mix_pre_kick: bool,
     /// Opt-in stabilization for an uphill step after one downhill step.
     cap_two_step_overshoot: bool,
     /// Velocity from the start of the current step, so a refused trial
@@ -257,6 +260,7 @@ impl FireState {
             f_alpha: 0.99,
             preset: FirePreset::Default,
             abc: false,
+            mix_pre_kick: false,
             cap_two_step_overshoot: false,
             saved_vel: Array1::zeros(dim),
         }
@@ -298,8 +302,10 @@ impl FireState {
     /// start step and [`Self::abc`] are kept.
     pub fn set_preset(&mut self, preset: FirePreset) {
         let abc = self.abc;
+        let mix_pre_kick = self.mix_pre_kick;
         *self = Self::new(self.kind, self.vel.len(), self.dt_start);
         self.abc = abc;
+        self.mix_pre_kick = mix_pre_kick;
         self.preset = preset;
         if preset == FirePreset::Guenole2020 {
             self.dt_max = 10.0 * self.dt_start;
@@ -356,6 +362,46 @@ impl FireState {
     /// Opt into lowering `dt_max` after one downhill step followed by an uphill one.
     pub(crate) fn set_cap_two_step_overshoot(&mut self, on: bool) {
         self.cap_two_step_overshoot = on;
+    }
+
+    /// Take the FIRE 2.0 mix norm from the velocity before the Euler kick.
+    ///
+    /// The default is off, so `|v|` is read after `v += dt F` and a session
+    /// that never calls this keeps its previous steps. On, `|v|` is the
+    /// velocity before that addition, and `(1 - alpha)` still multiplies
+    /// the kicked velocity. Guénolé et al., Comput. Mater. Sci. 175 (2020)
+    /// 109584, Algorithm 4 writes both factors from `v(t)`. The reference
+    /// integrator freezes `|v|` before the kick and applies `(1 - alpha)`
+    /// after it, and only when the power is positive. A zero velocity,
+    /// which is what a non-positive power leaves, keeps the post-kick
+    /// norm so the kick from rest does not shrink.
+    pub fn set_mix_pre_kick(&mut self, on: bool) {
+        self.mix_pre_kick = on;
+    }
+
+    /// Whether [`Self::set_mix_pre_kick`] is on.
+    #[must_use]
+    pub fn mix_pre_kick(&self) -> bool {
+        self.mix_pre_kick
+    }
+
+    /// Euclidean mix norms from the velocity before the kick.
+    ///
+    /// `None` keeps the post-kick 2-norm. That is the default, and it is
+    /// also a zero velocity: the reference integrator does not mix on a
+    /// non-positive power, and the kick from rest stays as it was.
+    fn pre_kick_euclid(&self, direction: &Array1<f64>) -> Option<FireMix> {
+        if !self.mix_pre_kick {
+            return None;
+        }
+        let vel = l2(&self.vel);
+        if !(vel.is_finite() && vel > 0.0) {
+            return None;
+        }
+        Some(FireMix {
+            vel,
+            direction: l2(direction),
+        })
     }
 
     /// Drop velocity and mixing. The current `dt` is kept and `dt_max`
@@ -566,11 +612,12 @@ pub fn fire_displacement_into(state: &mut FireState, force: &Array1<f64>, dx: &m
     }
     match state.kind {
         FireKind::V2 => {
+            let mix = state.pre_kick_euclid(force);
             for i in 0..state.vel.len() {
                 state.vel[i] += force[i] * state.dt;
             }
             abc_floor(state);
-            mix_toward(state, force, None);
+            mix_toward(state, force, mix);
             abc_correct(state);
             state.steps += 1;
         }
@@ -655,10 +702,12 @@ pub fn fire_after_v1(state: &mut FireState, force: &Array1<f64>) {
 /// `power_force` is `F = -∇E`. FIRE 2.0 power, rollback, and the time-step
 /// delay are `fire_prepare_v2` on that force, which the caller runs first.
 /// `steepest` is the kick and the mix direction (`P^{-1} F` when a metric
-/// is installed). `mix_at` is called with the post-kick velocity on FIRE 2.0
-/// and is not called on FIRE 1.0. FIRE 2.0 then mixes and advances the
-/// integration counter. FIRE 1.0 only takes the Verlet kick; the caller
-/// mixes on the new force via [`fire_after_v1_metric`].
+/// is installed). On FIRE 2.0, `mix_at` is called with the post-kick
+/// velocity unless [`FireState::set_mix_pre_kick`] is set, which calls it
+/// with the velocity before the kick. It is not called on FIRE 1.0.
+/// FIRE 2.0 then mixes and advances the integration counter. FIRE 1.0
+/// only takes the Verlet kick; the caller mixes on the new force via
+/// [`fire_after_v1_metric`].
 pub fn fire_displacement_metric<F>(
     state: &mut FireState,
     power_force: &Array1<f64>,
@@ -671,10 +720,19 @@ where
     debug_assert_eq!(power_force.len(), steepest.len());
     match state.kind {
         FireKind::V2 => {
+            let early = if state.mix_pre_kick {
+                mix_at(&state.vel).or_else(|| state.pre_kick_euclid(steepest))
+            } else {
+                None
+            };
             for i in 0..state.vel.len() {
                 state.vel[i] += steepest[i] * state.dt;
             }
-            let mix = mix_at(&state.vel);
+            let mix = if state.mix_pre_kick {
+                early
+            } else {
+                mix_at(&state.vel)
+            };
             abc_floor(state);
             mix_toward(state, steepest, mix);
             abc_correct(state);
@@ -795,7 +853,9 @@ pub fn guenole2020(dim: usize, dt0: f64) -> (FireState, Fire2Extras) {
 /// unless inside the initial delay, shrink `dt` (not below `dt_min`)
 /// and reset `alpha`; then step back half a step, `-dt v / 2`, with the
 /// updated `dt`, and zero `v`. Then `v += dt f`,
-/// `v = (1 - alpha) v + alpha |v| f / |f|`, and move `dt v`. The
+/// `v = (1 - alpha) v + alpha |v| f / |f|`, and move `dt v`. `|v|` is
+/// the kicked velocity unless [`FireState::set_mix_pre_kick`] is set,
+/// which reads `|v|` from before the kick. The
 /// returned `dx` includes the half-step correction, so it equals
 /// `dt v` only on a downhill step. The mix never lengthens `v` and never
 /// lowers `f . v` (`validation/fire2.py`). A step that makes the
@@ -855,6 +915,10 @@ pub fn fire2_displacement_metric(
         dx.scaled_add(-0.5 * state.dt, &state.vel);
         state.vel.fill(0.0);
     }
+    let mix = match mix {
+        Some(given) => Some(given),
+        None => state.pre_kick_euclid(steepest),
+    };
     ext.steps += 1;
     crate::vecops::axpy(state.dt, steepest.view(), &mut state.vel);
     mix_toward(state, steepest, mix);
@@ -1115,6 +1179,83 @@ mod tests {
         assert!((dx[0] - 0.18).abs() < 1e-15, "dx={dx:?}");
         assert!((dx[1] - 0.092).abs() < 1e-15, "dx={dx:?}");
         assert_eq!(state.steps, 1);
+    }
+
+    fn kick_then_mix(v: [f64; 2], f: [f64; 2], dt: f64, alpha: f64, pre: bool) -> [f64; 2] {
+        let posted = [v[0] + dt * f[0], v[1] + dt * f[1]];
+        let src = if pre { v } else { posted };
+        let vn = (src[0] * src[0] + src[1] * src[1]).sqrt();
+        let fnorm = (f[0] * f[0] + f[1] * f[1]).sqrt();
+        let scale = alpha * vn / fnorm;
+        [
+            (1.0 - alpha) * posted[0] + scale * f[0],
+            (1.0 - alpha) * posted[1] + scale * f[1],
+        ]
+    }
+
+    #[test]
+    fn pre_kick_mix_reads_the_velocity_before_the_kick() {
+        let force = array![1.0, 1.0];
+        let mut off = FireState::new(FireKind::V2, 2, 0.1);
+        off.set_preset(FirePreset::Guenole2020);
+        off.vel = array![1.0, 0.0];
+        let mut on = off.clone();
+        assert!(!on.mix_pre_kick());
+        on.set_mix_pre_kick(true);
+        on.set_preset(FirePreset::Guenole2020);
+        assert!(on.mix_pre_kick());
+        on.vel = array![1.0, 0.0];
+        let mut seen = array![0.0, 0.0];
+        let dx = fire_displacement_metric(&mut on, &force, &force, |vel| {
+            seen.assign(vel);
+            Some(FireMix {
+                vel: l2(vel),
+                direction: l2(&force),
+            })
+        });
+        assert_eq!(seen, array![1.0, 0.0]);
+        let want = kick_then_mix([1.0, 0.0], [1.0, 1.0], 0.1, 0.25, true);
+        let post = kick_then_mix([1.0, 0.0], [1.0, 1.0], 0.1, 0.25, false);
+        assert!((want[0] - post[0]).abs() > 1e-6 || (want[1] - post[1]).abs() > 1e-6);
+        for i in 0..2 {
+            assert!((on.vel[i] - want[i]).abs() <= 1e-15, "{}", on.vel);
+            assert!((dx[i] - 0.1 * want[i]).abs() <= 1e-15, "{dx}");
+        }
+        let mut dx_off = Array1::zeros(2);
+        fire_displacement_into(&mut off, &force, &mut dx_off);
+        for i in 0..2 {
+            assert!((off.vel[i] - post[i]).abs() <= 1e-15, "{}", off.vel);
+        }
+        let mut plain = FireState::new(FireKind::V2, 2, 0.1);
+        plain.set_preset(FirePreset::Guenole2020);
+        plain.set_mix_pre_kick(false);
+        plain.vel = array![1.0, 0.0];
+        let mut dx_plain = Array1::zeros(2);
+        fire_displacement_into(&mut plain, &force, &mut dx_plain);
+        assert_eq!(plain.vel, off.vel);
+        assert_eq!(dx_plain, dx_off);
+    }
+
+    #[test]
+    fn pre_kick_norm_leaves_a_kick_from_rest_unchanged() {
+        let force = array![1.0, -2.0];
+        let mut off = FireState::new(FireKind::V2, 2, 0.1);
+        off.set_preset(FirePreset::Guenole2020);
+        let mut on = off.clone();
+        on.set_mix_pre_kick(true);
+        let mut dx_off = Array1::zeros(2);
+        let mut dx_on = Array1::zeros(2);
+        fire_displacement_into(&mut off, &force, &mut dx_off);
+        fire_displacement_into(&mut on, &force, &mut dx_on);
+        assert_eq!(dx_off, dx_on);
+        assert_eq!(off.vel, on.vel);
+        let (mut pub_off, mut ext_off) = guenole2020(2, 0.1);
+        let (mut pub_on, mut ext_on) = guenole2020(2, 0.1);
+        pub_on.set_mix_pre_kick(true);
+        let a = fire2_displacement(&mut pub_off, &mut ext_off, &force).unwrap();
+        let b = fire2_displacement(&mut pub_on, &mut ext_on, &force).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(pub_off.vel, pub_on.vel);
     }
 
     #[test]

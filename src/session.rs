@@ -3144,7 +3144,9 @@ impl Solver {
                 }
                 _ => {
                     let kind = state.kind;
+                    let mix_pre_kick = state.mix_pre_kick();
                     *state = FireState::new(kind, dim, dt0);
+                    state.set_mix_pre_kick(mix_pre_kick);
                     produced = Some(None);
                 }
             }
@@ -7513,6 +7515,22 @@ impl Solver {
         match &mut self.inner {
             Inner::Fire(state) if state.kind == FireKind::V2 => {
                 state.abc = on;
+                Ok(())
+            }
+            _ => Err(Error::NeedFire2),
+        }
+    }
+
+    /// FIRE 2.0 mix norm from the velocity before the Euler kick.
+    ///
+    /// The default is off, so the mix reads `|v|` after `v += dt F`.
+    /// On, `|v|` is the velocity before that kick, and `(1 - alpha)`
+    /// still multiplies the kicked velocity. A zero velocity keeps the
+    /// post-kick norm. Other methods return [`Error::NeedFire2`].
+    pub fn set_fire_mix_pre_kick(&mut self, on: bool) -> Result<()> {
+        match &mut self.inner {
+            Inner::Fire(state) if state.kind == FireKind::V2 => {
+                state.set_mix_pre_kick(on);
                 Ok(())
             }
             _ => Err(Error::NeedFire2),
