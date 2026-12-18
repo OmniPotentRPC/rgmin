@@ -1259,6 +1259,79 @@ mod tests {
     }
 
     #[test]
+    fn published_pre_kick_norm_uses_the_velocity_before_the_kick() {
+        let force = array![1.0, 1.0];
+        let (mut off, mut ext_off) = guenole2020(2, 0.1);
+        off.vel = array![1.0, 0.0];
+        let (mut on, mut ext_on) = guenole2020(2, 0.1);
+        on.set_mix_pre_kick(true);
+        on.vel = array![1.0, 0.0];
+        let dx_off = fire2_displacement(&mut off, &mut ext_off, &force).unwrap();
+        let dx_on = fire2_displacement(&mut on, &mut ext_on, &force).unwrap();
+        let pre = kick_then_mix([1.0, 0.0], [1.0, 1.0], 0.1, 0.25, true);
+        let post = kick_then_mix([1.0, 0.0], [1.0, 1.0], 0.1, 0.25, false);
+        assert!((pre[0] - post[0]).abs() > 1e-6 || (pre[1] - post[1]).abs() > 1e-6);
+        for i in 0..2 {
+            assert!((on.vel[i] - pre[i]).abs() <= 1e-15, "{}", on.vel);
+            assert!((dx_on[i] - 0.1 * pre[i]).abs() <= 1e-15, "{dx_on}");
+            assert!((off.vel[i] - post[i]).abs() <= 1e-15, "{}", off.vel);
+            assert!((dx_off[i] - 0.1 * post[i]).abs() <= 1e-15, "{dx_off}");
+        }
+    }
+
+    #[test]
+    fn a_declined_metric_mix_uses_the_pre_kick_norm() {
+        let mut state = FireState::new(FireKind::V2, 2, 0.1);
+        state.set_preset(FirePreset::Guenole2020);
+        state.set_mix_pre_kick(true);
+        state.vel = array![1.0, 0.0];
+        let force = array![1.0, 1.0];
+        let dx = fire_displacement_metric(&mut state, &force, &force, |_| None);
+        let want = kick_then_mix([1.0, 0.0], [1.0, 1.0], 0.1, 0.25, true);
+        for i in 0..2 {
+            assert!((state.vel[i] - want[i]).abs() <= 1e-15, "{}", state.vel);
+            assert!((dx[i] - 0.1 * want[i]).abs() <= 1e-15, "{dx}");
+        }
+    }
+
+    #[test]
+    fn a_supplied_mix_is_kept_on_the_published_step() {
+        let force = array![1.0, 1.0];
+        let given = FireMix {
+            vel: 4.0,
+            direction: 2.0,
+        };
+        let posted = [1.1, 0.1];
+        let alpha = 0.25;
+        let scale = alpha * given.vel / given.direction;
+        let want = [
+            (1.0 - alpha) * posted[0] + scale * force[0],
+            (1.0 - alpha) * posted[1] + scale * force[1],
+        ];
+        let pre = kick_then_mix([1.0, 0.0], [1.0, 1.0], 0.1, alpha, true);
+        let post = kick_then_mix([1.0, 0.0], [1.0, 1.0], 0.1, alpha, false);
+        for on in [false, true] {
+            let (mut state, mut ext) = guenole2020(2, 0.1);
+            if on {
+                state.set_mix_pre_kick(true);
+            }
+            state.vel = array![1.0, 0.0];
+            let dx = fire2_displacement_metric(&mut state, &mut ext, &force, &force, Some(given))
+                .unwrap();
+            for i in 0..2 {
+                assert!(
+                    (state.vel[i] - want[i]).abs() <= 1e-15,
+                    "on={on} {}",
+                    state.vel
+                );
+                assert!((dx[i] - 0.1 * want[i]).abs() <= 1e-15, "on={on} {dx}");
+                assert!((want[i] - pre[i]).abs() > 1e-8);
+                assert!((want[i] - post[i]).abs() > 1e-8);
+            }
+        }
+    }
+
+    #[test]
     fn v2_stops_before_the_shrink_and_the_half_step() {
         let mut state = FireState::new(FireKind::V2, 1, 0.1);
         state.set_preset(FirePreset::Guenole2020);

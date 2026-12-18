@@ -9121,6 +9121,21 @@ mod tests {
     }
 
     #[test]
+    fn fire_variant_preset_and_reset_keep_the_pre_kick_flag() {
+        let mut solver = fire_solver(FireKind::V2);
+        assert!(!fire_state(&solver).mix_pre_kick());
+        solver.set_fire_mix_pre_kick(true).unwrap();
+        solver.set_fire_preset(FirePreset::Guenole2020).unwrap();
+        assert!(fire_state(&solver).mix_pre_kick());
+        solver.set_fire_variant(FireVariant::Guenole2020);
+        assert!(fire_state(&solver).mix_pre_kick());
+        solver.set_fire_variant(FireVariant::Rgmin);
+        assert!(fire_state(&solver).mix_pre_kick());
+        solver.forget();
+        assert!(fire_state(&solver).mix_pre_kick());
+    }
+
+    #[test]
     fn fire_nan_trial_or_input_is_refused_without_recording_a_clip() {
         let obj = steep();
         let mut solver = fire_solver(FireKind::V2);
