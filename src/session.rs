@@ -7526,7 +7526,10 @@ impl Solver {
     /// The default is off, so the mix reads `|v|` after `v += dt F`.
     /// On, `|v|` is the velocity before that kick, and `(1 - alpha)`
     /// still multiplies the kicked velocity. A zero velocity keeps the
-    /// post-kick norm. Other methods return [`Error::NeedFire2`].
+    /// post-kick norm. A preconditioned session on
+    /// [`FireVariant::Guenole2020`] passes metric norms taken before the
+    /// kick either way, so this setting does not change that step.
+    /// Other methods return [`Error::NeedFire2`].
     pub fn set_fire_mix_pre_kick(&mut self, on: bool) -> Result<()> {
         match &mut self.inner {
             Inner::Fire(state) if state.kind == FireKind::V2 => {
