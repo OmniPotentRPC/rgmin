@@ -157,6 +157,7 @@ That installs the 0.9 release on Rust 1.88 or newer.
    :caption: Development
 
    contributing/index
+   stats
 
 Contact
 -------
