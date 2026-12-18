@@ -1,0 +1,1 @@
+- `minimize_rlbfgs` opens every Armijo search at the unit trial and rejects a moved trial that does not lower the value.

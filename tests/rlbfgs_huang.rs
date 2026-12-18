@@ -165,10 +165,16 @@ fn riemannian_gradient_tolerance_outranks_the_evaluation_budget() {
 
 #[test]
 fn rlbfgs_checks_the_evaluation_budget_when_the_iteration_ends() {
-    // A quartic, so the first step (capped to unit length: 2 - 8/8 = 1)
-    // stops short of the minimum and only the budget can end the run.
+    // f(x) = x^4 from x = 1. H_0 = I, so the direction is -4.
+    // The unit trial t = 1 lands at -3 (value 81) and fails Armijo.
+    // Nocedal-Wright (3.58) proposes t = 1/12. That is below
+    // backtrack^3 = 1/8, so the safeguard accepts t = 1/8 at x = 1/2
+    // (value 1/16, gradient 1/2). The gradient is above gtol, and the
+    // third evaluation meets max_evals = 2, so the budget stops the run.
+    // The quadratic 3/2 x^2 is minimized exactly by (3.58), and the
+    // gradient stop would outrank the budget there.
     let obj = Oracle::unbounded(1, |x: ArrayView1<f64>| {
-        (0.25 * x[0].powi(4), array![x[0].powi(3)])
+        (x[0].powi(4), array![4.0 * x[0].powi(3)])
     });
     let control = Control::default()
         .with_maxiter(10)
@@ -178,16 +184,17 @@ fn rlbfgs_checks_the_evaluation_budget_when_the_iteration_ends() {
     let report = minimize_rlbfgs(
         &ManifoldKind::Euclidean,
         &obj,
-        array![2.0],
+        array![1.0],
         &control,
         &params,
     )
     .expect("rlbfgs");
     assert_eq!(report.status, Status::EvalBudget, "{report:?}");
     assert_eq!(report.steps, 1, "{report:?}");
-    assert!(report.evals >= 2, "{report:?}");
-    assert!((report.coords[0] - 1.0).abs() < 1e-12, "{report:?}");
-    assert!(report.value < 4.0, "{report:?}");
+    assert_eq!(report.evals, 3, "{report:?}");
+    assert!((report.coords[0] - 0.5).abs() < 1e-12, "{report:?}");
+    assert!((report.value - 0.0625).abs() < 1e-12, "{report:?}");
+    assert!((report.grad_norm - 0.5).abs() < 1e-12, "{report:?}");
 }
 
 /// A start that is the only point with a low value, so no trial can
