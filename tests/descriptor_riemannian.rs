@@ -311,7 +311,12 @@ fn ehess2rhess_is_exact_self_adjoint_on_morse_and_soap_pes() {
     let manifolds = [
         (
             "morse-damped",
-            DescriptorManifold::new(make_morse_desc(), Some(species.clone()), CellSpec::Free, 0.1),
+            DescriptorManifold::new(
+                make_morse_desc(),
+                Some(species.clone()),
+                CellSpec::Free,
+                0.1,
+            ),
             true,
         ),
         (
@@ -389,9 +394,14 @@ fn ehess2rhess_matches_covariant_derivative_finite_difference() {
     let cases = [
         (
             "morse-unconstrained",
-            DescriptorManifold::new(make_morse_desc(), Some(species.clone()), CellSpec::Free, 0.25)
-                .with_unit_trace(false)
-                .with_remove_rigid(false),
+            DescriptorManifold::new(
+                make_morse_desc(),
+                Some(species.clone()),
+                CellSpec::Free,
+                0.25,
+            )
+            .with_unit_trace(false)
+            .with_remove_rigid(false),
             false,
         ),
         (
@@ -407,8 +417,13 @@ fn ehess2rhess_matches_covariant_derivative_finite_difference() {
         ),
         (
             "morse-quotient-se3",
-            DescriptorManifold::new(make_morse_desc(), Some(species.clone()), CellSpec::Free, 0.25)
-                .with_unit_trace(false),
+            DescriptorManifold::new(
+                make_morse_desc(),
+                Some(species.clone()),
+                CellSpec::Free,
+                0.25,
+            )
+            .with_unit_trace(false),
             true,
         ),
         (
@@ -483,11 +498,9 @@ fn exp_and_retract_third_order_geodesic_accuracy_and_curvature_safety() {
                 CellSpec::Free,
                 *lam,
             ),
-            None => DescriptorManifold::oas(
-                Arc::clone(desc),
-                Some(species.clone()),
-                CellSpec::Free,
-            ),
+            None => {
+                DescriptorManifold::oas(Arc::clone(desc), Some(species.clone()), CellSpec::Free)
+            }
         };
         let m_linear = m.clone().with_geodesic_retraction(false);
 
@@ -561,9 +574,7 @@ fn exp_and_retract_third_order_geodesic_accuracy_and_curvature_safety() {
             .normal_curvature(x.view(), v_metric_unit.view())
             .expect("normal curvature");
         assert!(
-            nc.kappa_normal.is_finite()
-                && nc.kappa_normal > 0.0
-                && nc.curvature_radius.is_finite(),
+            nc.kappa_normal.is_finite() && nc.kappa_normal > 0.0 && nc.curvature_radius.is_finite(),
             "{label}: expected finite positive normal curvature, got {nc:?}"
         );
         let large_step_factor = 20.0;
@@ -642,8 +653,13 @@ fn parallel_transport_along_is_metric_compatible_to_second_order() {
     let manifolds = [
         (
             "morse-fixed-se3",
-            DescriptorManifold::new(make_morse_desc(), Some(species.clone()), CellSpec::Free, 0.2)
-                .with_unit_trace(false),
+            DescriptorManifold::new(
+                make_morse_desc(),
+                Some(species.clone()),
+                CellSpec::Free,
+                0.2,
+            )
+            .with_unit_trace(false),
         ),
         (
             "soap-fixed-se3",
@@ -856,10 +872,21 @@ fn rtr_and_rlbfgs_converge_stiff_clusters_and_curvatures_are_e3_invariant() {
 
     let trimer_morse_damped = (
         "trimer-morse-damped",
-        DescriptorManifold::new(make_morse_desc(), Some(vec![6u32, 7, 1]), CellSpec::Free, 0.1),
+        DescriptorManifold::new(
+            make_morse_desc(),
+            Some(vec![6u32, 7, 1]),
+            CellSpec::Free,
+            0.1,
+        ),
     );
     let curvature_checks = [
-        (&trimer_manifolds[0], &x0_trimer, &u_trimer, &v_trimer, false),
+        (
+            &trimer_manifolds[0],
+            &x0_trimer,
+            &u_trimer,
+            &v_trimer,
+            false,
+        ),
         (&trimer_morse_damped, &x0_trimer, &u_trimer, &v_trimer, true),
         (&trimer_manifolds[1], &x0_trimer, &u_trimer, &v_trimer, true),
         (&lj4_manifolds[0], &x0_lj4, &u_lj4, &v_lj4, false),
@@ -994,13 +1021,9 @@ const SLAB_MORSE_PAIRS: [(usize, usize, f64, f64, f64); 15] = [
 fn slab_adsorbate_init() -> Array1<f64> {
     array![
         // Frozen 2x2 substrate layer (atoms 0..4)
-        0.00, 0.00, 0.00,
-        2.56, 0.00, 0.00,
-        0.00, 2.56, 0.00,
-        2.56, 2.56, 0.00,
+        0.00, 0.00, 0.00, 2.56, 0.00, 0.00, 0.00, 2.56, 0.00, 2.56, 2.56, 0.00,
         // Moving adsorbate dimer above the hollow site (atoms 4..6)
-        1.12, 1.38, 1.85,
-        1.54, 1.09, 2.98,
+        1.12, 1.38, 1.85, 1.54, 1.09, 2.98,
     ]
 }
 
@@ -1167,23 +1190,23 @@ fn frozen_substrate_slab_preserves_constraints_and_matches_free_subspace_fd() {
     let cases = [
         (
             "morse-slab-free-fixed",
-            DescriptorManifold::new(make_morse_desc(), Some(species.clone()), CellSpec::Free, 0.2)
-                .with_unit_trace(false)
-                .with_frozen_atoms(frozen_atoms),
+            DescriptorManifold::new(
+                make_morse_desc(),
+                Some(species.clone()),
+                CellSpec::Free,
+                0.2,
+            )
+            .with_unit_trace(false)
+            .with_frozen_atoms(frozen_atoms),
             make_morse_desc(),
             CellSpec::Free,
             true,
         ),
         (
             "soap-slab-pbc-fixed",
-            DescriptorManifold::new(
-                make_soap_slab_desc(),
-                Some(species.clone()),
-                slab_cell,
-                0.2,
-            )
-            .with_unit_trace(false)
-            .with_frozen_atoms(frozen_atoms),
+            DescriptorManifold::new(make_soap_slab_desc(), Some(species.clone()), slab_cell, 0.2)
+                .with_unit_trace(false)
+                .with_frozen_atoms(frozen_atoms),
             make_soap_slab_desc(),
             slab_cell,
             true,
@@ -1240,12 +1263,7 @@ fn frozen_substrate_slab_preserves_constraints_and_matches_free_subspace_fd() {
         assert_frozen_zero(&v_proj, n_frozen, label, "project(v)");
         assert_frozen_zero(&u_proj, n_frozen, label, "project(u)");
         assert_frozen_zero(&d_proj, n_frozen, label, "project(d)");
-        for (i, (&vp, &vr)) in v_proj
-            .iter()
-            .zip(v_raw.iter())
-            .enumerate()
-            .skip(n_frozen)
-        {
+        for (i, (&vp, &vr)) in v_proj.iter().zip(v_raw.iter()).enumerate().skip(n_frozen) {
             assert!(
                 (vp - vr).abs() < eq_tol,
                 "{label}: free coord {i} altered by project: got={vp}, raw={vr}"
@@ -1260,8 +1278,7 @@ fn frozen_substrate_slab_preserves_constraints_and_matches_free_subspace_fd() {
             "{label}: inner product leaked frozen components: raw={ip_raw}, proj={ip_proj}"
         );
         assert!(
-            (m.norm(&x, &v_raw) - m.norm(&x, &v_proj)).abs()
-                < eq_tol * (1.0 + m.norm(&x, &v_proj)),
+            (m.norm(&x, &v_raw) - m.norm(&x, &v_proj)).abs() < eq_tol * (1.0 + m.norm(&x, &v_proj)),
             "{label}: norm leaked frozen components"
         );
 
@@ -1341,8 +1358,8 @@ fn frozen_substrate_slab_preserves_constraints_and_matches_free_subspace_fd() {
         let v_unit = &v_proj / l2(&v_proj);
         let xp_geo = m.exp(&x, &(&v_unit * h)).expect("exp(+h v)");
         let xm_geo = m.exp(&x, &(&v_unit * (-h))).expect("exp(-h v)");
-        let fd_geo = (slab_value_grad(xp_geo.view()).0 - slab_value_grad(xm_geo.view()).0)
-            / (2.0 * h);
+        let fd_geo =
+            (slab_value_grad(xp_geo.view()).0 - slab_value_grad(xm_geo.view()).0) / (2.0 * h);
         let lhs_geo = m.inner(&x, &rgrad, &v_unit);
         assert!(
             (lhs_geo - fd_geo).abs() < fd_tol * (1.0 + fd_geo.abs()),

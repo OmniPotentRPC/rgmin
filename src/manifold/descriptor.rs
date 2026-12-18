@@ -39,11 +39,16 @@ use ndarray::{Array1, Array2, ArrayView1};
 use rgdesc_core::{
     CellSpec, Descriptor, GramPrecision, NormalCurvatureReport, PullbackMetric,
     RicciCurvatureReport, ScalarCurvatureReport, SectionalCurvatureReport, SystemView,
+    oas_shrinkage,
 };
 use rgsafemath_core::{dot2, unit_roundoff};
 
 use crate::manifold::Manifold;
 use crate::rigid::project_out_rot_trans;
+
+/// Two-pass modified Gram-Schmidt orthogonalization count (Daniel-Gragg-Kaufman-Stewart
+/// reorthogonalization theorem guarantees machine-precision orthogonality).
+const MGS_PASSES: usize = 2;
 
 /// Machine epsilon \(\varepsilon_{\mathrm{mach}} = 2 u\) derived from
 /// `rgsafemath_core::unit_roundoff()`.
@@ -99,37 +104,6 @@ fn cell_has_pbc(cell: CellSpec) -> bool {
             periodic.iter().any(|&p| p)
         }
     }
-}
-
-/// Closed-form Oracle Approximating Shrinkage (OAS) coefficient
-/// \(\rho_{\mathrm{OAS}} \in [\varepsilon_{\mathrm{mach}}, 1]\) for a
-/// \(k \times k\) symmetric positive semidefinite Gram matrix \(A = J_Z^\top J_Z\)
-/// assembled from \(D_{\mathrm{act}}\) active descriptor channels
-/// (Chen, Wiesel, Eldar, and Hero, *IEEE Trans. Signal Process.* 58(10),
-/// 5016--5029, 2010, Eq. (23)).
-///
-/// Zero free parameters: depends solely on \(\operatorname{tr}(A)\),
-/// \(\operatorname{tr}(A^2)\), the horizontal dimension \(k\), and
-/// \(D_{\mathrm{act}}\).
-#[must_use]
-pub(crate) fn oas_shrinkage(tr_a: f64, tr_a2: f64, k: usize, active_rows: usize) -> f64 {
-    let eps = mach_eps();
-    if k <= 1 || !(tr_a.is_finite() && tr_a > eps) || !tr_a2.is_finite() {
-        return 1.0;
-    }
-    let kf = k as f64;
-    let nf = active_rows.max(1) as f64;
-    let iso = (tr_a * tr_a) / kf;
-    let excess = tr_a2 - iso;
-    if !(excess.is_finite() && excess > eps * iso) {
-        return 1.0;
-    }
-    let num = (1.0 - 2.0 / kf) * tr_a2 + tr_a * tr_a;
-    let den = (nf + 1.0 - 2.0 / kf) * excess;
-    if !(den.is_finite() && den > 0.0) {
-        return 1.0;
-    }
-    (num / den).clamp(eps, 1.0)
 }
 
 /// Build orthonormal basis columns \(Z = [z_1, \dots, z_k] \subset \mathbb{R}^{3N}\)
@@ -201,7 +175,7 @@ fn horizontal_basis_cols(
         project(&mut w);
         let mut w_vec = w.to_vec();
         // Two-pass MGS guarantees orthogonality to machine precision.
-        for _ in 0..2 {
+        for _ in 0..MGS_PASSES {
             for q in &basis_cols {
                 let proj = dot2(q, &w_vec);
                 for (wi, &qi) in w_vec.iter_mut().zip(q.iter()) {
@@ -1269,13 +1243,7 @@ impl Manifold for DescriptorManifold {
         // PullbackMetric::riemannian_hvp takes (desc, sys, euclid_grad, v, euclid_hvp).
         let rhvp = entry
             .metric
-            .riemannian_hvp(
-                self.descriptor.as_ref(),
-                &sys,
-                &g_slice,
-                &v_slice,
-                &h_slice,
-            )
+            .riemannian_hvp(self.descriptor.as_ref(), &sys, &g_slice, &v_slice, &h_slice)
             .ok()?;
         let out = Array1::from_vec(rhvp);
         out.iter().all(|c| c.is_finite()).then_some(out)
@@ -1503,13 +1471,17 @@ mod tests {
         let v = array![0.4, -0.3, 0.2, -0.25, 0.15, -0.05, 0.1, -0.2, 0.3];
 
         // Default has no frozen mask and removes 6 SE(3) rigid modes -> k = 3.
-        let m_free = DescriptorManifold::oas(Arc::clone(&morse), Some(vec![6, 7, 1]), CellSpec::Free);
+        let m_free =
+            DescriptorManifold::oas(Arc::clone(&morse), Some(vec![6, 7, 1]), CellSpec::Free);
         assert_eq!(m_free.frozen_coordinates(), None);
         assert_eq!(m_free.pullback_metric(x.view()).unwrap().free_dim(), 3);
 
         // Explicit all-false frozen mask preserves rigid-mode removal -> k = 3.
         let m_all_false = m_free.clone().with_frozen_atoms([false, false, false]);
-        assert_eq!(m_all_false.frozen_coordinates(), Some([false; 9].as_slice()));
+        assert_eq!(
+            m_all_false.frozen_coordinates(),
+            Some([false; 9].as_slice())
+        );
         assert_eq!(m_all_false.pullback_metric(x.view()).unwrap().free_dim(), 3);
 
         // Per-coordinate mask: freeze atom 0 (3 coords) + z of atom 1 -> k = 5.
@@ -1588,7 +1560,10 @@ mod tests {
         let m_cleared_coords = m_all.with_frozen_coordinates(Vec::new());
         assert_eq!(m_cleared_coords.frozen_coordinates(), None);
         assert_eq!(
-            m_cleared_coords.pullback_metric(x.view()).unwrap().free_dim(),
+            m_cleared_coords
+                .pullback_metric(x.view())
+                .unwrap()
+                .free_dim(),
             3
         );
     }
