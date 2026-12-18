@@ -260,7 +260,9 @@ fn rlbfgs_reports_a_failed_line_search_while_the_evaluation_budget_holds() {
 fn rlbfgs_rejects_a_decrease_reported_at_the_same_point() {
     // The first evaluation at x = 1 returns 1. A later evaluation at
     // that same coordinate returns 0, which is under the Armijo bound.
-    // The point did not move, so the trial is not a step.
+    // The point did not move, so the trial is not a step. The search
+    // stops on that trial, so the evaluation count is fixed. A continue
+    // in place of the break would evaluate the remaining trials.
     let seen = AtomicBool::new(false);
     let obj = Oracle::unbounded(1, |x: ArrayView1<f64>| {
         let value = if x[0] == 1.0 {
@@ -290,6 +292,7 @@ fn rlbfgs_rejects_a_decrease_reported_at_the_same_point() {
         "{report:?}"
     );
     assert_eq!(report.steps, 0, "{report:?}");
+    assert_eq!(report.evals, 20, "{report:?}");
     assert_eq!(report.coords, array![1.0], "{report:?}");
     assert_eq!(report.value, 1.0, "{report:?}");
 }
