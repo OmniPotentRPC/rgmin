@@ -1,0 +1,95 @@
+schema_version = 1
+
+[meta]
+software = "rgmin"
+slug = "rgmin"
+env_disable = "RGMIN_NO_CITE"
+bibtex_filename = "rgmin_citations.bib"
+banner_header = "Please cite the following works for the optimization algorithms used in this rgmin run:"
+
+[[entries]]
+key = "rgmin_software"
+label = "rgmin"
+own = true
+always = true
+doi = "10.5281/zenodo.24437655"
+citation = "Goswami, rgmin: Local Geometry Optimization and Manifold Solvers (https://rgmin.rgoswami.me)"
+trigger = "Base rgmin library (always included)"
+bibtex = '''@software{goswami_rgmin,
+  author = {Goswami, Rohit},
+  title  = {rgmin: Local Geometry Optimization and Manifold Solvers},
+  year   = {2026},
+  doi    = {10.5281/zenodo.24437655},
+  url    = {https://github.com/OmniPotentRPC/rgmin}
+}'''
+
+[[entries]]
+key = "liu_nocedal_1989"
+label = "Liu & Nocedal (1989)"
+own = false
+always = false
+doi = "10.1007/BF01589116"
+citation = "Liu & Nocedal, Math. Program. 45, 503-528 (1989)"
+trigger = "Limited-memory BFGS solver (Lbfgs)"
+bibtex = '''@article{liuLimitedMemoryBFGS1989,
+  author  = {Liu, Dong C. and Nocedal, Jorge},
+  title   = {On the limited memory BFGS method for large scale optimization},
+  journal = {Mathematical Programming},
+  volume  = {45},
+  pages   = {503--528},
+  year    = {1989},
+  doi     = {10.1007/BF01589116}
+}'''
+
+[[entries]]
+key = "bitzek_fire_2006"
+label = "Bitzek et al. (2006)"
+own = false
+always = false
+doi = "10.1103/PhysRevLett.97.170201"
+citation = "Bitzek, Koskinen, Gahler, Moseler, & Gumbsch, Phys. Rev. Lett. 97, 170201 (2006)"
+trigger = "Fast Inertial Relaxation Engine (Fire)"
+bibtex = '''@article{bitzekStructuralRelaxationMade2006,
+  author  = {Bitzek, Erik and Koskinen, Pekka and G{\"a}hler, Franz and Moseler, Michael and Gumbsch, Peter},
+  title   = {Structural Relaxation Made Simple},
+  journal = {Physical Review Letters},
+  volume  = {97},
+  number  = {17},
+  pages   = {170201},
+  year    = {2006},
+  doi     = {10.1103/PhysRevLett.97.170201}
+}'''
+
+[[entries]]
+key = "guenole_fire2_2020"
+label = "Guenole et al. (2020)"
+own = false
+always = false
+doi = "10.1016/j.commatsci.2020.109584"
+citation = "Guenole et al., Comput. Mater. Sci. 175, 109584 (2020)"
+trigger = "FIRE 2.0 integration scheme (Fire2)"
+bibtex = '''@article{guenoleAssessmentOptimizationFast2020,
+  author  = {Gu{\'e}nol{\'e}, Julien and N{\"o}hring, Wolfram G. and Vaid, Aviral and Houll{\'e}, Fr{\'e}d{\'e}ric and Xie, Zhuocheng and Prakash, Aruna and Bitzek, Erik},
+  title   = {Assessment and optimization of the fast inertial relaxation engine (FIRE) for energy minimization in atomistic simulations and its implementation in LAMMPS},
+  journal = {Computational Materials Science},
+  volume  = {175},
+  pages   = {109584},
+  year    = {2020},
+  doi     = {10.1016/j.commatsci.2020.109584}
+}'''
+
+[[entries]]
+key = "boumal_2023"
+label = "Boumal (2023)"
+own = false
+always = false
+doi = "10.1017/9781009166164"
+citation = "Boumal, An Introduction to Optimization on Smooth Manifolds, Cambridge University Press (2023)"
+trigger = "Riemannian L-BFGS, RCG, and trust-region solvers (Rlbfgs, Rcg, Rtr)"
+bibtex = '''@book{boumalIntroductionOptimizationSmooth2023,
+  author    = {Boumal, Nicolas},
+  title     = {An Introduction to Optimization on Smooth Manifolds},
+  publisher = {Cambridge University Press},
+  year      = {2023},
+  doi       = {10.1017/9781009166164}
+}'''

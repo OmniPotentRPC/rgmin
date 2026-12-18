@@ -12,11 +12,14 @@
 //! <https://doi.org/10.1137/S1052623499354242>.
 //!
 //! The search direction is the two-loop product. The step length is the
-//! Armijo-Goldstein backtrack from a unit trial, which does not need a
-//! differentiated retraction. A new pair is stored only when it passes
-//! the cautious curvature test. The vector transport is the parallel
-//! transport of the exponential map when that pair exists, and the
-//! retraction transport otherwise.
+//! Armijo-Goldstein backtrack from a unit trial (`t = 1`), which does not
+//! need a differentiated retraction. A rejected trial is replaced by the
+//! minimizer of the quadratic through the value, the slope, and the trial
+//! value, clamped into `[backtrack^3, backtrack]` times the rejected
+//! length. A trial that leaves the point unchanged is not a success. A
+//! new pair is stored only when it passes the cautious curvature test.
+//! The vector transport is the parallel transport of the exponential map
+//! when that pair exists, and the retraction transport otherwise.
 //!
 //! This is not [`crate::minimize_lbfgs`]. The production Euclidean step
 //! stays [`crate::LbfgsStep::Capped`] at [`crate::EON_MAX_MOVE`].
@@ -42,7 +45,7 @@ pub const HUANG_BACKTRACK: f64 = 1.0 / 2.0;
 pub const HUANG_GRADIENT_RATIO: f64 = 1.0 / 1_000_000.0;
 /// Limited memory `m` used in section 7.
 pub const HUANG_MEMORY: usize = 4;
-/// Armijo trials from the unit step. Each trial halves the length.
+/// Armijo trials from the unit step, including safeguarded rejections.
 pub const HUANG_LINESEARCH_MAX: usize = 48;
 /// Upper bound on the Armijo constant in the paper (`sigma < 1/2`).
 const ARMIJO_LIMIT: f64 = 1.0 / 2.0;
@@ -536,15 +539,6 @@ where
         }
     }
     let mut alpha = trial_scale(&eta, control);
-    if pairs.is_empty() && control.istep.is_finite() && control.istep > 0.0 {
-        let step_len = manifold.norm(pos, &eta);
-        let unit_open = if step_len.is_finite() && step_len > INITIAL_SCALE {
-            INITIAL_SCALE / step_len
-        } else {
-            INITIAL_SCALE
-        };
-        alpha = alpha.min(control.istep.min(unit_open));
-    }
     let mut best_decrease = 0.0;
     let lo_factor = params.backtrack * params.backtrack * params.backtrack;
     for _ in 0..params.linesearch_max {
@@ -568,11 +562,17 @@ where
                 if decrease > best_decrease {
                     best_decrease = decrease;
                 }
-                if ready.value <= value + params.armijo * alpha * slope {
+                // Armijo asks for a value at or below the linear model. With a
+                // negative slope that bound sits strictly below the current
+                // value until the product underflows and the bound rounds back
+                // to the value. A moved trial that does not decrease is not a
+                // success.
+                let bound = value + params.armijo * alpha * slope;
+                if ready.value < value && ready.value <= bound {
                     return Armijo::Accepted(ready);
                 }
-                // Safeguarded exact quadratic interpolation (Nocedal-Wright Eq. 3.58),
-                // clamped to [backtrack^3 * alpha, backtrack * alpha] with zero extra constants.
+                // Safeguarded quadratic step (Nocedal-Wright eq. 3.58),
+                // clamped to [backtrack^3, backtrack] times this trial.
                 let denom = 2.0 * (ready.value - value - alpha * slope);
                 if denom.is_finite() && denom > 0.0 {
                     let quad = -slope * alpha * alpha / denom;

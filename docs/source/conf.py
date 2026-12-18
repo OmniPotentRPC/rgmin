@@ -32,6 +32,10 @@ intersphinx_timeout = 5
 
 intersphinx_mapping = {
     "python": ("https://docs.python.org/3", None),
+    "rgdesc": ("https://rgdesc.rgoswami.me", None),
+    "rgsaddle": ("https://rgsaddle.rgoswami.me", None),
+    "rgsafemath": ("https://rgsafemath.rgoswami.me", None),
+    "rgconf": ("https://rgconf.rgoswami.me", None),
     "rgpot": ("https://rgpot.rgoswami.me", None),
     "eon": ("https://eondocs.org", None),
 }
@@ -72,14 +76,39 @@ html_theme_options = {
             "title": "Ecosystem",
             "children": [
                 {
+                    "title": "rgdesc",
+                    "url": "https://rgdesc.rgoswami.me",
+                    "summary": "Differentiable descriptors and Levi-Civita pullback metrics",
+                },
+                {
                     "title": "rgsaddle",
-                    "url": "https://github.com/OmniPotentRPC/rgsaddle",
+                    "url": "https://rgsaddle.rgoswami.me",
                     "summary": "Band, min-mode, and IRC sessions over rgmin",
+                },
+                {
+                    "title": "rgsafemath",
+                    "url": "https://rgsafemath.rgoswami.me",
+                    "summary": "Certified compensated reductions, dd64, and Ozaki GEMM",
+                },
+                {
+                    "title": "rgconf",
+                    "url": "https://rgconf.rgoswami.me",
+                    "summary": "Canonical Cap'n Proto configuration schemas and resolver",
+                },
+                {
+                    "title": "GPRidge",
+                    "url": "https://gpridge.rgoswami.me",
+                    "summary": "Gaussian-process surrogate acceleration for saddle search",
                 },
                 {
                     "title": "rgpot",
                     "url": "https://rgpot.rgoswami.me",
                     "summary": "Potential-energy library and RPC server",
+                },
+                {
+                    "title": "cpmdc",
+                    "url": "https://cpmdc.rgoswami.me",
+                    "summary": "C ABI for embedding OpenCPMD with Cap'n Proto parameters",
                 },
                 {
                     "title": "eOn",
@@ -88,13 +117,23 @@ html_theme_options = {
                 },
                 {
                     "title": "readcon-core",
-                    "url": "https://github.com/lode-org/readcon-core",
+                    "url": "https://lode-org.github.io/readcon-core/",
                     "summary": "CON frames; chemfiles import is a feature",
                 },
                 {
                     "title": "linkcell",
-                    "url": "https://github.com/d-SEAMS/linkcell",
+                    "url": "https://docs.rs/linkcell",
                     "summary": "Periodic MIC and linked-cell neighbours",
+                },
+                {
+                    "title": "scimap",
+                    "url": "https://scimap.rgoswami.me",
+                    "summary": "Live scientific software dependency cross-section",
+                },
+                {
+                    "title": "Research Portal",
+                    "url": "https://research.rgoswami.me",
+                    "summary": "Publications, open-source software, and research notes",
                 },
             ],
         },

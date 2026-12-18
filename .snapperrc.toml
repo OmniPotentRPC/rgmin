@@ -1,0 +1,4 @@
+# Semantic line-break settings for rgmin prose (TurtleTech snapper / snapper-fmt).
+# https://github.com/TurtleTech-ehf/snapper
+
+max_width = 80
