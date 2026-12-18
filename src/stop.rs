@@ -388,6 +388,18 @@ mod tests {
     }
 
     #[test]
+    fn the_count_at_the_cap_stops_and_the_count_below_runs() {
+        let control = Control::default().with_max_evals(4);
+        let mut at_cap = StopRules::new();
+        assert_eq!(
+            at_cap.after(&control, 1.0, true, 4, true, false),
+            Some(Status::EvalBudget)
+        );
+        let mut below = StopRules::new();
+        assert_eq!(below.after(&control, 1.0, true, 3, true, false), None);
+    }
+
+    #[test]
     fn a_step_that_stayed_put_cannot_end_the_run_on_energy() {
         let control = Control::default().with_etol(1e-3);
         let mut rules = StopRules::from_start(1.0);
