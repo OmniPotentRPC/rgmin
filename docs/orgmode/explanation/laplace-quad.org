@@ -1,5 +1,5 @@
 #+TITLE: Adaptive Laplace, PSIS, and Bridge Quadrature in d Dimensions
-#+OPTIONS: toc:t num:t
+#+OPTIONS: toc:t num:t author:nil
 
 ~rgmin::laplace_quad~ evaluates normalizing integrals
 \(Z = \int_\Omega \exp(\ell(x))\,dx\) on an arbitrary \(d\)-dimensional box

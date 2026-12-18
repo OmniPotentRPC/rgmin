@@ -1,5 +1,5 @@
 #+TITLE: Laplace, PSIS, and Bridge Quadrature
-#+OPTIONS: toc:nil num:nil
+#+OPTIONS: toc:nil num:nil author:nil
 
 ~rgmin::laplace_quad~ evaluates normalizing integrals
 \(Z = \int_\Omega \exp(\ell(x))\,dx\) in arbitrary dimension \(d \ge 1\)

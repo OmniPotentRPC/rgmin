@@ -125,6 +125,13 @@ def check_doi(doi: str) -> tuple[str, str]:
 
 
 def check_url(url: str) -> tuple[str, str]:
+    static_prefix = "https://rgmin.rgoswami.me/_static/"
+    if url.startswith(static_prefix):
+        rel = url.removeprefix(static_prefix)
+        static_root = (ROOT / "docs" / "source" / "_static").resolve()
+        target = (static_root / rel).resolve()
+        if target.is_relative_to(static_root) and target.is_file():
+            return "ok", ""
     last: tuple[int | None, str] = (None, "")
     for method in ("HEAD", "GET"):
         request = urllib.request.Request(

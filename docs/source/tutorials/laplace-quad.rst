@@ -2,7 +2,6 @@
 Laplace, PSIS, and Bridge Quadrature
 ====================================
 
-    :Author: Rohit Goswami
 
 ``rgmin::laplace_quad`` evaluates normalizing integrals
 :math:`Z = \int_\Omega \exp(\ell(x))\,dx` in arbitrary dimension :math:`d \ge 1`
