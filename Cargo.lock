@@ -1483,15 +1483,16 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-core"
-version = "0.1.1"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "144324e976c051c38155e401e2e203c7ac140a8aa597176752d8d1fb21e7d548"
+checksum = "aaab2ee8a9686161f17fe5245dc75ee75fd9206ad77c63c54cfee5d407a7a48c"
 dependencies = [
  "faer",
  "libm",
  "linkcell",
  "minimage",
  "ndarray",
+ "rgsafemath-core",
  "serde",
  "serde_json",
  "sha2",
