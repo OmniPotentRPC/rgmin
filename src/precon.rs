@@ -101,6 +101,25 @@ pub enum PreconSpec<'a> {
         /// Regularization, rebuild, and energy-scale parameters.
         params: &'a DescriptorParams,
     },
+    /// The descriptor pullback metric of every image of a band: the
+    /// block-diagonal matrix of the [`PreconSpec::Descriptor`] metric of
+    /// each image. A band optimizer that stores its images one after
+    /// another then steps in the same metric as a relaxation.
+    #[cfg(feature = "descriptor")]
+    DescriptorBand {
+        /// Differentiable structural descriptor (SOAP, ACE, MorsePair, InvDist).
+        descriptor: Arc<dyn rgdesc_core::Descriptor>,
+        /// Coordinates of `images` geometries, each of length `3 N`, C order.
+        positions: ArrayView1<'a, f64>,
+        /// Number of geometries in `positions`.
+        images: usize,
+        /// Optional atomic numbers of one geometry.
+        atomic_numbers: Option<Vec<u32>>,
+        /// Free or periodic cell specification, shared by the images.
+        cell: rgdesc_core::CellSpec,
+        /// Regularization, rebuild, and energy-scale parameters.
+        params: &'a DescriptorParams,
+    },
 }
 
 use std::sync::Arc;

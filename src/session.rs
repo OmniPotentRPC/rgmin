@@ -1318,6 +1318,25 @@ impl Solver {
                     params,
                 )?)
             }
+            #[cfg(feature = "descriptor")]
+            PreconSpec::DescriptorBand {
+                descriptor,
+                positions,
+                images,
+                atomic_numbers,
+                cell,
+                params,
+            } => {
+                self.require_precon_dim(positions.len())?;
+                Slot::Descriptor(crate::precon::DescriptorState::for_images(
+                    descriptor,
+                    positions,
+                    images,
+                    atomic_numbers,
+                    cell,
+                    params,
+                )?)
+            }
         };
         self.install_slot(slot);
         Ok(())

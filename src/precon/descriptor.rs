@@ -26,7 +26,7 @@ use std::sync::Arc;
 
 use ndarray::{Array1, Array2, ArrayView1};
 use rgdesc_core::{CellSpec, Descriptor, SystemView, median_nearest_neighbor_distance};
-use rgsafemath_core::dot2;
+use rgsafemath_core::{Sum2, dot2};
 
 use super::geom::require_atoms;
 use super::{
@@ -137,6 +137,116 @@ fn nearest_neighbor_scale(positions: ArrayView1<f64>, cell: CellSpec) -> f64 {
         .unwrap_or(1.0)
 }
 
+/// Compensated dot product of two 1-D arrays without copying contiguous storage.
+#[inline]
+fn dot2_arr(a: &Array1<f64>, b: &Array1<f64>) -> f64 {
+    match (a.as_slice(), b.as_slice()) {
+        (Some(sa), Some(sb)) => dot2(sa, sb),
+        _ => {
+            let va = a.to_vec();
+            let vb = b.to_vec();
+            dot2(&va, &vb)
+        }
+    }
+}
+
+/// Remove the rigid motion of each image from `v`: rotations and translations
+/// for a free cell, the net translation otherwise. `positions` and `v` hold
+/// `images` geometries of equal size, one after another.
+fn project_horizontal_images(
+    v: &mut Array1<f64>,
+    positions: ArrayView1<f64>,
+    images: usize,
+    cell: CellSpec,
+) {
+    let block = positions.len() / images;
+    for image in 0..images {
+        let span = image * block..(image + 1) * block;
+        let mut part = v.slice(ndarray::s![span.clone()]).to_owned();
+        if matches!(cell, CellSpec::Free) {
+            project_out_rot_trans(&mut part, positions.slice(ndarray::s![span.clone()]));
+        } else {
+            let n = block / 3;
+            if n > 0 {
+                let mut sums = [Sum2::new(), Sum2::new(), Sum2::new()];
+                for a in 0..n {
+                    for (c, sum) in sums.iter_mut().enumerate() {
+                        sum.add(part[3 * a + c]);
+                    }
+                }
+                let inv = 1.0 / (n as f64);
+                for a in 0..n {
+                    for (c, sum) in sums.iter().enumerate() {
+                        part[3 * a + c] -= sum.value() * inv;
+                    }
+                }
+            }
+        }
+        v.slice_mut(ndarray::s![span]).assign(&part);
+    }
+}
+
+/// The metric of `images` geometries stored one after another: the
+/// block-diagonal matrix of each image's descriptor preconditioner. Returns
+/// the matrix and the smallest rebuild radius among the images.
+fn assemble_images(
+    descriptor: &dyn Descriptor,
+    positions: ArrayView1<f64>,
+    images: usize,
+    atomic_numbers: Option<&[u32]>,
+    cell: CellSpec,
+    params: &DescriptorParams,
+) -> Result<(Metric, f64)> {
+    if images == 0 || !positions.len().is_multiple_of(images) {
+        return Err(Error::Precon {
+            what: "positions do not hold a whole number of images",
+        });
+    }
+    if images == 1 {
+        let built =
+            DescriptorPrecon::assemble(descriptor, positions, atomic_numbers, cell, params)?;
+        return Ok((built.metric, built.rebuild_radius));
+    }
+    let block = positions.len() / images;
+    let mut row_ptr = vec![0usize];
+    let mut col_idx = Vec::new();
+    let mut val = Vec::new();
+    let mut diag = Vec::with_capacity(positions.len());
+    let mut radius = f64::INFINITY;
+    let mut gates = (N_PAR_LINDH_APPLY, N_PAR_LINDH_SOLVE);
+    for image in 0..images {
+        let offset = image * block;
+        let built = DescriptorPrecon::assemble(
+            descriptor,
+            positions.slice(ndarray::s![offset..offset + block]),
+            atomic_numbers,
+            cell,
+            params,
+        )?;
+        radius = radius.min(built.rebuild_radius);
+        let csr = &built.metric.csr;
+        gates = (csr.apply_gate, csr.solve_gate);
+        for row in 0..csr.n {
+            for k in csr.row_ptr[row]..csr.row_ptr[row + 1] {
+                col_idx.push(offset + csr.col_idx[k]);
+                val.push(csr.val[k]);
+            }
+            row_ptr.push(col_idx.len());
+        }
+        diag.extend_from_slice(&csr.diag);
+    }
+    let csr = Csr {
+        n: positions.len(),
+        row_ptr,
+        col_idx,
+        val,
+        diag,
+        apply_gate: gates.0,
+        solve_gate: gates.1,
+    };
+    Ok((Metric::from_csr(csr), radius))
+}
+
 /// Estimate initial curvature scale \(\mu_0\) along the horizontal preconditioned
 /// descent direction via a single finite-difference Rayleigh quotient
 /// \(\mu_0 = \frac{(g(x + v) - g(x))^\top v}{v^\top P v}\) with optimal
@@ -144,6 +254,7 @@ fn nearest_neighbor_scale(positions: ArrayView1<f64>, cell: CellSpec) -> f64 {
 fn descent_rayleigh_scale<G>(
     metric: &Metric,
     positions: ArrayView1<f64>,
+    images: usize,
     cell: CellSpec,
     r_nn: f64,
     grad_here: &Array1<f64>,
@@ -152,29 +263,15 @@ fn descent_rayleigh_scale<G>(
 where
     G: Fn(ArrayView1<f64>) -> Array1<f64>,
 {
-    let mut g_h = grad_here.clone();
-    if matches!(cell, CellSpec::Free) {
-        project_out_rot_trans(&mut g_h, positions);
-    } else {
-        let n = g_h.len() / 3;
-        if n > 0 {
-            let mut mean = [0.0_f64; 3];
-            for a in 0..n {
-                mean[0] += g_h[3 * a];
-                mean[1] += g_h[3 * a + 1];
-                mean[2] += g_h[3 * a + 2];
-            }
-            let inv = 1.0 / (n as f64);
-            for a in 0..n {
-                g_h[3 * a] -= mean[0] * inv;
-                g_h[3 * a + 1] -= mean[1] * inv;
-                g_h[3 * a + 2] -= mean[2] * inv;
-            }
-        }
+    if grad_here.len() != positions.len() || images == 0 || !positions.len().is_multiple_of(images)
+    {
+        return None;
     }
+    let mut g_h = grad_here.clone();
+    project_horizontal_images(&mut g_h, positions, images, cell);
     let mut dir = metric.solve(g_h.view())?;
     if matches!(cell, CellSpec::Free) {
-        project_out_rot_trans(&mut dir, positions);
+        project_horizontal_images(&mut dir, positions, images, cell);
     }
     let max_atom = StopNorm::MaxAtom.of(dir.view());
     if !(max_atom.is_finite() && max_atom > f64::EPSILON) {
@@ -185,10 +282,7 @@ where
     let scale = -delta / max_atom;
     let v = &dir * scale;
     let pv = metric.apply(v.view());
-    let denom = dot2(
-        v.as_slice().unwrap_or(&v.to_vec()),
-        pv.as_slice().unwrap_or(&pv.to_vec()),
-    );
+    let denom = dot2_arr(&v, &pv);
     if !(denom.is_finite() && denom > 0.0) {
         return None;
     }
@@ -199,10 +293,7 @@ where
         return None;
     }
     let dg = &g_probe - grad_here;
-    let numer = dot2(
-        dg.as_slice().unwrap_or(&dg.to_vec()),
-        v.as_slice().unwrap_or(&v.to_vec()),
-    );
+    let numer = dot2_arr(&dg, &v);
     let mu = numer / denom;
     (mu.is_finite() && mu > f64::EPSILON).then_some(mu)
 }
@@ -309,10 +400,10 @@ impl DescriptorPrecon {
         } else {
             nearest_neighbor_scale(positions, cell)
         };
-        let lambda_eff = if hp.rho >= 1.0 {
-            hp.mean_sv2
+        let lambda_eff = if params.damping > 0.0 {
+            params.damping * hp.mean_sv2
         } else {
-            (hp.rho / (1.0 - hp.rho)) * hp.mean_sv2
+            hp.rho * hp.mean_sv2
         };
         Ok(Self {
             metric: Metric::from_csr(csr),
@@ -375,6 +466,9 @@ pub(crate) struct DescriptorState {
     atomic_numbers: Option<Vec<u32>>,
     cell: CellSpec,
     params: DescriptorParams,
+    /// Geometries held one after another in the position vector: 1 for a
+    /// single structure, the interior image count for a band.
+    images: usize,
     metric: Option<Metric>,
     mu: Option<f64>,
     rebuild_radius: f64,
@@ -389,24 +483,38 @@ impl DescriptorState {
         cell: CellSpec,
         params: &DescriptorParams,
     ) -> Result<Self> {
-        let built = DescriptorPrecon::assemble(
+        Self::for_images(descriptor, positions, 1, atomic_numbers, cell, params)
+    }
+
+    /// State for `images` geometries stored one after another in `positions`.
+    pub(crate) fn for_images(
+        descriptor: Arc<dyn Descriptor>,
+        positions: ArrayView1<f64>,
+        images: usize,
+        atomic_numbers: Option<Vec<u32>>,
+        cell: CellSpec,
+        params: &DescriptorParams,
+    ) -> Result<Self> {
+        let (built, rebuild_radius) = assemble_images(
             descriptor.as_ref(),
             positions,
+            images,
             atomic_numbers.as_deref(),
             cell,
             params,
         )?;
         let mu = usable_mu(params.mu)?;
-        let metric = mu.map(|m| built.metric.scaled(m));
+        let metric = mu.map(|m| built.scaled(m));
         let built_at = metric.as_ref().map(|_| positions.to_owned());
         Ok(Self {
             descriptor,
             atomic_numbers,
             cell,
             params: params.clone(),
+            images,
             metric,
             mu,
-            rebuild_radius: built.rebuild_radius,
+            rebuild_radius,
             built_at,
         })
     }
@@ -434,28 +542,31 @@ impl DescriptorState {
         if self.metric.is_some() && !needs_rebuild(moved, self.rebuild_radius) {
             return Ok(false);
         }
-        let built = DescriptorPrecon::assemble(
+        let (built, rebuild_radius) = assemble_images(
             self.descriptor.as_ref(),
             positions,
+            self.images,
             self.atomic_numbers.as_deref(),
             self.cell,
             &self.params,
         )?;
-        self.rebuild_radius = built.rebuild_radius;
+        self.rebuild_radius = rebuild_radius;
         let mu = match self.mu {
             Some(m) if !self.params.recalc_mu => m,
-            _ => descent_rayleigh_scale(
-                &built.metric,
+            prev => descent_rayleigh_scale(
+                &built,
                 positions,
+                self.images,
                 self.cell,
-                built.rebuild_radius,
+                rebuild_radius,
                 grad_here,
                 grad,
             )
+            .or(prev)
             .unwrap_or(1.0),
         };
         self.mu = Some(mu);
-        self.metric = Some(built.metric.scaled(mu));
+        self.metric = Some(built.scaled(mu));
         self.built_at = Some(positions.to_owned());
         Ok(true)
     }
@@ -536,6 +647,47 @@ mod tests {
             .map(|v| v.abs())
             .fold(0.0_f64, f64::max);
         assert!(err < 1e-6, "sparse vs dense err={err}");
+    }
+
+    #[test]
+    fn band_metric_is_the_block_diagonal_of_the_image_metrics() {
+        let first = array![0.0, 0.0, 0.0, 1.16, 0.0, 0.0, -1.06, 0.35, 0.0];
+        let second = array![0.0, 0.0, 0.0, 1.19, 0.0, 0.0, 0.40, 1.10, 0.0];
+        let z = [6u32, 7, 1];
+        let soap = SoapDescriptor::new(SoapConfig {
+            cutoff: 5.0,
+            max_radial: 4,
+            max_angular: 3,
+            gaussian_width: 0.35,
+            species_vocab: vec![1, 6, 7],
+            aggregation: Aggregation::PerAtom,
+            ..Default::default()
+        })
+        .unwrap();
+        let params = DescriptorParams::default();
+        let mut band = Array1::<f64>::zeros(18);
+        band.slice_mut(ndarray::s![..9]).assign(&first);
+        band.slice_mut(ndarray::s![9..]).assign(&second);
+        let (metric, radius) =
+            assemble_images(&soap, band.view(), 2, Some(&z), CellSpec::Free, &params).unwrap();
+        assert_eq!(metric.dim(), 18);
+        let dense = metric.to_dense();
+        let mut smallest = f64::INFINITY;
+        for (image, pos) in [&first, &second].into_iter().enumerate() {
+            let single =
+                DescriptorPrecon::assemble(&soap, pos.view(), Some(&z), CellSpec::Free, &params)
+                    .unwrap();
+            smallest = smallest.min(single.rebuild_radius);
+            let block = single.to_dense();
+            for i in 0..9 {
+                for j in 0..9 {
+                    assert_eq!(dense[(9 * image + i, 9 * image + j)], block[(i, j)]);
+                    assert_eq!(dense[(9 * image + i, 9 * (1 - image) + j)], 0.0);
+                }
+            }
+        }
+        assert_eq!(radius, smallest);
+        assert!(assemble_images(&soap, band.view(), 4, Some(&z), CellSpec::Free, &params).is_err());
     }
 
     #[test]
@@ -624,5 +776,49 @@ mod tests {
             err < 1e-10,
             "rigid translation not unit eigenvector: err={err}"
         );
+    }
+
+    #[test]
+    fn recalc_mu_preserves_prior_scale_when_probe_has_zero_gradient() {
+        let morse: Arc<dyn Descriptor> =
+            Arc::new(MorsePairDescriptor::new(MorsePairConfig::default()).unwrap());
+        let pos0 = array![0.0, 0.0, 0.0, 1.2, 0.0, 0.0, -1.1, 0.4, 0.0];
+        let params = DescriptorParams::default()
+            .with_recalc_mu(true)
+            .with_rebuild_radius(0.1);
+        let mut state = DescriptorState::new(
+            morse,
+            pos0.view(),
+            Some(vec![6, 7, 1]),
+            CellSpec::Free,
+            &params,
+        )
+        .unwrap();
+
+        let stiff_grad = |x: ArrayView1<f64>| {
+            let mut g = Array1::<f64>::zeros(x.len());
+            // Harmonic stretch on atom 0-1 with k = 50 => mu0 >> 1.
+            let dx = x[3] - x[0];
+            let r = dx.abs().max(1e-12);
+            let f = 50.0 * (r - 1.0) * dx.signum();
+            g[0] = -f;
+            g[3] = f;
+            g
+        };
+        let g0 = stiff_grad(pos0.view());
+        assert!(state.refresh(pos0.view(), &g0, stiff_grad).unwrap());
+        let first_mu = state.mu().expect("initial mu estimated");
+        assert!(first_mu > 5.0, "expected stiff mu > 5, got {first_mu}");
+
+        // Move past rebuild_radius so refresh rebuilds, but pass a zero gradient so
+        // descent_rayleigh_scale returns None: saved mu must be preserved, not clobbered to 1.0.
+        let pos1 = array![0.0, 0.0, 0.0, 1.5, 0.0, 0.0, -1.1, 0.4, 0.0];
+        let zero_g = Array1::<f64>::zeros(9);
+        assert!(
+            state
+                .refresh(pos1.view(), &zero_g, |_| Array1::zeros(9))
+                .unwrap()
+        );
+        assert_eq!(state.mu(), Some(first_mu));
     }
 }
