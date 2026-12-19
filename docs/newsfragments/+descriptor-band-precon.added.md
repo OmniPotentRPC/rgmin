@@ -1,0 +1,1 @@
+`PreconSpec::DescriptorBand` preconditions a chain of images with the descriptor pullback metric. Each image gets the same horizontal unit-trace OAS metric as `PreconSpec::Descriptor`, assembled at that image, and the band metric is their block diagonal. The rebuild radius is the smallest over the images. `precon::descriptor::assemble_images` exposes the assembly.
