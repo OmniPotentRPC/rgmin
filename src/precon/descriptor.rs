@@ -137,6 +137,19 @@ fn nearest_neighbor_scale(positions: ArrayView1<f64>, cell: CellSpec) -> f64 {
         .unwrap_or(1.0)
 }
 
+/// Compensated dot product of two 1-D arrays without copying contiguous storage.
+#[inline]
+fn dot2_arr(a: &Array1<f64>, b: &Array1<f64>) -> f64 {
+    match (a.as_slice(), b.as_slice()) {
+        (Some(sa), Some(sb)) => dot2(sa, sb),
+        _ => {
+            let va = a.to_vec();
+            let vb = b.to_vec();
+            dot2(&va, &vb)
+        }
+    }
+}
+
 /// Estimate initial curvature scale \(\mu_0\) along the horizontal preconditioned
 /// descent direction via a single finite-difference Rayleigh quotient
 /// \(\mu_0 = \frac{(g(x + v) - g(x))^\top v}{v^\top P v}\) with optimal
@@ -152,6 +165,9 @@ fn descent_rayleigh_scale<G>(
 where
     G: Fn(ArrayView1<f64>) -> Array1<f64>,
 {
+    if grad_here.len() != positions.len() {
+        return None;
+    }
     let mut g_h = grad_here.clone();
     if matches!(cell, CellSpec::Free) {
         project_out_rot_trans(&mut g_h, positions);
@@ -185,10 +201,7 @@ where
     let scale = -delta / max_atom;
     let v = &dir * scale;
     let pv = metric.apply(v.view());
-    let denom = dot2(
-        v.as_slice().unwrap_or(&v.to_vec()),
-        pv.as_slice().unwrap_or(&pv.to_vec()),
-    );
+    let denom = dot2_arr(&v, &pv);
     if !(denom.is_finite() && denom > 0.0) {
         return None;
     }
@@ -199,10 +212,7 @@ where
         return None;
     }
     let dg = &g_probe - grad_here;
-    let numer = dot2(
-        dg.as_slice().unwrap_or(&dg.to_vec()),
-        v.as_slice().unwrap_or(&v.to_vec()),
-    );
+    let numer = dot2_arr(&dg, &v);
     let mu = numer / denom;
     (mu.is_finite() && mu > f64::EPSILON).then_some(mu)
 }
@@ -309,10 +319,10 @@ impl DescriptorPrecon {
         } else {
             nearest_neighbor_scale(positions, cell)
         };
-        let lambda_eff = if hp.rho >= 1.0 {
-            hp.mean_sv2
+        let lambda_eff = if params.damping > 0.0 {
+            params.damping * hp.mean_sv2
         } else {
-            (hp.rho / (1.0 - hp.rho)) * hp.mean_sv2
+            hp.rho * hp.mean_sv2
         };
         Ok(Self {
             metric: Metric::from_csr(csr),
@@ -444,7 +454,7 @@ impl DescriptorState {
         self.rebuild_radius = built.rebuild_radius;
         let mu = match self.mu {
             Some(m) if !self.params.recalc_mu => m,
-            _ => descent_rayleigh_scale(
+            prev => descent_rayleigh_scale(
                 &built.metric,
                 positions,
                 self.cell,
@@ -452,6 +462,7 @@ impl DescriptorState {
                 grad_here,
                 grad,
             )
+            .or(prev)
             .unwrap_or(1.0),
         };
         self.mu = Some(mu);
@@ -624,5 +635,49 @@ mod tests {
             err < 1e-10,
             "rigid translation not unit eigenvector: err={err}"
         );
+    }
+
+    #[test]
+    fn recalc_mu_preserves_prior_scale_when_probe_has_zero_gradient() {
+        let morse: Arc<dyn Descriptor> =
+            Arc::new(MorsePairDescriptor::new(MorsePairConfig::default()).unwrap());
+        let pos0 = array![0.0, 0.0, 0.0, 1.2, 0.0, 0.0, -1.1, 0.4, 0.0];
+        let params = DescriptorParams::default()
+            .with_recalc_mu(true)
+            .with_rebuild_radius(0.1);
+        let mut state = DescriptorState::new(
+            morse,
+            pos0.view(),
+            Some(vec![6, 7, 1]),
+            CellSpec::Free,
+            &params,
+        )
+        .unwrap();
+
+        let stiff_grad = |x: ArrayView1<f64>| {
+            let mut g = Array1::<f64>::zeros(x.len());
+            // Harmonic stretch on atom 0-1 with k = 50 => mu0 >> 1.
+            let dx = x[3] - x[0];
+            let r = dx.abs().max(1e-12);
+            let f = 50.0 * (r - 1.0) * dx.signum();
+            g[0] = -f;
+            g[3] = f;
+            g
+        };
+        let g0 = stiff_grad(pos0.view());
+        assert!(state.refresh(pos0.view(), &g0, stiff_grad).unwrap());
+        let first_mu = state.mu().expect("initial mu estimated");
+        assert!(first_mu > 5.0, "expected stiff mu > 5, got {first_mu}");
+
+        // Move past rebuild_radius so refresh rebuilds, but pass a zero gradient so
+        // descent_rayleigh_scale returns None: saved mu must be preserved, not clobbered to 1.0.
+        let pos1 = array![0.0, 0.0, 0.0, 1.5, 0.0, 0.0, -1.1, 0.4, 0.0];
+        let zero_g = Array1::<f64>::zeros(9);
+        assert!(
+            state
+                .refresh(pos1.view(), &zero_g, |_| Array1::zeros(9))
+                .unwrap()
+        );
+        assert_eq!(state.mu(), Some(first_mu));
     }
 }
