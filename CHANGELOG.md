@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- towncrier release notes start -->
 
+## [1.5.0] - 2026-12-19
+
+### Added
+
+- `PreconSpec::DescriptorBand` preconditions a chain of images with the descriptor pullback metric. Each image gets the same horizontal unit-trace OAS metric as `PreconSpec::Descriptor`, assembled at that image, and the band metric is their block diagonal. The rebuild radius is the smallest over the images. `precon::descriptor::assemble_images` exposes the assembly.
+
+
 ## [1.4.0] - 2026-12-18
 
 ### Added
