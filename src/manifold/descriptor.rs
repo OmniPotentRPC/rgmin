@@ -117,7 +117,11 @@ fn cell_has_pbc(cell: CellSpec) -> bool {
 ///   (periodic cells) or rigid translations and infinitesimal rotations
 ///   (isolated configurations) via two-pass modified Gram-Schmidt with 106-bit
 ///   compensated inner products (`dot2`).
-fn horizontal_basis_cols(
+///
+/// Each returned column has length `x.len()`; `periodic` selects the
+/// translation-only projection of a periodic cell.
+#[must_use]
+pub fn horizontal_basis_cols(
     x: ArrayView1<'_, f64>,
     periodic: bool,
     remove_rigid: bool,

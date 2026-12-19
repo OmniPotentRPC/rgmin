@@ -263,7 +263,7 @@ pub use riemannian::{ManifoldFactor, RiemannianManifold, SpdMetric, StiefelRetra
 #[cfg(feature = "descriptor")]
 pub(crate) mod descriptor;
 #[cfg(feature = "descriptor")]
-pub use descriptor::DescriptorManifold;
+pub use descriptor::{DescriptorManifold, horizontal_basis_cols};
 pub use rigid_quotient::RigidQuotient;
 pub use se3::Se3;
 pub use skewsymmetric::{
