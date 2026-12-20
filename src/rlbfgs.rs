@@ -748,4 +748,50 @@ mod tests {
         assert_eq!(point, array![2.0, 1.5]);
         assert_eq!(carried, vec![array![13.0, 14.0]]);
     }
+
+    /// The pairs Algorithm 2 stores must come through an isometric
+    /// transport. On the descriptor manifold that is its Cholesky-polar
+    /// transport; the truncated geodesic maps of the pullback metric change
+    /// the metric length of the step and of the gradient they carry.
+    #[cfg(feature = "descriptor")]
+    #[test]
+    fn descriptor_manifold_step_carries_pairs_isometrically() {
+        use crate::DescriptorManifold;
+        use rgdesc_core::{Aggregation, CellSpec, Descriptor, SoapConfig, SoapDescriptor};
+        use std::sync::Arc;
+
+        let soap: Arc<dyn Descriptor> = Arc::new(
+            SoapDescriptor::new(SoapConfig {
+                cutoff: 5.0,
+                max_radial: 4,
+                max_angular: 3,
+                gaussian_width: 0.35,
+                species_vocab: vec![1, 6, 7],
+                aggregation: Aggregation::PerAtom,
+                ..Default::default()
+            })
+            .unwrap(),
+        );
+        let manifold = DescriptorManifold::oas(soap, Some(vec![6, 7, 1]), CellSpec::Free);
+        let x = array![0.0, 0.0, 0.0, 1.18, 0.0, 0.0, -1.04, 0.38, 0.0];
+        let egrad = array![0.4, -0.3, 0.1, -0.25, 0.15, -0.05, -0.15, 0.15, -0.05];
+        let grad = manifold.egrad2rgrad(&x, &egrad);
+        let control = Control::default().with_maxmove(crate::EON_MAX_MOVE);
+        let eta = negated(grad.clone());
+        let step = scaled(trial_scale(&eta, &control), &eta);
+        let cargo = [step.clone(), grad.clone()];
+        let (point, carried) = advance(&manifold, &x, &step, &cargo);
+        assert_ne!(point, x);
+        let tol = (x.len() as f64) * f64::EPSILON.powf(0.75);
+        for i in 0..cargo.len() {
+            for j in i..cargo.len() {
+                let before = manifold.inner(&x, &cargo[i], &cargo[j]);
+                let after = manifold.inner(&point, &carried[i], &carried[j]);
+                assert!(
+                    (after - before).abs() <= tol * before.abs().max(1.0),
+                    "pair ({i}, {j}) changed its metric product: {before} -> {after}"
+                );
+            }
+        }
+    }
 }

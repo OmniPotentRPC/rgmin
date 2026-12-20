@@ -21,17 +21,32 @@
 //! Whenever the underlying descriptor implements exact second-order derivatives
 //! (`Descriptor::supports_second_order()`), [`DescriptorManifold`] provides:
 //! - exact Levi-Civita Christoffel contraction \(\Gamma(x)[u_H, v_H]\),
-//! - exact \(O(\|v\|^3)\) geodesic exponential map [`Manifold::exp`],
+//! - the second-order geodesic step [`DescriptorManifold::geodesic_step`],
+//!   which agrees with the exponential map to \(O(\|v\|^3)\),
 //! - parameter-free curvature-adaptive geodesic trust-region retraction
 //!   [`Manifold::retract`],
-//! - exact first-order Levi-Civita parallel transport
-//!   [`Manifold::parallel_transport_along`],
+//! - the first-order Levi-Civita transport
+//!   [`DescriptorManifold::connection_transport`],
 //! - exact isometric Cholesky-polar vector transport [`Manifold::transport`],
 //! - exact matrix-free Riemannian Hessian-vector product with Weingarten /
 //!   Christoffel correction [`Manifold::ehess2rhess`], and
 //! - intrinsic Gauss-equation curvature diagnostics (normal, sectional, Ricci,
 //!   and scalar curvature).
+//!
+//! Neither truncated map is the [`Manifold::exp`] or the
+//! [`Manifold::parallel_transport_along`] of this geometry, and the type
+//! leaves both at their `None` default. [`Manifold::exp`] is a closed-form
+//! exponential and [`Manifold::parallel_transport_along`] an isometry of
+//! [`Manifold::inner`]; a quasi-Newton driver that is handed both stores its
+//! curvature pairs through them. The geodesic step is a Taylor polynomial
+//! whose Christoffel term grows with the square of the step and with the
+//! inverse of the smallest metric eigenvalue, and the first-order transport
+//! changes the metric length of what it carries by a factor of order one
+//! at the step lengths a relaxation takes. Drivers therefore step through
+//! [`Manifold::retract`] and carry vectors through the isometric
+//! [`Manifold::transport`].
 
+use crate::vecops::{Dot2, dot_slice as dot2};
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
@@ -39,9 +54,8 @@ use ndarray::{Array1, Array2, ArrayView1};
 use rgdesc_core::{
     CellSpec, Descriptor, GramPrecision, NormalCurvatureReport, PullbackMetric,
     RicciCurvatureReport, ScalarCurvatureReport, SectionalCurvatureReport, SystemView,
-    oas_shrinkage,
 };
-use rgsafemath_core::{dot2, unit_roundoff};
+use rgsafemath_core::{Sum2, unit_roundoff};
 
 use crate::manifold::Manifold;
 use crate::rigid::project_out_rot_trans;
@@ -154,12 +168,13 @@ pub fn horizontal_basis_cols(
     let project = |v: &mut Array1<f64>| {
         if periodic {
             let n = v.len() / 3;
-            let mut mean = [0.0_f64; 3];
+            let mut mean = [Sum2::new(); 3];
             for a in 0..n {
-                mean[0] += v[3 * a];
-                mean[1] += v[3 * a + 1];
-                mean[2] += v[3 * a + 2];
+                mean[0].add(v[3 * a]);
+                mean[1].add(v[3 * a + 1]);
+                mean[2].add(v[3 * a + 2]);
             }
+            let mean = mean.map(|acc| acc.value());
             let inv = 1.0 / (n as f64);
             for a in 0..n {
                 v[3 * a] -= mean[0] * inv;
@@ -211,18 +226,6 @@ fn basis_cols_to_array2(n_dof: usize, cols: &[Vec<f64>]) -> Array2<f64> {
     z_mat
 }
 
-/// Build an orthonormal basis \(Z \in \mathbb{R}^{3N \times k}\) of the
-/// horizontal (rigid-mode-free or translation-free) tangent space using
-/// modified Gram-Schmidt with 106-bit compensated inner products (`dot2`).
-pub(crate) fn horizontal_basis(
-    x: ArrayView1<'_, f64>,
-    periodic: bool,
-    remove_rigid: bool,
-) -> Array2<f64> {
-    let cols = horizontal_basis_cols(x, periodic, remove_rigid, None);
-    basis_cols_to_array2(x.len(), &cols)
-}
-
 /// Dense lower-triangular Cholesky factorization \(L L^\top = A\) with 106-bit
 /// compensated dot products. Returns `None` if `A` is not numerically SPD.
 pub(crate) fn cholesky_lower(a: &Array2<f64>) -> Option<Array2<f64>> {
@@ -263,7 +266,7 @@ pub(crate) struct HorizontalPullback {
 /// `descriptor` at `x`.
 ///
 /// When `explicit_damping` is `None`, uses closed-form OAS shrinkage
-/// [`oas_shrinkage`]. When `Some(lambda)` with \(\lambda > 0\), uses
+/// (`rgdesc_core::oas_shrinkage`). When `Some(lambda)` with \(\lambda > 0\), uses
 /// \(\rho = \lambda / (1 + \lambda)\).
 pub(crate) fn assemble_horizontal_pullback(
     descriptor: &dyn Descriptor,
@@ -278,83 +281,43 @@ pub(crate) fn assemble_horizontal_pullback(
     let n_dof = x_slice.len();
     let sys = SystemView::new(&coords, atomic_numbers, cell, None).ok()?;
     let d_dim = descriptor.dim_for_system(&sys).ok()?;
-    let mut vals = vec![0.0_f64; d_dim];
-    let mut jac = Array2::<f64>::zeros((d_dim, n_dof));
-    descriptor
-        .eval_with_jacobian(&sys, &mut vals, &mut jac.view_mut())
-        .ok()?;
 
-    let periodic = cell_has_pbc(cell);
-    let z_mat = horizontal_basis(x, periodic, remove_rigid);
-    let k = z_mat.ncols();
-    if k == 0 {
+    let z_cols = horizontal_basis_cols(x, cell_has_pbc(cell), remove_rigid, None);
+    if z_cols.is_empty() {
         return Some(HorizontalPullback {
-            z_mat,
+            z_mat: Array2::zeros((n_dof, 0)),
             g_hat: Array2::zeros((0, 0)),
             rho: 1.0,
             mean_sv2: 0.0,
         });
     }
 
-    let jz = jac.dot(&z_mat);
-    let mut jz_cols: Vec<Vec<f64>> = Vec::with_capacity(k);
-    for j in 0..k {
-        jz_cols.push(jz.column(j).to_vec());
+    // rgdesc assembles the Gram matrix, the OAS coefficient and the unit-trace
+    // metric; this function only reshapes its output.
+    let ones = vec![1.0_f64; d_dim];
+    let metric = PullbackMetric::from_descriptor_with_basis(
+        descriptor,
+        &sys,
+        ArrayView1::from(ones.as_slice()),
+        z_cols,
+        vec![false; n_dof],
+        explicit_damping.unwrap_or(0.0),
+        true,
+        GramPrecision::AdaptiveCompensated,
+    )
+    .ok()?;
+    let k = metric.free_dim();
+    let z_mat = basis_cols_to_array2(n_dof, metric.z_basis());
+    let g_hat = Array2::from_shape_vec((k, k), metric.gram_lambda().to_vec()).ok()?;
+    let mut frob2 = Sum2::new();
+    for &v in metric.reduced_jacobian() {
+        frob2.add_prod(v, v);
     }
-
-    // Horizontal Gram A = J_Z^T J_Z via 106-bit compensated dot2.
-    let mut a_mat = Array2::<f64>::zeros((k, k));
-    let mut tr_a = 0.0_f64;
-    let mut tr_a2 = 0.0_f64;
-    for i in 0..k {
-        let diag = dot2(&jz_cols[i], &jz_cols[i]).max(0.0);
-        a_mat[(i, i)] = diag;
-        tr_a += diag;
-        tr_a2 += diag * diag;
-        for j in (i + 1)..k {
-            let v = dot2(&jz_cols[i], &jz_cols[j]);
-            a_mat[(i, j)] = v;
-            a_mat[(j, i)] = v;
-            tr_a2 += 2.0 * v * v;
-        }
-    }
-
-    let eps = mach_eps();
-    let mean_sv2 = tr_a / (k as f64);
-    let rho = if !(mean_sv2.is_finite() && mean_sv2 > eps) {
-        1.0
-    } else if let Some(lam) = explicit_damping {
-        (lam / (1.0 + lam)).clamp(eps, 1.0)
-    } else {
-        // Count active (nonzero) descriptor rows contributing to J_Z.
-        let row_thresh = eps * mean_sv2;
-        let mut active_rows = 0usize;
-        for r in 0..d_dim {
-            let row = jz.row(r);
-            let rn2 = row.iter().map(|&v| v * v).sum::<f64>();
-            if rn2 > row_thresh {
-                active_rows += 1;
-            }
-        }
-        oas_shrinkage(tr_a, tr_a2, k, active_rows)
-    };
-
-    let mut g_hat = Array2::<f64>::zeros((k, k));
-    if rho >= 1.0 || !mean_sv2.is_finite() || mean_sv2 <= eps {
-        for i in 0..k {
-            g_hat[(i, i)] = 1.0;
-        }
-    } else {
-        let scale_a = (1.0 - rho) / mean_sv2;
-        for i in 0..k {
-            g_hat[(i, i)] = scale_a * a_mat[(i, i)] + rho;
-            for j in (i + 1)..k {
-                let v = scale_a * a_mat[(i, j)];
-                g_hat[(i, j)] = v;
-                g_hat[(j, i)] = v;
-            }
-        }
-    }
+    let mean_sv2 = frob2.value().max(0.0) / (k as f64);
+    let rho = metric
+        .oas_rho()
+        .unwrap_or_else(|| metric.eff_damping())
+        .clamp(0.0, 1.0);
 
     Some(HorizontalPullback {
         z_mat,
@@ -372,7 +335,7 @@ fn polar_orthogonal(m: &Array2<f64>) -> Option<Array2<f64>> {
     if k == 0 || k != m.ncols() {
         return None;
     }
-    let frob2: f64 = m.iter().map(|&v| v * v).sum();
+    let frob2 = crate::vecops::dot_iter(m.iter().map(|&v| (v, v)));
     if !(frob2.is_finite() && frob2 > 0.0) {
         return None;
     }
@@ -383,14 +346,15 @@ fn polar_orthogonal(m: &Array2<f64>) -> Option<Array2<f64>> {
     let tol = (k as f64) * mach_eps();
     let max_iters = (f64::MANTISSA_DIGITS as usize) / 2;
     for _ in 0..max_iters {
-        let qtq = q.t().dot(&q);
-        let mut err2 = 0.0_f64;
+        let qtq = q.t().dot2(&q);
+        let mut err2 = crate::vecops::Acc::new();
         for i in 0..k {
             for j in 0..k {
                 let diff = qtq[(i, j)] - if i == j { 1.0 } else { 0.0 };
-                err2 += diff * diff;
+                err2.add_prod(diff, diff);
             }
         }
+        let err2 = err2.value();
         if !err2.is_finite() {
             return None;
         }
@@ -403,16 +367,17 @@ fn polar_orthogonal(m: &Array2<f64>) -> Option<Array2<f64>> {
                 factor[(i, j)] = (if i == j { 3.0 } else { 0.0 }) - qtq[(i, j)];
             }
         }
-        q = q.dot(&factor) * 0.5;
+        q = q.dot2(&factor) * 0.5;
     }
-    let qtq = q.t().dot(&q);
-    let mut err2 = 0.0_f64;
+    let qtq = q.t().dot2(&q);
+    let mut err2 = crate::vecops::Acc::new();
     for i in 0..k {
         for j in 0..k {
             let diff = qtq[(i, j)] - if i == j { 1.0 } else { 0.0 };
-            err2 += diff * diff;
+            err2.add_prod(diff, diff);
         }
     }
+    let err2 = err2.value();
     (err2.is_finite() && err2.sqrt() <= sqrt_eps()).then_some(q)
 }
 
@@ -421,11 +386,11 @@ fn solve_upper_transpose(l: &Array2<f64>, b: &Array1<f64>) -> Array1<f64> {
     let k = l.nrows();
     let mut u = Array1::<f64>::zeros(k);
     for i in (0..k).rev() {
-        let mut s = b[i];
+        let mut s = crate::vecops::Acc::from_value(b[i]);
         for j in (i + 1)..k {
-            s -= l[(j, i)] * u[j];
+            s.sub_prod(l[(j, i)], u[j]);
         }
-        u[i] = s / l[(i, i)];
+        u[i] = s.value() / l[(i, i)];
     }
     u
 }
@@ -705,12 +670,13 @@ impl DescriptorManifold {
         }
         if self.is_periodic() {
             let n = w.len() / 3;
-            let mut mean = [0.0_f64; 3];
+            let mut mean = [Sum2::new(); 3];
             for a in 0..n {
-                mean[0] += w[3 * a];
-                mean[1] += w[3 * a + 1];
-                mean[2] += w[3 * a + 2];
+                mean[0].add(w[3 * a]);
+                mean[1].add(w[3 * a + 1]);
+                mean[2].add(w[3 * a + 2]);
             }
+            let mean = mean.map(|acc| acc.value());
             let inv = 1.0 / (n as f64);
             for a in 0..n {
                 w[3 * a] -= mean[0] * inv;
@@ -968,6 +934,103 @@ impl DescriptorManifold {
             .scalar_curvature(self.descriptor.as_ref(), &sys)
             .ok()
     }
+
+    /// Second-order geodesic step
+    /// \(x + v_H - \tfrac{1}{2}\Gamma(x)[v_H, v_H]\), with no bound on the
+    /// Christoffel term.
+    ///
+    /// It matches the exponential map to \(O(\|v\|^3)\) and is not the
+    /// exponential map: [`Manifold::exp`] stays `None` for this type. `None`
+    /// when the descriptor has no second derivatives or the geometry is
+    /// invalid. [`Manifold::retract`] is the same polynomial with the step
+    /// shortened where the curvature bounds of the metric ask for it.
+    #[must_use]
+    pub fn geodesic_step(&self, x: &Array1<f64>, v: &Array1<f64>) -> Option<Array1<f64>> {
+        if !self.descriptor.supports_second_order() || x.len() != v.len() {
+            return None;
+        }
+        let entry = self.cached_at(x.view())?;
+        let sys = SystemView::new(
+            &entry.coords,
+            self.atomic_numbers.as_deref(),
+            self.cell,
+            None,
+        )
+        .ok()?;
+        let v_slice = contiguous_slice(v.view());
+        let res = entry
+            .metric
+            .geodesic_retraction(self.descriptor.as_ref(), &sys, &v_slice)
+            .ok()?;
+        let mut y = positions_to_array(&res.retracted_positions);
+        if y.len() != x.len() || !y.iter().all(|c| c.is_finite()) {
+            return None;
+        }
+        self.pin_frozen(x, &mut y);
+        if let Ok(mut guard) = self.last_exp.lock() {
+            *guard = Some(CachedExp {
+                x_bits: entry.x_bits.clone(),
+                d_bits: v_slice.iter().map(|c| c.to_bits()).collect(),
+                y: y.clone(),
+            });
+        }
+        Some(y)
+    }
+
+    /// First-order Levi-Civita transport \(w_H - \Gamma(x)[d_H, w_H]\) of
+    /// `v` along the step `d`, projected onto the horizontal space at
+    /// [`Self::geodesic_step`]`(x, d)`.
+    ///
+    /// It agrees with parallel transport to first order in `d` and is not
+    /// an isometry of [`Manifold::inner`], so
+    /// [`Manifold::parallel_transport_along`] stays `None` for this type.
+    /// [`Manifold::transport`] is the isometric transport.
+    #[must_use]
+    pub fn connection_transport(
+        &self,
+        x: &Array1<f64>,
+        d: &Array1<f64>,
+        v: &Array1<f64>,
+    ) -> Option<Array1<f64>> {
+        if !self.descriptor.supports_second_order() || d.len() != x.len() || v.len() != x.len() {
+            return None;
+        }
+        let entry = self.cached_at(x.view())?;
+        let sys = SystemView::new(
+            &entry.coords,
+            self.atomic_numbers.as_deref(),
+            self.cell,
+            None,
+        )
+        .ok()?;
+        let d_slice = contiguous_slice(d.view());
+        let v_slice = contiguous_slice(v.view());
+        let w_lc = entry
+            .metric
+            .parallel_transport(self.descriptor.as_ref(), &sys, &d_slice, &v_slice)
+            .ok()?;
+        let mut w_arr = Array1::from_vec(w_lc);
+        if !w_arr.iter().all(|c| c.is_finite()) {
+            return None;
+        }
+        if !self.remove_rigid || self.has_frozen() {
+            self.zero_frozen(&mut w_arr);
+            return Some(w_arr);
+        }
+        if self.is_periodic() {
+            return Some(self.project_horizontal(x, &w_arr));
+        }
+        let d_bits: Vec<u64> = d_slice.iter().map(|c| c.to_bits()).collect();
+        let cached_y = self.last_exp.lock().ok().and_then(|guard| {
+            guard.as_ref().and_then(|ce| {
+                (ce.x_bits == entry.x_bits && ce.d_bits == d_bits).then(|| ce.y.clone())
+            })
+        });
+        let y = cached_y
+            .or_else(|| self.geodesic_step(x, d))
+            .unwrap_or_else(|| x + &self.project_horizontal(x, d));
+        Some(self.project_horizontal(&y, &w_arr))
+    }
 }
 
 impl Manifold for DescriptorManifold {
@@ -1067,84 +1130,6 @@ impl Manifold for DescriptorManifold {
         y
     }
 
-    fn exp(&self, x: &Array1<f64>, v: &Array1<f64>) -> Option<Array1<f64>> {
-        if !self.descriptor.supports_second_order() || x.len() != v.len() {
-            return None;
-        }
-        let entry = self.cached_at(x.view())?;
-        let sys = SystemView::new(
-            &entry.coords,
-            self.atomic_numbers.as_deref(),
-            self.cell,
-            None,
-        )
-        .ok()?;
-        let v_slice = contiguous_slice(v.view());
-        let res = entry
-            .metric
-            .geodesic_retraction(self.descriptor.as_ref(), &sys, &v_slice)
-            .ok()?;
-        let mut y = positions_to_array(&res.retracted_positions);
-        if y.len() != x.len() || !y.iter().all(|c| c.is_finite()) {
-            return None;
-        }
-        self.pin_frozen(x, &mut y);
-        if let Ok(mut guard) = self.last_exp.lock() {
-            *guard = Some(CachedExp {
-                x_bits: entry.x_bits.clone(),
-                d_bits: v_slice.iter().map(|c| c.to_bits()).collect(),
-                y: y.clone(),
-            });
-        }
-        Some(y)
-    }
-
-    fn parallel_transport_along(
-        &self,
-        x: &Array1<f64>,
-        d: &Array1<f64>,
-        v: &Array1<f64>,
-    ) -> Option<Array1<f64>> {
-        if !self.descriptor.supports_second_order() || d.len() != x.len() || v.len() != x.len() {
-            return None;
-        }
-        let entry = self.cached_at(x.view())?;
-        let sys = SystemView::new(
-            &entry.coords,
-            self.atomic_numbers.as_deref(),
-            self.cell,
-            None,
-        )
-        .ok()?;
-        let d_slice = contiguous_slice(d.view());
-        let v_slice = contiguous_slice(v.view());
-        let w_lc = entry
-            .metric
-            .parallel_transport(self.descriptor.as_ref(), &sys, &d_slice, &v_slice)
-            .ok()?;
-        let mut w_arr = Array1::from_vec(w_lc);
-        if !w_arr.iter().all(|c| c.is_finite()) {
-            return None;
-        }
-        if !self.remove_rigid || self.has_frozen() {
-            self.zero_frozen(&mut w_arr);
-            return Some(w_arr);
-        }
-        if self.is_periodic() {
-            return Some(self.project_horizontal(x, &w_arr));
-        }
-        let d_bits: Vec<u64> = d_slice.iter().map(|c| c.to_bits()).collect();
-        let cached_y = self.last_exp.lock().ok().and_then(|guard| {
-            guard.as_ref().and_then(|ce| {
-                (ce.x_bits == entry.x_bits && ce.d_bits == d_bits).then(|| ce.y.clone())
-            })
-        });
-        let y = cached_y
-            .or_else(|| self.exp(x, d))
-            .unwrap_or_else(|| x + &self.project_horizontal(x, d));
-        Some(self.project_horizontal(&y, &w_arr))
-    }
-
     fn transport(&self, x_from: &Array1<f64>, x_to: &Array1<f64>, v: &Array1<f64>) -> Array1<f64> {
         // Exact isometric Cholesky-polar vector transport:
         //   T_{x -> y}(v) = Z_y L_y^{-T} polar(Z_y^T Z_x) L_x^T Z_x^T v
@@ -1164,17 +1149,17 @@ impl Manifold for DescriptorManifold {
         {
             return self.project_horizontal(x_to, v);
         }
-        let overlap = m_to.z_mat.t().dot(&m_from.z_mat);
+        let overlap = m_to.z_mat.t().dot2(&m_from.z_mat);
         let Some(q) = polar_orthogonal(&overlap) else {
             return self.project_horizontal(x_to, v);
         };
         if let (Some(l_from), Some(l_to)) = (&m_from.chol_l, &m_to.chol_l) {
-            let v_from = m_from.z_mat.t().dot(v);
-            let w = l_from.t().dot(&v_from);
-            let rhs = q.dot(&w);
+            let v_from = m_from.z_mat.t().dot2(v);
+            let w = l_from.t().dot2(&v_from);
+            let rhs = q.dot2(&w);
             let u_to = solve_upper_transpose(l_to, &rhs);
             if u_to.iter().all(|c| c.is_finite()) {
-                let mut out = m_to.z_mat.dot(&u_to);
+                let mut out = m_to.z_mat.dot2(&u_to);
                 self.zero_frozen(&mut out);
                 return out;
             }
@@ -1197,7 +1182,7 @@ impl Manifold for DescriptorManifold {
                 }
             }
             if ok {
-                let rhs = q.dot(&w);
+                let rhs = q.dot2(&w);
                 let n_dof = x_to.len();
                 let mut out = Array1::<f64>::zeros(n_dof);
                 for b in 0..k {
@@ -1467,6 +1452,58 @@ mod tests {
         );
     }
 
+    /// The truncated geodesic maps are not the exponential map and its
+    /// parallel transport: the first changes the metric length of the step it
+    /// carries, so the type must not offer them under those names, and a
+    /// driver must be left with the retraction and the isometric transport.
+    #[test]
+    fn truncated_geodesic_maps_are_not_offered_as_exp_and_parallel_transport() {
+        let soap: Arc<dyn Descriptor> = Arc::new(
+            SoapDescriptor::new(SoapConfig {
+                cutoff: 5.0,
+                max_radial: 4,
+                max_angular: 3,
+                gaussian_width: 0.35,
+                species_vocab: vec![1, 6, 7],
+                aggregation: Aggregation::PerAtom,
+                ..Default::default()
+            })
+            .unwrap(),
+        );
+        let m = DescriptorManifold::oas(soap, Some(vec![6, 7, 1]), CellSpec::Free);
+        let x = array![0.0, 0.0, 0.0, 1.18, 0.0, 0.0, -1.04, 0.38, 0.0];
+        let egrad = array![0.4, -0.3, 0.1, -0.25, 0.15, -0.05, -0.15, 0.15, -0.05];
+        // The steepest-descent step of a relaxation, at the eOn step cap.
+        let rgrad = m.egrad2rgrad(&x, &egrad);
+        let length = rgrad.dot(&rgrad).sqrt();
+        let step = rgrad.mapv(|c| -crate::EON_MAX_MOVE * c / length);
+
+        // The defect: the first-order transport is not an isometry at this
+        // step, by far more than rounding.
+        let carried = m.connection_transport(&x, &step, &step).unwrap();
+        let y = m.geodesic_step(&x, &step).unwrap();
+        let before = m.inner(&x, &step, &step);
+        let after = m.inner(&y, &carried, &carried);
+        let rounding = (x.len() as f64) * unit_roundoff().powf(0.75);
+        assert!(
+            (after / before - 1.0).abs() > unit_roundoff().sqrt(),
+            "first-order transport kept the metric length: {before} -> {after}"
+        );
+
+        // The contract: neither map is published through the trait.
+        assert!(Manifold::exp(&m, &x, &step).is_none());
+        assert!(Manifold::parallel_transport_along(&m, &x, &step, &step).is_none());
+
+        // What a driver gets instead keeps the metric length of the step.
+        let landed = m.retract(&x, &step);
+        let moved = m.transport(&x, &landed, &step);
+        let kept = m.inner(&landed, &moved, &moved);
+        assert!(
+            (kept - before).abs() < rounding * before.max(1.0),
+            "isometric transport changed the metric length: {before} -> {kept}"
+        );
+    }
+
     #[test]
     fn frozen_atoms_and_coordinates_builders_and_edge_cases() {
         let morse: Arc<dyn Descriptor> =
@@ -1505,9 +1542,9 @@ mod tests {
         }
         let vp = m_coord.project(&x, &v);
         let rg = m_coord.egrad2rgrad(&x, &v);
-        let y_exp = m_coord.exp(&x, &v).unwrap();
+        let y_exp = m_coord.geodesic_step(&x, &v).unwrap();
         let y_ret = m_coord.retract(&x, &v);
-        let pt = m_coord.parallel_transport_along(&x, &v, &v).unwrap();
+        let pt = m_coord.connection_transport(&x, &v, &v).unwrap();
         let tr = m_coord.transport(&x, &y_exp, &v);
         let rhvp = m_coord.ehess2rhess(&x, &v, &v, &v).unwrap();
         for (i, &is_frozen) in mask.iter().enumerate() {
@@ -1529,11 +1566,11 @@ mod tests {
         assert_eq!(m_all.norm(&x, &v), 0.0);
         assert!(m_all.project(&x, &v).iter().all(|&c| c == 0.0));
         assert!(m_all.egrad2rgrad(&x, &v).iter().all(|&c| c == 0.0));
-        assert_eq!(m_all.exp(&x, &v).unwrap(), x);
+        assert_eq!(m_all.geodesic_step(&x, &v).unwrap(), x);
         assert_eq!(m_all.retract(&x, &v), x);
         assert!(
             m_all
-                .parallel_transport_along(&x, &v, &v)
+                .connection_transport(&x, &v, &v)
                 .unwrap()
                 .iter()
                 .all(|&c| c == 0.0)
@@ -1554,7 +1591,7 @@ mod tests {
         let m_bad = m_free.clone().with_frozen_atoms([true, false]);
         assert_eq!(m_bad.required_dim(9), Err(6));
         assert!(m_bad.pullback_metric(x.view()).is_none());
-        assert!(m_bad.exp(&x, &v).is_none());
+        assert!(m_bad.geodesic_step(&x, &v).is_none());
         assert!(m_bad.ehess2rhess(&x, &v, &v, &v).is_none());
 
         // Empty slice or vector clears frozen mask.
