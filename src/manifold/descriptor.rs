@@ -266,8 +266,10 @@ pub(crate) struct HorizontalPullback {
 /// `descriptor` at `x`.
 ///
 /// When `explicit_damping` is `None`, uses closed-form OAS shrinkage
-/// (`rgdesc_core::oas_shrinkage`). When `Some(lambda)` with \(\lambda > 0\), uses
-/// \(\rho = \lambda / (1 + \lambda)\).
+/// (`rgdesc_core::oas_shrinkage`) with the sample count
+/// `rgdesc_core::oas_sample_count` inside [`PullbackMetric`]. This function
+/// does not choose a sample count of its own. When `Some(lambda)` with
+/// \(\lambda > 0\), uses \(\rho = \lambda / (1 + \lambda)\).
 pub(crate) fn assemble_horizontal_pullback(
     descriptor: &dyn Descriptor,
     x: ArrayView1<'_, f64>,
@@ -1470,9 +1472,18 @@ mod tests {
             })
             .unwrap(),
         );
-        let m = DescriptorManifold::oas(soap, Some(vec![6, 7, 1]), CellSpec::Free);
-        let x = array![0.0, 0.0, 0.0, 1.18, 0.0, 0.0, -1.04, 0.38, 0.0];
-        let egrad = array![0.4, -0.3, 0.1, -0.25, 0.15, -0.05, -0.15, 0.15, -0.05];
+        // Six atoms. On the original three-atom cluster the free-cell distance
+        // cap puts the OAS metric on top of the identity, and the first-order
+        // transport keeps the metric length to the last bit.
+        let m = DescriptorManifold::oas(soap, Some(vec![6, 7, 1, 6, 1, 7]), CellSpec::Free);
+        let x = array![
+            0.0, 0.0, 0.0, 1.18, 0.0, 0.0, -1.04, 0.38, 0.0, 0.42, -0.71, 1.18, 1.55, 1.02, 0.66,
+            -0.92, -0.48, 0.77
+        ];
+        let egrad = array![
+            0.4, -0.3, 0.1, -0.25, 0.15, -0.05, -0.15, 0.15, -0.05, 0.2, -0.1, 0.08, -0.12, 0.22,
+            -0.18, -0.08, -0.12, 0.1
+        ];
         // The steepest-descent step of a relaxation, at the eOn step cap.
         let rgrad = m.egrad2rgrad(&x, &egrad);
         let length = rgrad.dot(&rgrad).sqrt();
