@@ -425,11 +425,7 @@ fn lgamma(x: f64) -> f64 {
 }
 
 fn log_sum_exp(xs: &[f64]) -> f64 {
-    let top = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    if !top.is_finite() {
-        return top;
-    }
-    top + xs.iter().map(|&v| (v - top).exp()).sum::<f64>().ln()
+    rgsafemath_core::log_sum_exp_certified(xs)
 }
 
 /// Lower-triangular Cholesky factorization `A = L L^T` of a symmetric `d × d`
@@ -438,10 +434,11 @@ fn cholesky_lower(a: &[f64], d: usize) -> Option<Vec<f64>> {
     let mut l = vec![0.0; d * d];
     for i in 0..d {
         for j in 0..=i {
-            let mut sum = a[i * d + j];
+            let mut acc = crate::vecops::Acc::from_value(a[i * d + j]);
             for k in 0..j {
-                sum -= l[i * d + k] * l[j * d + k];
+                acc.sub_prod(l[i * d + k], l[j * d + k]);
             }
+            let sum = acc.value();
             if i == j {
                 if !(sum > 0.0 && sum.is_finite()) {
                     return None;
@@ -456,9 +453,10 @@ fn cholesky_lower(a: &[f64], d: usize) -> Option<Vec<f64>> {
 }
 
 /// Cholesky factor with diagonal jitter escalation derived from `f64::EPSILON`.
-fn cholesky_with_jitter(a: &[f64], d: usize) -> Option<Vec<f64>> {
+/// The second value is the diagonal jitter actually added (`0` if `A` was SPD).
+fn cholesky_with_jitter(a: &[f64], d: usize) -> Option<(Vec<f64>, f64)> {
     if let Some(l) = cholesky_lower(a, d) {
-        return Some(l);
+        return Some((l, 0.0));
     }
     let scale = a.iter().copied().map(f64::abs).fold(1.0_f64, f64::max);
     let mut jitter = cholesky_init_jitter(scale);
@@ -469,7 +467,7 @@ fn cholesky_with_jitter(a: &[f64], d: usize) -> Option<Vec<f64>> {
             aj[i * d + i] += jitter;
         }
         if let Some(l) = cholesky_lower(&aj, d) {
-            return Some(l);
+            return Some((l, jitter));
         }
         jitter *= 10.0;
     }
@@ -511,7 +509,7 @@ fn invert_cholesky_to_cov_chol(l_h: &[f64], d: usize) -> Vec<f64> {
             sigma[j * d + i] = acc;
         }
     }
-    cholesky_with_jitter(&sigma, d).unwrap_or_else(|| {
+    cholesky_with_jitter(&sigma, d).map(|(l, _)| l).unwrap_or_else(|| {
         let floor = EPS.powf(0.75);
         let mut diag = vec![0.0; d * d];
         for i in 0..d {
@@ -525,7 +523,17 @@ fn invert_cholesky_to_cov_chol(l_h: &[f64], d: usize) -> Vec<f64> {
 /// distribution at `x`, given the lower-triangular Cholesky factor `cov_chol` of `Sigma`.
 pub fn log_mv_student_t_density(x: &[f64], loc: &[f64], cov_chol: &[f64], nu: f64) -> f64 {
     let d = x.len();
+    if d == 0
+        || loc.len() != d
+        || d.checked_mul(d) != Some(cov_chol.len())
+        || !(nu > 0.0 && nu.is_finite())
+    {
+        return f64::NEG_INFINITY;
+    }
     let delta: Vec<f64> = x.iter().zip(loc).map(|(&xi, &mi)| xi - mi).collect();
+    if (0..d).any(|i| !(cov_chol[i * d + i] > 0.0 && cov_chol[i * d + i].is_finite())) {
+        return f64::NEG_INFINITY;
+    }
     let y = solve_lower(cov_chol, &delta, d);
     let quad: f64 = y.iter().map(|v| v * v).sum();
     let log_det_half: f64 = (0..d).map(|i| cov_chol[i * d + i].ln()).sum();
@@ -543,11 +551,17 @@ pub fn log_mv_student_t_density(x: &[f64], loc: &[f64], cov_chol: &[f64], nu: f6
 pub fn fit_gpd_zhang_stephens(exceedances_asc: &[f64]) -> (f64, f64) {
     let n = exceedances_asc.len();
     if n < 5 {
-        return (0.0, 1.0);
+        return (f64::INFINITY, f64::NAN);
+    }
+    if exceedances_asc.windows(2).any(|w| !(w[0].is_finite() && w[0] <= w[1])) {
+        return (f64::INFINITY, f64::NAN);
     }
     let x_max = exceedances_asc[n - 1];
     let x_q25 = exceedances_asc[n / 4].max(TINY);
-    if !(x_max > 0.0 && x_max.is_finite()) {
+    if !x_max.is_finite() {
+        return (f64::INFINITY, f64::NAN);
+    }
+    if x_max <= 0.0 {
         return (0.0, 1.0);
     }
     let m_grid: usize = ZHANG_STEPHENS_BASE_GRID + (n as f64).sqrt().floor() as usize;
@@ -584,7 +598,7 @@ pub fn fit_gpd_zhang_stephens(exceedances_asc: &[f64]) -> (f64, f64) {
         }
     }
     if b_vals.is_empty() {
-        return (0.0, x_max * 0.5);
+        return (f64::INFINITY, f64::NAN);
     }
     let l_max = l_vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let mut w_sum = 0.0;
@@ -700,7 +714,7 @@ pub fn bridge_sampling_log_z(
 ) -> (f64, f64) {
     let n1 = post_log_p.len();
     let n2 = prop_log_p.len();
-    if n1 == 0 || n2 == 0 {
+    if n1 == 0 || n2 == 0 || post_log_q.len() != n1 || prop_log_q.len() != n2 {
         return (init_log_z, f64::INFINITY);
     }
     let s1 = n1 as f64 / (n1 + n2) as f64;
@@ -722,6 +736,7 @@ pub fn bridge_sampling_log_z(
     let conv_tol = EPS.powf(0.75);
     let shift = init_log_z;
     let mut r = 0.0_f64;
+    let mut converged = false;
     for _ in 0..MENG_WONG_MAX_ITERS {
         let num_terms: Vec<f64> = l2
             .iter()
@@ -740,15 +755,22 @@ pub fn bridge_sampling_log_z(
         let log_den = log_sum_exp(&den_terms) - (n1 as f64).ln();
         let r_new = log_num - log_den;
         if !r_new.is_finite() {
-            break;
+            return (init_log_z, f64::INFINITY);
         }
         let diff = (r_new - r).abs();
         r = r_new;
         if diff < conv_tol {
+            converged = true;
             break;
         }
     }
     let log_z = shift + r;
+    if !converged || !log_z.is_finite() {
+        return (
+            if log_z.is_finite() { log_z } else { init_log_z },
+            f64::INFINITY,
+        );
+    }
 
     // Frühwirth–Schnatter (2004) relative RMSE with lag-1 MCMC autocorrelation factor
     let f1: Vec<f64> = l2
@@ -782,7 +804,7 @@ pub fn bridge_sampling_log_z(
             .map(|w| (w[0] - mean_f2) * (w[1] - mean_f2))
             .sum::<f64>()
             / (n1 - 1) as f64;
-        acf1 = (cov1 / var_f2).clamp(0.0, BRIDGE_ACF1_CAP);
+        acf1 = (cov1 / var_f2).clamp(-BRIDGE_ACF1_CAP, BRIDGE_ACF1_CAP);
     }
     let tau_int = (1.0 + acf1) / (1.0 - acf1);
     let re2 = var_f1 / (mean_f1 * mean_f1 * n2 as f64).max(TINY)
@@ -991,17 +1013,40 @@ where
         let mut g = vec![0.0; d];
         let mut work = pt.to_vec();
         for i in 0..d {
-            let span = upper[i] - lower[i];
-            let h = fd_grad_step(1.0 + pt[i].abs())
-                .min(0.25 * (pt[i] - lower[i]).min(upper[i] - pt[i]));
-            if h > interior_margin * span {
-                work[i] = pt[i] + h;
+            let dist_lo = (pt[i] - lower[i]).max(0.0);
+            let dist_hi = (upper[i] - pt[i]).max(0.0);
+            let h_opt = fd_grad_step(1.0 + pt[i].abs());
+            let h_cent = h_opt.min(0.25 * dist_lo.min(dist_hi));
+            let floor = EPS * (1.0 + pt[i].abs());
+            if h_cent > floor {
+                work[i] = pt[i] + h_cent;
                 let fp = log_target(&work);
-                work[i] = pt[i] - h;
+                work[i] = pt[i] - h_cent;
                 let fm = log_target(&work);
                 work[i] = pt[i];
                 if fp.is_finite() && fm.is_finite() {
-                    g[i] = (fp - fm) / (2.0 * h);
+                    g[i] = (fp - fm) / (2.0 * h_cent);
+                }
+            } else {
+                let (dir, room) = if dist_hi >= dist_lo {
+                    (1.0, dist_hi)
+                } else {
+                    (-1.0, dist_lo)
+                };
+                let h = h_opt.min(0.25 * room);
+                if h > floor {
+                    let s = dir * h;
+                    work[i] = pt[i] + s;
+                    let f1 = log_target(&work);
+                    work[i] = pt[i] + 2.0 * s;
+                    let f2 = log_target(&work);
+                    work[i] = pt[i];
+                    if f1.is_finite() && f2.is_finite() {
+                        let f0 = log_target(&work);
+                        if f0.is_finite() {
+                            g[i] = (-1.5 * f0 + 2.0 * f1 - 0.5 * f2) / s;
+                        }
+                    }
                 }
             }
         }
@@ -1078,14 +1123,40 @@ where
         g = g_new;
     }
 
-    // Central finite-difference observed information H = -∇²ℓ(x_MAP) with optimal ε^{1/4} step
+    // Central finite-difference observed information. If the optimal step
+    // would leave the box, slide the probe inward. The returned mode stays put.
+    let out_x = x.clone();
+    let out_l = lx;
     let mut hess = vec![0.0; d * d];
     let mut steps = vec![0.0; d];
+    let mut slid = false;
     for i in 0..d {
         let span = upper[i] - lower[i];
-        steps[i] = fd_hess_step(1.0 + x[i].abs())
-            .min(0.2 * (x[i] - lower[i]).min(upper[i] - x[i]))
-            .max(EPS.sqrt() * span);
+        let mut h_opt = fd_hess_step(1.0 + x[i].abs());
+        let mut room = (x[i] - lower[i]).min(upper[i] - x[i]).max(0.0);
+        let mut wanted = h_opt.max(EPS.sqrt() * span);
+        if !(room > 0.0 && wanted <= 0.2 * room) {
+            let need = (5.0 * wanted).min(span / 3.0);
+            let z = x[i].clamp(lower[i] + need, upper[i] - need);
+            if z != x[i] {
+                x[i] = z;
+                slid = true;
+                h_opt = fd_hess_step(1.0 + x[i].abs());
+                room = (x[i] - lower[i]).min(upper[i] - x[i]).max(0.0);
+                wanted = h_opt.max(EPS.sqrt() * span);
+            }
+        }
+        let h = if room > 0.0 { wanted.min(0.2 * room) } else { 0.0 };
+        if !(h > 0.0 && h.is_finite()) {
+            return Err(LaplaceQuadError::SingularHessian);
+        }
+        steps[i] = h;
+    }
+    if slid {
+        lx = log_target(&x);
+        if !lx.is_finite() {
+            return Err(LaplaceQuadError::SingularHessian);
+        }
     }
     let mut work = x.clone();
     for i in 0..d {
@@ -1114,10 +1185,37 @@ where
             hess[j * d + i] = hij;
         }
     }
-    Ok((x, lx, hess))
+    Ok((out_x, out_l, hess))
 }
 
-/// Neal (2003) Algorithm 4 random-direction doubling slice sampler on `Ω = ∏ [a_i, b_i]`.
+/// Neal (2003) Fig. 5 acceptance test. The current point is `t = 0`.
+fn neal_doubling_accept<F: FnMut(f64) -> f64>(
+    t_prop: f64,
+    log_y: f64,
+    mut l_hat: f64,
+    mut r_hat: f64,
+    w: f64,
+    eval_at: &mut F,
+) -> bool {
+    let mut differ = false;
+    while r_hat - l_hat > 1.1 * w {
+        let mid = 0.5 * (l_hat + r_hat);
+        if (0.0 < mid && t_prop >= mid) || (0.0 >= mid && t_prop < mid) {
+            differ = true;
+        }
+        if t_prop < mid {
+            r_hat = mid;
+        } else {
+            l_hat = mid;
+        }
+        if differ && eval_at(l_hat) <= log_y && eval_at(r_hat) <= log_y {
+            return false;
+        }
+    }
+    true
+}
+
+/// Neal (2003) Algorithm 4 random-direction doubling slice sampler on `Omega = prod [a_i, b_i]`.
 #[allow(clippy::too_many_arguments)]
 fn slice_sample_nd<F>(
     log_target: &F,
@@ -1137,7 +1235,7 @@ where
     let mut lx = log_target(&x);
     let mut out = Vec::with_capacity(n_keep);
 
-    for step in 0..(n_burnin + n_keep) {
+    for step in 0..n_burnin.saturating_add(n_keep) {
         let u = rng.random_unit_direction(d);
         let mut dir = vec![0.0; d];
         for i in 0..d {
@@ -1145,28 +1243,18 @@ where
                 dir[i] += cov_chol[i * d + j] * u[j];
             }
         }
-        // Exact ray-box intersection limits [t_min, t_max] along x + t * dir
-        let mut t_min = f64::NEG_INFINITY;
-        let mut t_max = f64::INFINITY;
-        for i in 0..d {
-            let di = dir[i];
-            if di.abs() > EPS {
-                let t1 = (lower[i] - x[i]) / di;
-                let t2 = (upper[i] - x[i]) / di;
-                let (lo_t, hi_t) = if t1 < t2 { (t1, t2) } else { (t2, t1) };
-                t_min = t_min.max(lo_t);
-                t_max = t_max.min(hi_t);
-            }
-        }
-        if t_min.partial_cmp(&t_max) != Some(std::cmp::Ordering::Less) {
+        let dir_sq: f64 = dir.iter().map(|v| v * v).sum();
+        if !(dir_sq.is_finite() && dir_sq > 0.0) {
             if step >= n_burnin {
                 out.push((x.clone(), lx));
             }
             continue;
         }
+        // Unclamped doubling. Outside the box, eval_at is -inf (Neal's f = 0).
         let log_y = lx + rng.uniform().ln();
-        let mut l = (-NEAL_SLICE_WIDTH_SIGMA * rng.uniform()).max(t_min);
-        let mut r = (l + NEAL_SLICE_WIDTH_SIGMA).min(t_max);
+        let w = NEAL_SLICE_WIDTH_SIGMA;
+        let mut l = -w * rng.uniform();
+        let mut r = l + w;
         let mut cand = vec![0.0; d];
         let mut eval_at = |t: f64| -> f64 {
             for i in 0..d {
@@ -1179,21 +1267,28 @@ where
             }
         };
         for _ in 0..NEAL_SLICE_MAX_DOUBLINGS {
-            let l_in = l > t_min && eval_at(l) > log_y;
-            let r_in = r < t_max && eval_at(r) > log_y;
+            let l_in = eval_at(l) > log_y;
+            let r_in = eval_at(r) > log_y;
             if !l_in && !r_in {
                 break;
             }
             if rng.uniform() < 0.5 {
-                l = (l - (r - l)).max(t_min);
+                l -= r - l;
             } else {
-                r = (r + (r - l)).min(t_max);
+                r += r - l;
             }
         }
+        let (l0, r0) = (l, r);
         for _ in 0..NEAL_SLICE_MAX_SHRINK {
+            if !r.is_finite() || !l.is_finite() || r <= l {
+                break;
+            }
             let t1 = l + rng.uniform() * (r - l);
             let lt1 = eval_at(t1);
-            if lt1.is_finite() && lt1 >= log_y {
+            if lt1.is_finite()
+                && lt1 >= log_y
+                && neal_doubling_accept(t1, log_y, l0, r0, w, &mut eval_at)
+            {
                 for i in 0..d {
                     x[i] += t1 * dir[i];
                 }
@@ -1243,6 +1338,16 @@ where
             ));
         }
     }
+    if mode.iter().zip(lower).zip(upper).any(|((&m, &lo), &hi)| {
+        !(m.is_finite() && m >= lo && m <= hi)
+    }) {
+        return Err(LaplaceQuadError::InvalidBounds(
+            "mode must be finite and inside the closed box",
+        ));
+    }
+    if hessian_row_major.iter().any(|v| !v.is_finite()) {
+        return Err(LaplaceQuadError::SingularHessian);
+    }
 
     let l_map = log_target(mode);
     if !l_map.is_finite() {
@@ -1254,7 +1359,13 @@ where
             h_sym[i * d + j] = 0.5 * (hessian_row_major[i * d + j] + hessian_row_major[j * d + i]);
         }
     }
-    let l_h = cholesky_with_jitter(&h_sym, d).ok_or(LaplaceQuadError::SingularHessian)?;
+    let (l_h, h_jitter) =
+        cholesky_with_jitter(&h_sym, d).ok_or(LaplaceQuadError::SingularHessian)?;
+    if h_jitter > 0.0 {
+        for i in 0..d {
+            h_sym[i * d + i] += h_jitter;
+        }
+    }
     let log_det_hessian: f64 = 2.0 * (0..d).map(|i| l_h[i * d + i].ln()).sum::<f64>();
     let log_z_laplace = 0.5 * (d as f64) * (2.0 * PI).ln() - 0.5 * log_det_hessian + l_map;
     let cov_chol = invert_cholesky_to_cov_chol(&l_h, d);
@@ -1324,7 +1435,7 @@ where
                 }
             }
             if terms.is_empty() {
-                Ok(0.0)
+                Ok(f64::NEG_INFINITY)
             } else {
                 Ok(log_sum_exp(&terms) - log_z_laplace)
             }
@@ -1335,7 +1446,10 @@ where
         let mut fine = prev;
         let mut gap = f64::INFINITY;
         while order < opts.gl_max_order {
-            let next_order = (order * 2).min(opts.gl_max_order);
+            let next_order = order.saturating_mul(2).min(opts.gl_max_order);
+            if next_order <= order {
+                break;
+            }
             fine = eval_split(next_order)?;
             gap = (fine - prev).abs();
             prev = fine;
@@ -1514,7 +1628,9 @@ where
 
     // Center Bridge proposal at empirical MCMC moments (Gronau et al. 2020)
     let br_loc = &posterior_mean;
-    let br_chol_base = cholesky_with_jitter(&emp_cov, d).unwrap_or_else(|| cov_chol.clone());
+    let br_chol_base = cholesky_with_jitter(&emp_cov, d)
+        .map(|(l, _)| l)
+        .unwrap_or_else(|| cov_chol.clone());
     let br_chol: Vec<f64> = br_chol_base
         .iter()
         .map(|&v| v * opts.proposal_scale)
@@ -1550,20 +1666,26 @@ where
     // Adaptive tier gate. Both dimension rules return the deterministic
     // correction: d = 1 on the quadrature gap alone, d > 1 only when the
     // PSIS tail and the bridge also agree.
-    let gap_ok = deterministic_gap < opts.quad_refinement_tol;
+    let det_finite = log_c_deterministic.is_finite();
+    let gap_small =
+        deterministic_gap.is_finite() && deterministic_gap < opts.quad_refinement_tol;
+    let bridge_ok = bridge_rrmse.is_finite()
+        && (log_c_deterministic - log_c_bridge).abs()
+            <= opts.bridge_agreement_sigmas * bridge_rrmse.max(opts.quad_refinement_tol);
+    let psis_ok = psis_k_hat.is_finite()
+        && psis_k_hat <= opts.k_hat_threshold
+        && psis_mc_se.is_finite()
+        && log_c_psis.is_finite();
     let accept_deterministic = if d == 1 {
-        gap_ok
+        det_finite && gap_small
     } else if d > 1 {
-        gap_ok
-            && psis_k_hat <= opts.k_hat_threshold
-            && (log_c_deterministic - log_c_bridge).abs()
-                <= opts.bridge_agreement_sigmas * bridge_rrmse.max(opts.quad_refinement_tol)
+        det_finite && psis_ok && bridge_ok && (!deterministic_gap.is_finite() || gap_small)
     } else {
         false
     };
     let (tier, log_c_dynamic) = if accept_deterministic {
         (tier1_kind, log_c_deterministic)
-    } else if psis_k_hat <= opts.k_hat_threshold && psis_mc_se < bridge_rrmse {
+    } else if psis_ok && psis_mc_se < bridge_rrmse {
         (DynamicTier::PsisLaplace, log_c_psis)
     } else {
         (DynamicTier::SliceBridgeMcmc, log_c_bridge)

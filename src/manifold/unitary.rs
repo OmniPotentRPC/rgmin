@@ -218,9 +218,9 @@ impl Unitary {
         let orig = y.to_vec();
         for j in 0..n {
             let mut v = self.col(y, j);
-            let original_norm = v.iter().fold(0.0_f64, |norm, value| norm.hypot(*value));
+            let original_norm = rgsafemath_core::blue_norm2(&v);
             self.orthogonalize(y, j, &mut v);
-            let mut nrm = v.iter().fold(0.0_f64, |norm, value| norm.hypot(*value));
+            let mut nrm = rgsafemath_core::blue_norm2(&v);
             // A bounded ambient trial can have dependent columns. Complete
             // its QR with the best resolved coordinate direction instead
             // of normalizing the roundoff left by cancellation.
@@ -230,9 +230,7 @@ impl Unitary {
                     let mut candidate = vec![0.0; 2 * n];
                     candidate[2 * axis] = 1.0;
                     self.orthogonalize(y, j, &mut candidate);
-                    let norm = candidate
-                        .iter()
-                        .fold(0.0_f64, |acc, value| acc.hypot(*value));
+                    let norm = rgsafemath_core::blue_norm2(&candidate);
                     if norm > best_norm {
                         best_norm = norm;
                         v = candidate;

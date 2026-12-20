@@ -8,7 +8,7 @@
 //! lives on [`super::RigidQuotient`].
 //!
 //! The metric is the Minkowski form restricted to the tangent space.
-//! Projection \(v + \langle x,v\rangle_L\, x\).
+//! Projection \(v + \langle x,v\rangle_L / q\, x\), \(q = -\langle x,x\rangle_L\) (`q = 1` on the unit sheet).
 //! Retraction is the exponential map
 //! \(\cosh\|v\|_L\, x + \sinh(\|v\|_L)/\|v\|_L\, v\).
 //! Below the cliff, the sheet map puts the point on the hypot graph.
@@ -217,6 +217,9 @@ fn accurate_positive_length(v: ArrayView1<f64>) -> f64 {
     if n < 2 {
         return 0.0;
     }
+    if v.iter().any(|component| component.is_nan()) {
+        return f64::NAN;
+    }
     let mut i0 = 0usize;
     let mut m0 = v[0].abs();
     let mut i1 = 1usize;
@@ -239,8 +242,17 @@ fn accurate_positive_length(v: ArrayView1<f64>) -> f64 {
             m1 = magnitude;
         }
     }
-    if m0 == 0.0 || !m0.is_finite() {
+    if m0 == 0.0 {
         return 0.0;
+    }
+    // A non-finite entry is not a zero step. `+inf` length stays infinite;
+    // an indeterminate product (NaN) stays NaN.
+    if !m0.is_finite() {
+        let raw = minkowski(v, v);
+        if raw.is_nan() {
+            return f64::NAN;
+        }
+        return raw.max(0.0).sqrt();
     }
     let u1 = m1 / m0;
     let u1_sq = u1 * u1;
@@ -312,6 +324,9 @@ fn cancelled_remainder_length(v: ArrayView1<f64>, skip_a: usize, skip_b: usize) 
 }
 
 fn positive_length_from_parts(max_abs: f64, q: f64, finite_tail: f64, overflow_pos: f64) -> f64 {
+    if q.is_nan() {
+        return f64::NAN;
+    }
     if !q.is_finite() {
         return if q.is_sign_positive() {
             f64::INFINITY
@@ -548,8 +563,12 @@ impl Manifold for Hyperbolic {
             return v.clone();
         }
         let s = minkowski(x.view(), v.view());
+        // Level set `<x,x>_L = -q`. `v + s x` is orthogonal only for `q = 1`.
+        // Past the cliff `q` is `Theta(eps * time^2)` (exactly 2 at 2^26).
+        let q = -minkowski(x.view(), x.view());
+        let coeff = if q.is_finite() && q != 0.0 { s / q } else { s };
         let mut out = v.clone();
-        vecops::axpy(s, x.view(), &mut out);
+        vecops::axpy(coeff, x.view(), &mut out);
         out
     }
 
@@ -1846,5 +1865,32 @@ mod tests {
         assert_canonical_nan(
             &Hyperbolic.retract(&array![f64::INFINITY, 0.0], &array![0.0, f64::INFINITY]),
         );
+    }
+
+    #[test]
+    fn cliff_projection_is_minkowski_orthogonal() {
+        let s = (1_u64 << 26) as f64;
+        let x = zero_retract(&array![s, s]);
+        assert_eq!(x[1].to_bits(), s.to_bits());
+        assert!(x[0] > x[1]);
+        let ambient = array![0.0, 1.0];
+        let t = Hyperbolic.project(&x, &ambient);
+        let residual = minkowski(x.view(), t.view()).abs();
+        assert!(residual < 1.0, "residual {residual} t {t:?}");
+        let prod = minkowski(x.view(), ambient.view());
+        let mut classical = ambient.clone();
+        classical[0] += prod * x[0];
+        classical[1] += prod * x[1];
+        let classical_residual = minkowski(x.view(), classical.view()).abs();
+        assert!(classical_residual > 1.0e6, "classical {classical_residual}");
+    }
+
+    #[test]
+    fn nonfinite_norm_does_not_look_like_zero() {
+        let x = array![1.0, 0.0];
+        assert!(Hyperbolic.norm(&x, &array![f64::NAN, 1.0]).is_nan());
+        assert!(Hyperbolic.norm(&x, &array![1.0, f64::NAN]).is_nan());
+        assert_eq!(Hyperbolic.norm(&x, &array![0.0, f64::INFINITY]), f64::INFINITY);
+        assert!(Hyperbolic.norm(&x, &array![f64::INFINITY, f64::INFINITY]).is_nan());
     }
 }

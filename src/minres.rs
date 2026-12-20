@@ -171,7 +171,10 @@ impl<E> MinresFailure<E> {
     }
 
     fn fill_initial_state(mut self, n: usize, iteration_bound: usize) -> Self {
-        if self.last_iterate.x.is_empty() && n != 0 {
+        if self.last_iterate.x.is_empty()
+            && n != 0
+            && self.last_iterate.x.try_reserve_exact(n).is_ok()
+        {
             self.last_iterate.x.resize(n, 0.0);
         }
         if self.last_iterate.iteration_bound == 0 {
@@ -268,6 +271,33 @@ impl<E: StdError + 'static> StdError for MinresFailure<E> {
     fn source(&self) -> Option<&(dyn StdError + 'static)> {
         self.error.source()
     }
+}
+
+enum LoopExit<E> {
+    Solved(BoundedKrylovSolve),
+    Stop(MinresFailure<E>),
+}
+
+/// Publish `L y` for a split-preconditioner failure. `iterations == 0` means `y`
+/// is still zero, so the right factor is not called.
+fn failure_with_split_x<PR, E>(
+    err: MinresError<E>,
+    apply_right: &mut PR,
+    y: &[f64],
+    iterations: usize,
+    iteration_bound: usize,
+    relative_residual: f64,
+    n: usize,
+) -> MinresFailure<E>
+where
+    PR: FnMut(&[f64]) -> Vec<f64>,
+{
+    let physical = if iterations == 0 {
+        y.to_vec()
+    } else {
+        checked_vec::<E>(apply_right(y), n, MinresVector::RightPreconditioner).unwrap_or_default()
+    };
+    err.with_iterate(physical, iterations, iteration_bound, relative_residual)
 }
 
 /// Preconditioned MINRES for a symmetric (possibly indefinite) operator $J$,
@@ -371,6 +401,9 @@ where
     let mut dbar = 0.0;
     let mut phibar = beta;
 
+    let mut done_iters = 0usize;
+    let mut done_rel = 1.0_f64;
+    let loop_exit = (|| -> Result<Option<LoopExit<E>>, MinresError<E>> {
     for iter in 1..=iteration_bound {
         let physical = checked_vec(apply_right(&v), n, MinresVector::RightPreconditioner)?;
         let raw = matvec(&physical).map_err(MinresError::Operator)?;
@@ -379,13 +412,13 @@ where
 
         let alpha = dot(&v, &p);
         if !alpha.is_finite() {
-            return Err(MinresError::NonFiniteArithmetic.into());
+            return Err(MinresError::NonFiniteArithmetic);
         }
         let mut lanczos = p;
         for i in 0..n {
             lanczos[i] -= alpha * v[i] + beta * v_prev[i];
             if !lanczos[i].is_finite() {
-                return Err(MinresError::NonFiniteArithmetic.into());
+                return Err(MinresError::NonFiniteArithmetic);
             }
         }
         let mut v_saved = Vec::new();
@@ -398,12 +431,12 @@ where
             for q in &basis {
                 let coeff = dot(q, &lanczos);
                 if !coeff.is_finite() {
-                    return Err(MinresError::NonFiniteArithmetic.into());
+                    return Err(MinresError::NonFiniteArithmetic);
                 }
                 for (slot, &q_i) in lanczos.iter_mut().zip(q) {
                     let next = *slot - coeff * q_i;
                     if !next.is_finite() {
-                        return Err(MinresError::NonFiniteArithmetic.into());
+                        return Err(MinresError::NonFiniteArithmetic);
                     }
                     *slot = next;
                 }
@@ -439,7 +472,7 @@ where
             && dbar.is_finite()
             && gamma.is_finite())
         {
-            return Err(MinresError::NonFiniteArithmetic.into());
+            return Err(MinresError::NonFiniteArithmetic);
         }
         let breakdown_scale = alpha
             .abs()
@@ -458,18 +491,18 @@ where
                 n,
             )?;
             if true_rel_res <= rel_tol {
-                return Ok(BoundedKrylovSolve {
+                return Ok(Some(LoopExit::Solved(BoundedKrylovSolve {
                     x: candidate,
                     iterations: iter,
                     iteration_bound,
                     relative_residual: true_rel_res,
-                });
+                })));
             }
-            return Err(MinresError::Breakdown {
+            return Ok(Some(LoopExit::Stop(MinresError::Breakdown {
                 iterations: iter,
                 relative_residual: true_rel_res,
             }
-            .with_iterate(candidate, iter, iteration_bound, true_rel_res));
+            .with_iterate(candidate, iter, iteration_bound, true_rel_res))));
         }
 
         cs = gbar / gamma;
@@ -477,23 +510,28 @@ where
         let phi = cs * phibar;
         phibar *= sn;
         if !(cs.is_finite() && sn.is_finite() && phi.is_finite() && phibar.is_finite()) {
-            return Err(MinresError::NonFiniteArithmetic.into());
+            return Err(MinresError::NonFiniteArithmetic);
         }
         let mut w = try_zeros(n, iteration_bound)?;
         for i in 0..n {
             let wi = (v[i] - old_eps * w_prev2[i] - delta * w_prev[i]) / gamma;
             let xi = x[i] + phi * wi;
             if !(wi.is_finite() && xi.is_finite()) {
-                return Err(MinresError::NonFiniteArithmetic.into());
+                return Err(MinresError::NonFiniteArithmetic);
             }
-            w[i] = wi;
-            x[i] = xi;
         }
+        for i in 0..n {
+            let wi = (v[i] - old_eps * w_prev2[i] - delta * w_prev[i]) / gamma;
+            w[i] = wi;
+            x[i] += phi * wi;
+        }
+        done_iters = iter;
 
         let rel_res = phibar.abs() / bnorm;
         if !rel_res.is_finite() {
-            return Err(MinresError::NonFiniteArithmetic.into());
+            return Err(MinresError::NonFiniteArithmetic);
         }
+        done_rel = rel_res;
         let invariant_subspace = relative_breakdown(beta_next, breakdown_scale);
         if rel_res <= rel_tol || invariant_subspace {
             let (candidate, true_rel_res) = certify(
@@ -506,20 +544,21 @@ where
                 n,
             )?;
             if true_rel_res <= rel_tol {
-                return Ok(BoundedKrylovSolve {
+                return Ok(Some(LoopExit::Solved(BoundedKrylovSolve {
                     x: candidate,
                     iterations: iter,
                     iteration_bound,
                     relative_residual: true_rel_res,
-                });
+                })));
             }
             if invariant_subspace {
-                return Err(MinresError::InvariantSubspace {
+                return Ok(Some(LoopExit::Stop(MinresError::InvariantSubspace {
                     iterations: iter,
                     relative_residual: true_rel_res,
                 }
-                .with_iterate(candidate, iter, iteration_bound, true_rel_res));
+                .with_iterate(candidate, iter, iteration_bound, true_rel_res))));
             }
+            done_rel = true_rel_res;
         }
 
         w_prev2.clone_from(&w_prev);
@@ -528,8 +567,26 @@ where
         normalize_slice(&lanczos, beta_next_scaled, beta_next, &mut v)?;
         beta = beta_next;
     }
+    Ok(None)
+    })();
+    match loop_exit {
+        Ok(Some(LoopExit::Solved(solved))) => return Ok(solved),
+        Ok(Some(LoopExit::Stop(failure))) => return Err(failure),
+        Ok(None) => {}
+        Err(err) => {
+            return Err(failure_with_split_x(
+                err,
+                &mut apply_right,
+                &x,
+                done_iters,
+                iteration_bound,
+                done_rel,
+                n,
+            ));
+        }
+    }
 
-    let (candidate, true_rel_res) = certify(
+    let (candidate, true_rel_res) = match certify(
         &mut matvec,
         &mut apply_left,
         &mut apply_right,
@@ -537,7 +594,28 @@ where
         &rhs_scaled,
         b_scaled_norm,
         n,
-    )?;
+    ) {
+        Ok(pair) => pair,
+        Err(err) => {
+            return Err(failure_with_split_x(
+                err,
+                &mut apply_right,
+                &x,
+                done_iters,
+                iteration_bound,
+                done_rel,
+                n,
+            ));
+        }
+    };
+    if true_rel_res <= rel_tol {
+        return Ok(BoundedKrylovSolve {
+            x: candidate,
+            iterations: iteration_bound,
+            iteration_bound,
+            relative_residual: true_rel_res,
+        });
+    }
     Err(
         MinresError::IterationCapExceeded { iteration_bound }.with_iterate(
             candidate,
@@ -655,19 +733,22 @@ where
     let mut sn = 0.0_f64;
     let mut phibar = bnorm;
 
+    let mut done_iters = 0usize;
+    let mut done_rel = 1.0_f64;
+    let loop_exit = (|| -> Result<Option<LoopExit<E>>, MinresError<E>> {
     for iter in 1..=iteration_bound {
         let q_raw = matvec(&z).map_err(MinresError::Operator)?;
         let q_raw = checked_vec(q_raw, n, MinresVector::OperatorProduct)?;
         let alpha = dot(&z, &q_raw);
         if !alpha.is_finite() {
-            return Err(MinresError::NonFiniteArithmetic.into());
+            return Err(MinresError::NonFiniteArithmetic);
         }
 
         let mut lanczos_r = try_zeros(n, iteration_bound)?;
         for i in 0..n {
             let val = q_raw[i] - alpha * r[i] - beta * r_prev[i];
             if !val.is_finite() {
-                return Err(MinresError::NonFiniteArithmetic.into());
+                return Err(MinresError::NonFiniteArithmetic);
             }
             lanczos_r[i] = val;
         }
@@ -688,12 +769,12 @@ where
             for (q_r, q_z) in basis_r.iter().zip(basis_z.iter()) {
                 let coeff = dot(&lanczos_r, q_z);
                 if !coeff.is_finite() {
-                    return Err(MinresError::NonFiniteArithmetic.into());
+                    return Err(MinresError::NonFiniteArithmetic);
                 }
                 for (slot, &qr_i) in lanczos_r.iter_mut().zip(q_r) {
                     let next = *slot - coeff * qr_i;
                     if !next.is_finite() {
-                        return Err(MinresError::NonFiniteArithmetic.into());
+                        return Err(MinresError::NonFiniteArithmetic);
                     }
                     *slot = next;
                 }
@@ -715,11 +796,11 @@ where
         eps_rot = sn * beta_next;
         dbar = -cs * beta_next;
         if !(delta.is_finite() && gbar.is_finite() && eps_rot.is_finite() && dbar.is_finite()) {
-            return Err(MinresError::NonFiniteArithmetic.into());
+            return Err(MinresError::NonFiniteArithmetic);
         }
         let gamma = gbar.hypot(beta_next);
         if !gamma.is_finite() {
-            return Err(MinresError::NonFiniteArithmetic.into());
+            return Err(MinresError::NonFiniteArithmetic);
         }
         let breakdown_scale = alpha
             .abs()
@@ -731,18 +812,18 @@ where
             let true_rel_res =
                 certify_precond(&mut matvec, precond, &x, rhs, b_pnorm, n, iteration_bound)?;
             if true_rel_res <= rel_tol {
-                return Ok(BoundedKrylovSolve {
-                    x,
+                return Ok(Some(LoopExit::Solved(BoundedKrylovSolve {
+                    x: std::mem::take(&mut x),
                     iterations: iter,
                     iteration_bound,
                     relative_residual: true_rel_res,
-                });
+                })));
             }
-            return Err(MinresError::Breakdown {
+            return Ok(Some(LoopExit::Stop(MinresError::Breakdown {
                 iterations: iter,
                 relative_residual: true_rel_res,
             }
-            .with_iterate(x, iter, iteration_bound, true_rel_res));
+            .with_iterate(std::mem::take(&mut x), iter, iteration_bound, true_rel_res))));
         }
 
         cs = gbar / gamma;
@@ -750,42 +831,53 @@ where
         let phi = cs * phibar;
         phibar *= sn;
         if !(cs.is_finite() && sn.is_finite() && phi.is_finite() && phibar.is_finite()) {
-            return Err(MinresError::NonFiniteArithmetic.into());
+            return Err(MinresError::NonFiniteArithmetic);
         }
 
         for i in 0..n {
             let w_val = (z[i] - old_eps * w_prev2[i] - delta * w_prev[i]) / gamma;
             let x_val = x[i] + phi * w_val;
             if !(w_val.is_finite() && x_val.is_finite()) {
-                return Err(MinresError::NonFiniteArithmetic.into());
+                return Err(MinresError::NonFiniteArithmetic);
             }
-            w[i] = w_val;
-            x[i] = x_val;
         }
+        for i in 0..n {
+            let w_val = (z[i] - old_eps * w_prev2[i] - delta * w_prev[i]) / gamma;
+            w[i] = w_val;
+            x[i] += phi * w_val;
+        }
+        done_iters = iter;
 
         let rel_res = phibar.abs() / bnorm;
         if !rel_res.is_finite() {
-            return Err(MinresError::NonFiniteArithmetic.into());
+            return Err(MinresError::NonFiniteArithmetic);
         }
+        done_rel = rel_res;
         let invariant_subspace = relative_breakdown(beta_next, breakdown_scale);
         if rel_res <= rel_tol || invariant_subspace {
             let true_rel_res =
                 certify_precond(&mut matvec, precond, &x, rhs, b_pnorm, n, iteration_bound)?;
             if true_rel_res <= rel_tol {
-                return Ok(BoundedKrylovSolve {
-                    x,
+                return Ok(Some(LoopExit::Solved(BoundedKrylovSolve {
+                    x: std::mem::take(&mut x),
                     iterations: iter,
                     iteration_bound,
                     relative_residual: true_rel_res,
-                });
+                })));
             }
             if invariant_subspace {
-                return Err(MinresError::InvariantSubspace {
+                return Ok(Some(LoopExit::Stop(MinresError::InvariantSubspace {
                     iterations: iter,
                     relative_residual: true_rel_res,
                 }
-                .with_iterate(x, iter, iteration_bound, true_rel_res));
+                .with_iterate(
+                    std::mem::take(&mut x),
+                    iter,
+                    iteration_bound,
+                    true_rel_res,
+                ))));
             }
+            done_rel = true_rel_res;
         }
 
         w_prev2.clone_from(&w_prev);
@@ -795,8 +887,49 @@ where
         normalize_slice(&lanczos_z, beta_next_scaled, beta_next, &mut z)?;
         beta = beta_next;
     }
+    Ok(None)
+    })();
+    match loop_exit {
+        Ok(Some(LoopExit::Solved(solved))) => return Ok(solved),
+        Ok(Some(LoopExit::Stop(failure))) => return Err(failure),
+        Ok(None) => {}
+        Err(err) => {
+            return Err(err.with_iterate(
+                std::mem::take(&mut x),
+                done_iters,
+                iteration_bound,
+                done_rel,
+            ));
+        }
+    }
 
-    let true_rel_res = certify_precond(&mut matvec, precond, &x, rhs, b_pnorm, n, iteration_bound)?;
+    let true_rel_res = match certify_precond(
+        &mut matvec,
+        precond,
+        &x,
+        rhs,
+        b_pnorm,
+        n,
+        iteration_bound,
+    ) {
+        Ok(rel) => rel,
+        Err(err) => {
+            return Err(err.with_iterate(
+                std::mem::take(&mut x),
+                done_iters,
+                iteration_bound,
+                done_rel,
+            ));
+        }
+    };
+    if true_rel_res <= rel_tol {
+        return Ok(BoundedKrylovSolve {
+            x,
+            iterations: iteration_bound,
+            iteration_bound,
+            relative_residual: true_rel_res,
+        });
+    }
     Err(
         MinresError::IterationCapExceeded { iteration_bound }.with_iterate(
             x,
@@ -885,6 +1018,13 @@ impl ScaledNorm {
     }
 
     fn from_precond_pair<E>(r: &[f64], z: &[f64]) -> Result<Self, MinresError<E>> {
+        if r.len() != z.len() {
+            return Err(MinresError::DimensionMismatch {
+                vector: MinresVector::LeftPreconditioner,
+                expected: r.len(),
+                got: z.len(),
+            });
+        }
         let mut scale_r = 0.0_f64;
         for &val in r {
             if !val.is_finite() {
@@ -928,10 +1068,24 @@ impl ScaledNorm {
             return Err(MinresError::SingularPreconditioner);
         }
         let scale = scale_r.sqrt() * scale_z.sqrt();
-        if !(scale > 0.0 && scale.is_finite()) {
-            return Err(MinresError::NonFiniteArithmetic);
+        if scale > 0.0 && scale.is_finite() {
+            return Ok(Self { scale, ssq });
         }
-        Ok(Self { scale, ssq })
+        if scale.is_infinite() {
+            // sqrt(scale_r)*sqrt(scale_z) overflows when sqrt(<r, z>) is still finite.
+            let down = 2f64.powi(512);
+            let reduced = (scale_r / down) * (scale_z / down);
+            if reduced.is_finite() && reduced > 0.0 {
+                let inner = reduced * ssq;
+                if inner.is_finite() && inner > 0.0 {
+                    let norm = inner.sqrt() * down;
+                    if norm.is_finite() && norm > 0.0 {
+                        return Ok(Self { scale: norm, ssq: 1.0 });
+                    }
+                }
+            }
+        }
+        Err(MinresError::NonFiniteArithmetic)
     }
 
     fn is_zero(self) -> bool {

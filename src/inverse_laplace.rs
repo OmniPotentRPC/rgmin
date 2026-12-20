@@ -427,8 +427,8 @@ impl Div for Complex64 {
     type Output = Self;
     /// Max-component scaling. `|re| + |im|` overflows to infinity when both
     /// components are large and finite, and the old scaling then divides by
-    /// zero. Scaling by the larger component keeps the normalized denominator
-    /// in `[1, √2]`.
+    /// zero. Scaling by the larger component keeps the scaled modulus in
+    /// `[1, sqrt(2)]` and `denom = yr^2 + yi^2` in `[1, 2]`.
     #[inline]
     fn div(self, rhs: Self) -> Self::Output {
         let ar = rhs.re.abs();
@@ -478,6 +478,41 @@ pub fn div_up(a: f64, b: f64) -> f64 {
     (a / b).next_up()
 }
 
+/// Downward-directed product `(a * b).next_down()`.
+#[inline]
+fn mul_down(a: f64, b: f64) -> f64 {
+    (a * b).next_down()
+}
+
+/// Downward-directed quotient `(a / b).next_down()`.
+#[inline]
+fn div_down(a: f64, b: f64) -> f64 {
+    (a / b).next_down()
+}
+
+/// `r^n` for a positive finite radius, including `n > i32::MAX`.
+///
+/// `f64::powi` takes `i32`. `n as i32` wraps, and a negative exponent returns
+/// a reciprocal rather than `r^n`.
+fn radius_pow(r: f64, n: usize) -> f64 {
+    if n <= i32::MAX as usize {
+        return r.powi(n as i32);
+    }
+    let mut acc = 1.0_f64;
+    let mut base = r;
+    let mut exp = n;
+    while exp > 0 {
+        if (exp & 1) == 1 {
+            acc *= base;
+        }
+        exp >>= 1;
+        if exp > 0 {
+            base *= base;
+        }
+    }
+    acc
+}
+
 /// Outward-directed square root `a.sqrt().next_up()` for non-negative finite `a`.
 #[inline]
 pub fn sqrt_up(a: f64) -> f64 {
@@ -496,6 +531,9 @@ pub fn powi_inv_up(r: f64, n: usize) -> f64 {
     let inv_r = div_up(1.0, r);
     let mut acc = 1.0_f64;
     for _ in 0..n {
+        if acc.is_infinite() {
+            return acc;
+        }
         acc = mul_up(acc, inv_r);
     }
     acc
@@ -823,6 +861,12 @@ pub fn eval_orthonormal_laguerre_series(
         let l_next = ((2.0 * nf + 1.0 - x) * l_curr - nf * l_prev) / ((n_minus_1 + 1) as f64);
         l_prev = l_curr;
         l_curr = l_next;
+        if !l_curr.is_finite() {
+            return Err(InverseLaplaceError::InvalidParameter {
+                parameter: "laguerre_recurrence",
+                value: x,
+            });
+        }
         sum += c * l_curr;
         abs_sum = add_up(abs_sum, mul_up(c.abs(), l_curr.abs().next_up()));
     }
@@ -864,7 +908,9 @@ fn abs_sum_up(coeffs: &[f64]) -> f64 {
 /// Outward-directed block ratio `upper / lower`: infinite when the lower block
 /// is exactly zero and the upper block is not, and zero when both are zero.
 fn block_ratio_up(upper: f64, lower: f64) -> f64 {
-    if lower > 0.0 {
+    if !(upper.is_finite() && lower.is_finite()) {
+        f64::INFINITY
+    } else if lower > 0.0 {
         div_up(upper, lower)
     } else if upper > 0.0 {
         f64::INFINITY
@@ -964,9 +1010,10 @@ pub fn weeks_mobius_w(
 /// `|w_pole|` when it lies strictly outside the disk of radius `outer_radius > 1`.
 ///
 /// Returns [`InverseLaplaceError::SingularityInsideDisk`] when the image of
-/// `pole` is inside or on that disk. A disk that contains the singularity
-/// has no finite Cauchy majorant, so this function never reports success
-/// for the false `R = 3` geometry whose pole sits near `w = -2`.
+/// `pole` is inside or on that disk. `hypot` overflow and the pole at
+/// `sigma - scale_b` (the point at infinity in `w`) are outside every finite
+/// disk and return `+inf`. A disk that contains the singularity has no finite
+/// Cauchy majorant, so a pole near `w = -2` still fails for `R = 3`.
 pub fn exterior_disk_modulus(
     pole: Complex64,
     sigma: f64,
@@ -980,15 +1027,33 @@ pub fn exterior_disk_modulus(
             value: outer_radius,
         });
     }
-    let w = weeks_mobius_w(pole, sigma, scale_b)?;
+    let den = pole - Complex64::new(sigma - scale_b, 0.0);
+    if den.is_finite() && den.norm() == 0.0 {
+        return Ok(f64::INFINITY);
+    }
+    let w = match weeks_mobius_w(pole, sigma, scale_b) {
+        Ok(w) => w,
+        Err(InverseLaplaceError::InvalidParameter {
+            parameter: "weeks_mobius_w",
+            ..
+        }) => return Ok(f64::INFINITY),
+        Err(err) => return Err(err),
+    };
     let modulus = w.norm();
-    if !modulus.is_finite() || modulus <= outer_radius {
-        return Err(InverseLaplaceError::SingularityInsideDisk {
-            modulus,
-            outer_radius,
+    if modulus.is_nan() {
+        return Err(InverseLaplaceError::InvalidParameter {
+            parameter: "exterior_disk_modulus",
+            value: modulus,
         });
     }
-    Ok(modulus)
+    if modulus.is_infinite() || modulus > outer_radius {
+        return Ok(if modulus.is_finite() {
+            modulus
+        } else {
+            f64::INFINITY
+        });
+    }
+    Err(InverseLaplaceError::SingularityInsideDisk { modulus, outer_radius })
 }
 
 /// Configuration for fixed-Talbot complex-contour inverse Laplace transform.
@@ -1078,12 +1143,18 @@ fn talbot_check_enclosure(config: &TalbotConfig, r: f64) -> Result<(), InverseLa
     }
     let contour_im_limit = PI * r;
     let theta = im / r;
-    let contour_re = if theta >= PI {
+    let contour_re = if !theta.is_finite() || theta >= PI {
         f64::NEG_INFINITY
     } else if theta == 0.0 {
-        config.sigma + r
+        (config.sigma + r).next_down()
     } else {
-        config.sigma + r * (theta.cos() * (theta / theta.sin()))
+        let cot_term = theta.cos() * (theta / theta.sin());
+        let re = (config.sigma + (r * cot_term).next_down()).next_down();
+        if re.is_nan() {
+            f64::NEG_INFINITY
+        } else {
+            re
+        }
     };
     let re_bound = config.singularity_re_max.unwrap_or(f64::NEG_INFINITY);
     if theta >= PI || re_bound >= contour_re {
@@ -1249,6 +1320,12 @@ where
         let theta = ((k as f64) - 0.5) * h_nom;
         let (node, dbeta) = talbot_node(theta, m, energy)?;
         let beta = node + Complex64::new(sigma, 0.0);
+        if !beta.is_finite() {
+            return Err(InverseLaplaceError::InvalidParameter {
+                parameter: "talbot_beta",
+                value: beta.re,
+            });
+        }
         if beta.re <= min_re_beta {
             return Err(InverseLaplaceError::ContourCrossesCrossover {
                 method: "fixed_talbot",
@@ -1272,6 +1349,12 @@ where
         let exp_eb = (beta * energy).exp();
         let weight = Complex64::new(0.0, -1.0 / PI) * exp_eb * dbeta;
         let term = weight * f_val;
+        if !term.is_finite() {
+            return Err(InverseLaplaceError::InvalidParameter {
+                parameter: "talbot_term",
+                value: term.re,
+            });
+        }
         sum_re += term.re;
         let term_abs = norm_up(term);
         sum_abs = add_up(sum_abs, term_abs);
@@ -1397,7 +1480,7 @@ where
             roundoff_estimate: roundoff_est,
         },
         nodes_used: m_fine,
-        evaluations: m_coarse + m_fine,
+        evaluations: checked_dim("talbot_evaluations", m_coarse.checked_add(m_fine))?,
         min_re_beta_sampled: min_re_sampled,
         max_imag_beta_sampled: max_imag_sampled,
     })
@@ -1552,7 +1635,19 @@ where
     let one = Complex64::new(1.0, 0.0);
     let one_minus_w = one - w;
     let one_plus_w = one + w;
+    if !one_minus_w.is_finite() || one_minus_w.norm() == 0.0 {
+        return Err(InverseLaplaceError::InvalidParameter {
+            parameter: "weeks_one_minus_w",
+            value: one_minus_w.norm(),
+        });
+    }
     let beta = Complex64::new(config.sigma, 0.0) + (one_plus_w / one_minus_w) * b;
+    if !beta.is_finite() {
+        return Err(InverseLaplaceError::InvalidParameter {
+            parameter: "weeks_beta",
+            value: beta.re,
+        });
+    }
     if beta.re <= config.min_re_beta {
         return Err(InverseLaplaceError::ContourCrossesCrossover {
             method: "weeks_contour",
@@ -1578,7 +1673,16 @@ where
     }
     let pref = one / one_minus_w * sqrt_2b;
     let phi = pref * f_val;
-    let pref_abs = div_up(sqrt_2b_up, one_minus_w.norm().next_down());
+    let pref_abs = {
+        let den_down = one_minus_w.norm().next_down();
+        if !(den_down.is_finite() && den_down > 0.0) {
+            return Err(InverseLaplaceError::InvalidParameter {
+                parameter: "weeks_one_minus_w",
+                value: one_minus_w.norm(),
+            });
+        }
+        div_up(sqrt_2b_up, den_down)
+    };
     let phi_abs = norm_up(phi);
     let phi_err = add_up(mul_up(pref_abs, f_err), mul_up(gamma_node, phi_abs));
     Ok(WeeksCircleSample {
@@ -1633,20 +1737,30 @@ where
             let phase = Complex64::from_polar(1.0, -(n as f64) * theta);
             sum = sum + phi * phase;
         }
-        let r_pow = r.powi(n as i32);
+        let r_pow = radius_pow(r, n);
         if !r_pow.is_finite() || r_pow <= 0.0 {
             return Err(InverseLaplaceError::InvalidParameter {
                 parameter: "circle_radius_power",
                 value: r_pow,
             });
         }
-        *slot = (sum.re * inv_m) / r_pow;
+        let coeff = (sum.re * inv_m) / r_pow;
+        if !coeff.is_finite() {
+            return Err(InverseLaplaceError::InvalidParameter {
+                parameter: "weeks_coefficient",
+                value: coeff,
+            });
+        }
+        *slot = coeff;
     }
 
     let retain_m = config.laguerre_degree;
+    let inv_r = div_up(1.0, r);
+    let mut r_inv = 1.0_f64;
     let mut r_inv_sum = 0.0_f64;
-    for n in 0..retain_m {
-        r_inv_sum = add_up(r_inv_sum, powi_inv_up(r, n));
+    for _ in 0..retain_m {
+        r_inv_sum = add_up(r_inv_sum, r_inv);
+        r_inv = mul_up(r_inv, inv_r);
     }
     let eval_est = mul_up(max_sample_err, r_inv_sum);
     let gamma_dft = higham_gamma(checked_dim(
@@ -1708,8 +1822,13 @@ where
     }
 
     let r = config.circle_radius;
-    let re_min_analytic = config.sigma + config.scale_b * (1.0 - r) / (1.0 + r);
-    if re_min_analytic <= config.min_re_beta {
+    let re_min_analytic = if r == 1.0 {
+        config.sigma
+    } else {
+        let frac = div_down((1.0 - r).next_down(), (1.0 + r).next_up());
+        (config.sigma + mul_down(config.scale_b, frac)).next_down()
+    };
+    if re_min_analytic.is_nan() || re_min_analytic <= config.min_re_beta {
         return Err(InverseLaplaceError::ContourCrossesCrossover {
             method: "weeks_contour",
             re_beta: re_min_analytic,
@@ -1717,8 +1836,13 @@ where
         });
     }
     if r < 1.0 {
-        let im_max_analytic = 2.0 * config.scale_b * r / (1.0 - r * r);
-        if im_max_analytic > config.max_imag_beta {
+        let den = (1.0 - (r * r).next_up()).next_down();
+        let im_max_analytic = if !(den.is_finite() && den > 0.0) {
+            f64::INFINITY
+        } else {
+            div_up(mul_up(mul_up(2.0, config.scale_b), r), den)
+        };
+        if !im_max_analytic.is_finite() || im_max_analytic > config.max_imag_beta {
             return Err(InverseLaplaceError::ContourExceedsStrip {
                 method: "weeks_contour",
                 imag_beta: im_max_analytic,
@@ -1758,15 +1882,29 @@ where
     let fine_lower_dyadic = abs_sum_up(&fine.coeffs[(m / 2)..m]);
     let fine_upper_dyadic = abs_sum_up(&fine.coeffs[m..fine_m]);
     let mut fine_upper_noise_floor = 0.0_f64;
-    for n in m..fine_m {
+    let mut r_inv_tail = powi_inv_up(r, m);
+    for _n in m..fine_m {
+        if !r_inv_tail.is_finite() {
+            return Err(InverseLaplaceError::InvalidParameter {
+                parameter: "weeks_dyadic_noise_floor",
+                value: r_inv_tail,
+            });
+        }
         fine_upper_noise_floor = add_up(
             fine_upper_noise_floor,
-            mul_up(4.0, mul_up(powi_inv_up(r, n), fine.sample_noise_per_mode)),
+            mul_up(4.0, mul_up(r_inv_tail, fine.sample_noise_per_mode)),
         );
+        r_inv_tail = mul_up(r_inv_tail, div_up(1.0, r));
+    }
+    if !fine_upper_dyadic.is_finite() || !fine_upper_noise_floor.is_finite() {
+        return Err(InverseLaplaceError::InvalidParameter {
+            parameter: "weeks_dyadic_block",
+            value: fine_upper_dyadic,
+        });
     }
     let observed_dyadic_ratio = if fine_upper_dyadic > fine_upper_noise_floor {
         let ratio = block_ratio_up(fine_upper_dyadic, fine_lower_dyadic);
-        if ratio > WEEKS_MAX_DYADIC_TAIL_RATIO {
+        if !ratio.is_finite() || ratio > WEEKS_MAX_DYADIC_TAIL_RATIO {
             return Err(InverseLaplaceError::SlowAlgebraicTail {
                 stage: "weeks_fine_dyadic_tail",
                 dyadic_ratio: ratio,
