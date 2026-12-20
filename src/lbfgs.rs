@@ -437,6 +437,26 @@ fn stored_pair(s: Array1<f64>, y: Array1<f64>) -> Option<Pair> {
     })
 }
 
+/// `(s, y)` when the compensated product is finite and positive.
+///
+/// Unlike [`stored_pair`], a product below `1e-8 ||s|| ||y||` is kept.
+/// `rho` is still `1 / (s · y)` from the same compensated product, so a
+/// pair both gates accept is stored identically.
+fn stored_positive_pair(s: Array1<f64>, y: Array1<f64>) -> Option<Pair> {
+    let sy = s.dot2(&y);
+    if !sy.is_finite() || sy <= 0.0 {
+        return None;
+    }
+    let yy = y.dot2(&y);
+    Some(Pair {
+        s,
+        y,
+        rho: 1.0 / sy,
+        sy,
+        yy,
+    })
+}
+
 /// The line along which [`Lbfgs::line_search`] steps: direction `d`,
 /// slope `d·g` at the start, and the largest step `a_max`.
 struct Ray<'a> {

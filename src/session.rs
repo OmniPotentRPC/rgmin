@@ -8280,7 +8280,15 @@ impl Solver {
                 }
                 let dx = quickmin_session_step(state, session, x, &force);
                 let mut trial = &*x + &dx;
-                apply_caps(x, &mut trial, self.atom_maxmove, self.control.maxmove_cap());
+                if crate::quickmin::eon_reference(&session.options) {
+                    if let Some(cap) = self.atom_maxmove {
+                        crate::step::scale_step_atom_plain(x, &mut trial, cap);
+                    } else if let Some(cap) = self.control.maxmove_cap() {
+                        crate::step::scale_step(x, &mut trial, cap);
+                    }
+                } else {
+                    apply_caps(x, &mut trial, self.atom_maxmove, self.control.maxmove_cap());
+                }
                 trial = obj.bounds().clip(trial.view());
                 if session.options.rescale_on_clamp {
                     quickmin_rescale_velocity(&mut state.vel, &dx, &(&trial - &*x));

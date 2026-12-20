@@ -1,0 +1,1 @@
+`QuickMinOptions::eon` keeps the plain sums of the eOn quick-min step. The compensated kernels stay on the FIRE-style session. A force sitting on a stopping threshold was moving that pinned step by one iteration.

@@ -30,7 +30,7 @@ use std::fmt;
 
 use ndarray::{Array1, ArrayView1};
 
-use super::{Lbfgs, Pair, stored_pair, two_loop_in_place};
+use super::{Lbfgs, Pair, stored_pair, stored_positive_pair, two_loop_in_place};
 use crate::error::{Error, Result};
 
 /// Initial inverse Hessian for one two-loop direction.
@@ -123,7 +123,22 @@ impl LbfgsPairs {
     /// stored `rho` is `1 / (s · y)`. `Ok(false)` is a declined pair, not
     /// an error. A length other than [`Self::dim`] is an error.
     pub fn push(&mut self, s: ArrayView1<'_, f64>, y: ArrayView1<'_, f64>) -> Result<bool> {
-        self.store(s, y, None)
+        self.store(s, y, None, false)
+    }
+
+    /// Store `(s, y)` when `s · y` is finite and positive.
+    ///
+    /// The product is the compensated dot. A pair [`Self::push`] would
+    /// decline because `s · y <= 1e-8 ||s|| ||y||` is kept here, with the
+    /// same `rho = 1 / (s · y)`. A non-positive or non-finite product is
+    /// `Ok(false)` and leaves the memory unchanged. A length other than
+    /// [`Self::dim`] is an error. The two-loop is [`Self::direction`].
+    pub fn push_positive(
+        &mut self,
+        s: ArrayView1<'_, f64>,
+        y: ArrayView1<'_, f64>,
+    ) -> Result<bool> {
+        self.store(s, y, None, true)
     }
 
     /// Store `(s, y)` with the caller's `rho` in place of `1 / (s · y)`.
@@ -161,7 +176,7 @@ impl LbfgsPairs {
         y: ArrayView1<'_, f64>,
         rho: f64,
     ) -> Result<bool> {
-        self.store(s, y, Some(rho))
+        self.store(s, y, Some(rho), false)
     }
 
     /// Store `(s, r)` with Powell's damped change `r` of `y`.
@@ -287,6 +302,7 @@ impl LbfgsPairs {
         s: ArrayView1<'_, f64>,
         y: ArrayView1<'_, f64>,
         rho: Option<f64>,
+        positive_only: bool,
     ) -> Result<bool> {
         if s.len() != self.n || y.len() != self.n {
             return Err(Error::LbfgsDirection {
@@ -296,7 +312,13 @@ impl LbfgsPairs {
         if rho.is_some_and(|rho| !(rho.is_finite() && rho > 0.0)) {
             return Ok(false);
         }
-        let Some(mut pair) = stored_pair(s.to_owned(), y.to_owned()) else {
+        let owned_s = s.to_owned();
+        let owned_y = y.to_owned();
+        let Some(mut pair) = (if positive_only {
+            stored_positive_pair(owned_s, owned_y)
+        } else {
+            stored_pair(owned_s, owned_y)
+        }) else {
             return Ok(false);
         };
         if let Some(rho) = rho {
@@ -697,6 +719,33 @@ mod tests {
         assert_eq!(
             with_rho.direction(g.view(), LbfgsH0::Scale(gamma)).unwrap(),
             internal
+        );
+    }
+
+    #[test]
+    fn push_positive_keeps_a_product_under_the_relative_gate() {
+        let s = array![1.0, 0.0];
+        let y = array![1e-10, 1.0];
+        let g = array![1.0, -2.0];
+        let mut gated = LbfgsPairs::new(2, 2).unwrap();
+        let mut kept = LbfgsPairs::new(2, 2).unwrap();
+        assert!(!gated.push(s.view(), y.view()).unwrap());
+        assert!(gated.is_empty());
+        assert!(kept.push_positive(s.view(), y.view()).unwrap());
+        assert_eq!(kept.len(), 1);
+        let steep = gated.direction(g.view(), LbfgsH0::Scale(0.01)).unwrap();
+        let curved = kept.direction(g.view(), LbfgsH0::Scale(0.01)).unwrap();
+        assert_ne!(curved, steep);
+        assert!(curved.iter().all(|v| v.is_finite()));
+
+        let (s_ok, y_ok) = (array![1.0, 0.0], array![2.0, 1.0]);
+        let mut by_gate = LbfgsPairs::new(2, 2).unwrap();
+        let mut by_positive = LbfgsPairs::new(2, 2).unwrap();
+        assert!(by_gate.push(s_ok.view(), y_ok.view()).unwrap());
+        assert!(by_positive.push_positive(s_ok.view(), y_ok.view()).unwrap());
+        assert_eq!(
+            by_gate.direction(g.view(), LbfgsH0::Scale(0.5)).unwrap(),
+            by_positive.direction(g.view(), LbfgsH0::Scale(0.5)).unwrap()
         );
     }
 
