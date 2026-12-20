@@ -745,7 +745,9 @@ mod tests {
         assert!(by_positive.push_positive(s_ok.view(), y_ok.view()).unwrap());
         assert_eq!(
             by_gate.direction(g.view(), LbfgsH0::Scale(0.5)).unwrap(),
-            by_positive.direction(g.view(), LbfgsH0::Scale(0.5)).unwrap()
+            by_positive
+                .direction(g.view(), LbfgsH0::Scale(0.5))
+                .unwrap()
         );
     }
 

@@ -1890,7 +1890,14 @@ mod tests {
         let x = array![1.0, 0.0];
         assert!(Hyperbolic.norm(&x, &array![f64::NAN, 1.0]).is_nan());
         assert!(Hyperbolic.norm(&x, &array![1.0, f64::NAN]).is_nan());
-        assert_eq!(Hyperbolic.norm(&x, &array![0.0, f64::INFINITY]), f64::INFINITY);
-        assert!(Hyperbolic.norm(&x, &array![f64::INFINITY, f64::INFINITY]).is_nan());
+        assert_eq!(
+            Hyperbolic.norm(&x, &array![0.0, f64::INFINITY]),
+            f64::INFINITY
+        );
+        assert!(
+            Hyperbolic
+                .norm(&x, &array![f64::INFINITY, f64::INFINITY])
+                .is_nan()
+        );
     }
 }

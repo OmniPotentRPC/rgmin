@@ -1160,9 +1160,7 @@ where
     let Some(bounds) = bounds else {
         return dir.clone();
     };
-    if origin.len() != dir.len()
-        || bounds.low.len() != dir.len()
-        || bounds.high.len() != dir.len()
+    if origin.len() != dir.len() || bounds.low.len() != dir.len() || bounds.high.len() != dir.len()
     {
         return dir.clone();
     }

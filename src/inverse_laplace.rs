@@ -1053,7 +1053,10 @@ pub fn exterior_disk_modulus(
             f64::INFINITY
         });
     }
-    Err(InverseLaplaceError::SingularityInsideDisk { modulus, outer_radius })
+    Err(InverseLaplaceError::SingularityInsideDisk {
+        modulus,
+        outer_radius,
+    })
 }
 
 /// Configuration for fixed-Talbot complex-contour inverse Laplace transform.
@@ -1150,11 +1153,7 @@ fn talbot_check_enclosure(config: &TalbotConfig, r: f64) -> Result<(), InverseLa
     } else {
         let cot_term = theta.cos() * (theta / theta.sin());
         let re = (config.sigma + (r * cot_term).next_down()).next_down();
-        if re.is_nan() {
-            f64::NEG_INFINITY
-        } else {
-            re
-        }
+        if re.is_nan() { f64::NEG_INFINITY } else { re }
     };
     let re_bound = config.singularity_re_max.unwrap_or(f64::NEG_INFINITY);
     if theta >= PI || re_bound >= contour_re {

@@ -509,14 +509,16 @@ fn invert_cholesky_to_cov_chol(l_h: &[f64], d: usize) -> Vec<f64> {
             sigma[j * d + i] = acc;
         }
     }
-    cholesky_with_jitter(&sigma, d).map(|(l, _)| l).unwrap_or_else(|| {
-        let floor = EPS.powf(0.75);
-        let mut diag = vec![0.0; d * d];
-        for i in 0..d {
-            diag[i * d + i] = sigma[i * d + i].max(floor).sqrt();
-        }
-        diag
-    })
+    cholesky_with_jitter(&sigma, d)
+        .map(|(l, _)| l)
+        .unwrap_or_else(|| {
+            let floor = EPS.powf(0.75);
+            let mut diag = vec![0.0; d * d];
+            for i in 0..d {
+                diag[i * d + i] = sigma[i * d + i].max(floor).sqrt();
+            }
+            diag
+        })
 }
 
 /// Log density of the `d`-dimensional multivariate Student-`t(df = nu, loc, Sigma)`
@@ -553,7 +555,10 @@ pub fn fit_gpd_zhang_stephens(exceedances_asc: &[f64]) -> (f64, f64) {
     if n < 5 {
         return (f64::INFINITY, f64::NAN);
     }
-    if exceedances_asc.windows(2).any(|w| !(w[0].is_finite() && w[0] <= w[1])) {
+    if exceedances_asc
+        .windows(2)
+        .any(|w| !(w[0].is_finite() && w[0] <= w[1]))
+    {
         return (f64::INFINITY, f64::NAN);
     }
     let x_max = exceedances_asc[n - 1];
@@ -1146,7 +1151,11 @@ where
                 wanted = h_opt.max(EPS.sqrt() * span);
             }
         }
-        let h = if room > 0.0 { wanted.min(0.2 * room) } else { 0.0 };
+        let h = if room > 0.0 {
+            wanted.min(0.2 * room)
+        } else {
+            0.0
+        };
         if !(h > 0.0 && h.is_finite()) {
             return Err(LaplaceQuadError::SingularHessian);
         }
@@ -1338,9 +1347,12 @@ where
             ));
         }
     }
-    if mode.iter().zip(lower).zip(upper).any(|((&m, &lo), &hi)| {
-        !(m.is_finite() && m >= lo && m <= hi)
-    }) {
+    if mode
+        .iter()
+        .zip(lower)
+        .zip(upper)
+        .any(|((&m, &lo), &hi)| !(m.is_finite() && m >= lo && m <= hi))
+    {
         return Err(LaplaceQuadError::InvalidBounds(
             "mode must be finite and inside the closed box",
         ));
@@ -1667,8 +1679,7 @@ where
     // correction: d = 1 on the quadrature gap alone, d > 1 only when the
     // PSIS tail and the bridge also agree.
     let det_finite = log_c_deterministic.is_finite();
-    let gap_small =
-        deterministic_gap.is_finite() && deterministic_gap < opts.quad_refinement_tol;
+    let gap_small = deterministic_gap.is_finite() && deterministic_gap < opts.quad_refinement_tol;
     let bridge_ok = bridge_rrmse.is_finite()
         && (log_c_deterministic - log_c_bridge).abs()
             <= opts.bridge_agreement_sigmas * bridge_rrmse.max(opts.quad_refinement_tol);
