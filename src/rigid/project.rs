@@ -130,45 +130,45 @@ impl RigidWorkspace {
         self.hess[..n * n].copy_from_slice(h);
         for k in 0..rank {
             for i in 0..n {
-                let mut acc = 0.0;
-                for j in 0..n {
-                    acc += self.hess[i * n + j] * self.basis[k * n + j];
-                }
-                self.he[i * 6 + k] = acc;
+                self.he[i * 6 + k] = crate::vecops::dot_slice(
+                    &self.hess[i * n..(i + 1) * n],
+                    &self.basis[k * n..(k + 1) * n],
+                );
             }
             for j in 0..n {
-                let mut acc = 0.0;
+                let mut acc = crate::vecops::Acc::new();
                 for i in 0..n {
-                    acc += weight(req, i) * self.basis[k * n + i] * self.hess[i * n + j];
+                    acc.add_prod(weight(req, i) * self.basis[k * n + i], self.hess[i * n + j]);
                 }
-                self.sh[k * n + j] = acc;
+                self.sh[k * n + j] = acc.value();
             }
         }
         let mut she = [0.0; 36];
         for k in 0..rank {
             for q in 0..rank {
-                let mut acc = 0.0;
-                for j in 0..n {
-                    acc += self.sh[k * n + j] * self.basis[q * n + j];
-                }
-                she[k * 6 + q] = acc;
+                she[k * 6 + q] = crate::vecops::dot_slice(
+                    &self.sh[k * n..(k + 1) * n],
+                    &self.basis[q * n..(q + 1) * n],
+                );
             }
         }
         for i in 0..n {
             for j in 0..n {
-                let mut acc = self.hess[i * n + j];
+                let mut acc = crate::vecops::Acc::from_value(self.hess[i * n + j]);
                 let wj = weight(req, j);
                 for k in 0..rank {
-                    acc -= self.he[i * 6 + k] * (wj * self.basis[k * n + j]);
-                    acc -= self.basis[k * n + i] * self.sh[k * n + j];
+                    acc.sub_prod(self.he[i * 6 + k], wj * self.basis[k * n + j]);
+                    acc.sub_prod(self.basis[k * n + i], self.sh[k * n + j]);
                 }
                 for k in 0..rank {
                     for q in 0..rank {
-                        acc +=
-                            self.basis[k * n + i] * she[k * 6 + q] * (wj * self.basis[q * n + j]);
+                        acc.add_prod(
+                            self.basis[k * n + i] * she[k * 6 + q],
+                            wj * self.basis[q * n + j],
+                        );
                     }
                 }
-                h[i * n + j] = acc;
+                h[i * n + j] = acc.value();
             }
         }
     }

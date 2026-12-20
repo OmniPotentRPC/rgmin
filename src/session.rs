@@ -5,6 +5,7 @@ mod constrained;
 pub(crate) mod drive;
 pub(crate) mod field;
 
+use crate::vecops::Dot2;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -725,8 +726,8 @@ fn fire_mix(
 ) -> Option<FireMix> {
     let p = precon.as_ref().and_then(Slot::metric)?;
     let pv = p.apply(vel.view());
-    let vel_n = vel.dot(&pv).max(0.0).sqrt();
-    let dir_n = raw.dot(steepest).max(0.0).sqrt();
+    let vel_n = vel.dot2(&pv).max(0.0).sqrt();
+    let dir_n = raw.dot2(steepest).max(0.0).sqrt();
     Some(FireMix {
         vel: vel_n,
         direction: dir_n,
@@ -1000,29 +1001,14 @@ fn max_atom_norm_stable(g: ArrayView1<f64>) -> f64 {
     let mut i = 0;
     while i < g.len() {
         let end = (i + 3).min(g.len());
-        let mut scale = 0.0_f64;
-        let mut sum = 1.0_f64;
+        let mut atom = [0.0_f64; 3];
         for k in i..end {
-            let value = g[k].abs();
-            if !value.is_finite() {
+            if !g[k].is_finite() {
                 return f64::INFINITY;
             }
-            if value != 0.0 {
-                if scale < value {
-                    let ratio = scale / value;
-                    sum = 1.0 + sum * ratio * ratio;
-                    scale = value;
-                } else {
-                    let ratio = value / scale;
-                    sum += ratio * ratio;
-                }
-            }
+            atom[k - i] = g[k];
         }
-        let norm = if scale == 0.0 {
-            0.0
-        } else {
-            scale * sum.sqrt()
-        };
+        let norm = crate::vecops::nrm2_scaled(&atom[..end - i]);
         worst = worst.max(norm);
         i = end;
     }
@@ -2672,7 +2658,7 @@ impl Solver {
         let n = x.len();
         if self.manifold != ManifoldKind::Sphere {
             let z = self.tangent_basis(x);
-            self.tangent.model = z.t().dot(hess).dot(&z);
+            self.tangent.model = z.t().dot2(hess).dot2(&z);
             self.tangent.basis = z;
             return;
         }
@@ -2683,17 +2669,19 @@ impl Solver {
             tm.hx = Array1::zeros(n);
             tm.htx = Array1::zeros(n);
         }
-        let mut scale = 0.0;
+        let mut scale = crate::vecops::Acc::new();
         for i in 0..n {
-            let (mut a, mut b) = (0.0, 0.0);
+            let (mut a, mut b) = (crate::vecops::Acc::new(), crate::vecops::Acc::new());
             for j in 0..n {
-                a += hess[[i, j]] * x[j];
-                b += hess[[j, i]] * x[j];
+                a.add_prod(hess[[i, j]], x[j]);
+                b.add_prod(hess[[j, i]], x[j]);
             }
+            let (a, b) = (a.value(), b.value());
             tm.hx[i] = a;
             tm.htx[i] = b;
-            scale += x[i] * (a + x[i]);
+            scale.add_prod(x[i], a + x[i]);
         }
+        let scale = scale.value();
         for i in 0..n {
             for j in 0..n {
                 tm.model[[i, j]] =
@@ -2724,7 +2712,7 @@ impl Solver {
         let mut cols = self.projection_columns(x);
         let n = x.len();
         let longest_col = (0..n)
-            .map(|j| cols.column(j).dot(&cols.column(j)).sqrt())
+            .map(|j| cols.column(j).dot2(&cols.column(j)).sqrt())
             .fold(0.0, f64::max);
         let floor = RANK * longest_col;
         let mut left: Vec<usize> = (0..n).collect();
@@ -2732,7 +2720,7 @@ impl Solver {
         while !left.is_empty() {
             let (mut pos, mut longest) = (0, -1.0);
             for (i, &j) in left.iter().enumerate() {
-                let len = cols.column(j).dot(&cols.column(j)).sqrt();
+                let len = cols.column(j).dot2(&cols.column(j)).sqrt();
                 if len > longest {
                     (pos, longest) = (i, len);
                 }
@@ -2742,14 +2730,14 @@ impl Solver {
             }
             let mut q = cols.column(left.remove(pos)).to_owned();
             for b in &basis {
-                let c = b.dot(&q);
+                let c = b.dot2(&q);
                 q.scaled_add(-c, b);
             }
             let len = l2(&q);
             q.mapv_inplace(|v| v / len);
             for &j in &left {
                 let mut col = cols.column_mut(j);
-                let c = q.dot(&col);
+                let c = q.dot2(&col);
                 col.scaled_add(-c, &q);
             }
             basis.push(q);
@@ -2780,8 +2768,8 @@ impl Solver {
         if self.manifold == ManifoldKind::Sphere {
             return dogleg_direction(&tm.model, grad, radius);
         }
-        let u = dogleg_direction(&tm.model, &tm.basis.t().dot(grad), radius);
-        tm.basis.dot(&u)
+        let u = dogleg_direction(&tm.model, &tm.basis.t().dot2(grad), radius);
+        tm.basis.dot2(&u)
     }
 
     /// Predicted reduction of the taken step `p` on the model of
@@ -2796,9 +2784,9 @@ impl Solver {
         if self.manifold == ManifoldKind::Sphere {
             return predicted_reduction(&tm.model, grad, p);
         }
-        let u = tm.basis.t().dot(p);
-        let normal = p.dot(p) - u.dot(&u);
-        -grad.dot(p) - 0.5 * (u.dot(&tm.model.dot(&u)) + normal)
+        let u = tm.basis.t().dot2(p);
+        let normal = p.dot2(p) - u.dot2(&u);
+        -grad.dot2(p) - 0.5 * (u.dot2(&tm.model.dot2(&u)) + normal)
     }
 
     fn horizontal_grad_into(
@@ -3477,12 +3465,13 @@ impl Solver {
             && result.is_ok()
         {
             for (row, (coefficients, rhs)) in self.equalities.iter().enumerate() {
-                let mut residual = -*rhs;
-                let mut magnitude = rhs.abs();
+                let mut residual = crate::vecops::Acc::from_value(-*rhs);
+                let mut magnitude = crate::vecops::Acc::from_value(rhs.abs());
                 for &(k, a) in coefficients {
-                    residual += a * (x[k] - start[k]);
-                    magnitude += a.abs() * (x[k].abs() + start[k].abs());
+                    residual.add_prod(a, x[k] - start[k]);
+                    magnitude.add_prod(a.abs(), x[k].abs() + start[k].abs());
                 }
+                let (residual, magnitude) = (residual.value(), magnitude.value());
                 // The QP tolerance is in row units. The gamma bound also
                 // covers subtraction at a large coordinate origin.
                 let roundoff = (2.0 * coefficients.len() as f64 + 4.0) * f64::EPSILON;
@@ -3801,7 +3790,7 @@ impl Solver {
             // This verb has an analytic dense Hessian. Use it for the
             // constrained product instead of estimating one from gradients.
             let hess = obj.hessian(x.view());
-            let action = |_: ArrayView1<f64>, v: ArrayView1<f64>| hess.dot(&v);
+            let action = |_: ArrayView1<f64>, v: ArrayView1<f64>| hess.dot2(&v);
             if self.constraints.is_some() {
                 self.constrained_step(x, |s, x| s.step_constrained_newton_cg(obj, x, &action))?
             } else {
@@ -4221,12 +4210,12 @@ impl Solver {
         };
         let mut dir = solver.direction(grad.view());
         let mut projected = rigid && strip_rigid(&mut dir, x);
-        let mut gd = grad.dot(&dir);
+        let mut gd = grad.dot2(&dir);
         if !gd.is_finite() || gd >= 0.0 {
             solver.forget();
             dir = solver.direction(grad.view());
             projected = rigid && strip_rigid(&mut dir, x);
-            gd = grad.dot(&dir);
+            gd = grad.dot2(&dir);
         }
         if !gd.is_finite() {
             return Err(Error::Oracle {
@@ -4250,7 +4239,7 @@ impl Solver {
         let pred = if trial == raw && !projected {
             -gd * (tau - 0.5 * tau * tau)
         } else {
-            -grad.dot(&s)
+            -grad.dot2(&s)
         };
         let (tval, tgrad) = obj.value_and_gradient(trial.view());
         let ared = value - tval;
@@ -4373,7 +4362,7 @@ impl Solver {
         let u = &force / norm;
         let raw = x + &(EON_FINITE_DIFFERENCE * &u);
         let probe = crate::step::clip_owned(obj.bounds(), raw);
-        let along = (&probe - x).dot(&u);
+        let along = (&probe - x).dot2(&u);
         if !(along.is_finite() && along > 0.0) {
             return EonSeed::Scale(EON_INVERSE_CURVATURE);
         }
@@ -4381,7 +4370,7 @@ impl Solver {
         if !crate::step::finite(value, grad.view()) {
             return EonSeed::Steepest;
         }
-        let curvature = (&grad - g).dot(&u) / along;
+        let curvature = (&grad - g).dot2(&u) / along;
         if curvature.is_finite() && curvature > 0.0 {
             EonSeed::Scale(1.0 / curvature)
         } else {
@@ -4667,8 +4656,8 @@ impl Solver {
             if let Some(previous) = self.last_pos.clone() {
                 let s = &*x - &previous;
                 let y = &grad - &self.last_grad;
-                let sy = s.dot(&y);
-                let yy = y.dot(&y);
+                let sy = s.dot2(&y);
+                let yy = y.dot2(&y);
                 self.apply_geometry_curvature(sy, yy, &mut h0, &force, cap, &mut forced);
                 if forced.is_none()
                     && let Inner::Lbfgs(solver) = &mut self.inner
@@ -4693,11 +4682,11 @@ impl Solver {
                 // the raw point can lie outside the objective box.
                 let raw = &*x + &(0.01 * &unit);
                 let probe = obj.bounds().clip(raw.view());
-                let along = (&probe - &*x).dot(&unit);
+                let along = (&probe - &*x).dot2(&unit);
                 let curvature = if along > 0.0 && along.is_finite() {
                     let (_efd, gfd) = obj.value_and_gradient(probe.view());
                     let delta = &gfd - &grad;
-                    delta.dot(&unit) / along
+                    delta.dot2(&unit) / along
                 } else {
                     -1.0
                 };
@@ -4730,7 +4719,7 @@ impl Solver {
                 let dn = l2(&direction);
                 let fnorm = l2(&force);
                 if dn > 0.0 && fnorm > 0.0 {
-                    let cosine = (direction.dot(&force) / (dn * fnorm)).clamp(-1.0, 1.0);
+                    let cosine = (direction.dot2(&force) / (dn * fnorm)).clamp(-1.0, 1.0);
                     if cosine < 0.0 {
                         if let Inner::Lbfgs(solver) = &mut self.inner {
                             solver.forget();
@@ -4825,11 +4814,7 @@ impl Solver {
         if n == 0 || hess.ncols() != n || hess.iter().any(|v| !v.is_finite()) {
             return None;
         }
-        let mut fro2 = 0.0;
-        for v in hess.iter() {
-            fro2 += v * v;
-        }
-        let fro = fro2.sqrt();
+        let fro = crate::vecops::dot_iter(hess.iter().map(|&v| (v, v))).sqrt();
         let tol = self.control.gtol.abs().max(1.0e-6).max(1.0e-8 * fro);
         let (value, vector) = if n <= 160 {
             let (evals, evecs) = sym_eig_jacobi(hess.clone());
@@ -4849,7 +4834,7 @@ impl Solver {
             struct Mat<'a>(&'a ndarray::Array2<f64>);
             impl ApplyHessian for Mat<'_> {
                 fn apply_hessian(&self, _x: ArrayView1<f64>, v: ArrayView1<f64>) -> Array1<f64> {
-                    self.0.dot(&v)
+                    self.0.dot2(&v)
                 }
             }
             let mut seed = Array1::zeros(n);
@@ -5362,12 +5347,13 @@ impl Solver {
             });
         }
 
-        let mut relative_direction_square = 0.0;
+        let mut relative_direction_square = crate::vecops::Acc::new();
         for (&coordinate, &component) in x.iter().zip(direction.iter()) {
             let scale = coordinate.abs().max(GROMACS_LBFGS_MINSTEP_CHARACTERISTIC);
             let relative = component / scale;
-            relative_direction_square += relative * relative;
+            relative_direction_square.add_prod(relative, relative);
         }
+        let relative_direction_square = relative_direction_square.value();
         let count = direction.len() as f64;
         let rms_relative_direction = if count > 0.0 {
             (relative_direction_square / count).sqrt()
@@ -6610,7 +6596,7 @@ impl Solver {
                     self.unmoved_fixed = !t.moved && *dir == dir_used && next_alpha0 == alpha0;
                 }
                 Inner::Bfgs { h, fresh } => {
-                    let direction = -h.dot(&grad);
+                    let direction = -h.dot2(&grad);
                     let old = x.clone();
                     let gold = grad.clone();
                     let t = take_session_step(
@@ -7789,11 +7775,7 @@ impl Solver {
     where
         G: FnMut(&[f64]) -> Array1<f64>,
     {
-        let mut n2 = 0.0;
-        for v in g {
-            n2 += *v * *v;
-        }
-        let norm = n2.sqrt();
+        let norm = crate::vecops::nrm2_slice(g);
         if !(norm.is_finite() && norm > 0.0 && g.len() == x.len()) {
             return 1.0;
         }
@@ -7808,11 +7790,11 @@ impl Solver {
         if gp.len() != g.len() {
             return 1.0;
         }
-        let mut curv = 0.0;
+        let mut curv = crate::vecops::Acc::new();
         for i in 0..g.len() {
-            curv += (gp[i] - g[i]) * u[i];
+            curv.add_prod(gp[i] - g[i], u[i]);
         }
-        curv /= fd;
+        let curv = curv.value() / fd;
         let Some(spec) = self.lindh_spec.as_ref() else {
             return 1.0;
         };
@@ -8245,7 +8227,7 @@ impl Solver {
             Inner::Lbfgs(solver) => solver.direction(grad.view()),
             _ => grad.mapv(|g| -g),
         };
-        let slope = dir.dot(grad);
+        let slope = dir.dot2(grad);
         if !(slope.is_finite() && slope < 0.0) {
             if let Inner::Lbfgs(solver) = &mut self.inner {
                 solver.forget();
@@ -8372,7 +8354,7 @@ impl Solver {
                 let built = state.gradients().len() >= 2;
                 let gdiis_dir = image.and_then(|y| {
                     let d = &y - &*x;
-                    (d.dot(&grad) < 0.0 && l2(&d) > 1e-16).then_some(d)
+                    (d.dot2(&grad) < 0.0 && l2(&d) > 1e-16).then_some(d)
                 });
                 let tried_gdiis = gdiis_dir.is_some();
                 let (dir, open, direct) = if let Some(d) = gdiis_dir {

@@ -36,6 +36,7 @@
 //! Wolfe, *Convergence Conditions for Ascent Methods*,
 //! <https://doi.org/10.1137/1011036>.
 
+use crate::vecops::Dot2;
 use ndarray::{Array1, ArrayView1};
 
 use crate::control::Control;
@@ -319,19 +320,14 @@ fn max_atom_slice(step: &[f64]) -> f64 {
     let mut i = 0;
     let n = step.len();
     while i + 3 <= n {
-        let r2 = step[i] * step[i] + step[i + 1] * step[i + 1] + step[i + 2] * step[i + 2];
+        let r2 = crate::vecops::dot_slice(&step[i..i + 3], &step[i..i + 3]);
         if r2 > max_atom * max_atom {
             max_atom = r2.sqrt();
         }
         i += 3;
     }
     if i < n {
-        let mut r2 = 0.0;
-        while i < n {
-            r2 += step[i] * step[i];
-            i += 1;
-        }
-        max_atom = max_atom.max(r2.sqrt());
+        max_atom = max_atom.max(crate::vecops::nrm2_slice(&step[i..]));
     }
     max_atom
 }
@@ -402,7 +398,7 @@ fn bounds_ok(n: usize, lower: ArrayView1<f64>, upper: ArrayView1<f64>) -> bool {
 
 fn probed(f: f64, d: &Array1<f64>, g: &Array1<f64>) -> (f64, f64) {
     if g.len() == d.len() && finite(f, g.view()) {
-        (f, d.dot(g))
+        (f, d.dot2(g))
     } else {
         (f64::INFINITY, f64::NAN)
     }
@@ -425,13 +421,13 @@ struct Pair {
 /// `sy <= 1e-8 ||s|| ||y||`, a non-finite `s · y`, and a non-positive
 /// product are dropped. The stored `rho` is `1 / (s · y)`.
 fn stored_pair(s: Array1<f64>, y: Array1<f64>) -> Option<Pair> {
-    let sy = s.dot(&y);
-    let sn = s.iter().map(|v| v * v).sum::<f64>().sqrt();
-    let yn = y.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let sy = s.dot2(&y);
+    let sn = crate::vecops::nrm2(s.view());
+    let yn = crate::vecops::nrm2(y.view());
     if !sy.is_finite() || sy <= 1e-8 * sn * yn {
         return None;
     }
-    let yy = y.dot(&y);
+    let yy = y.dot2(&y);
     Some(Pair {
         s,
         y,
@@ -914,8 +910,8 @@ impl Lbfgs {
             sv[i] = s[i];
             yv[i] = g_new[i] - g_old[i];
         }
-        let sy = sv.dot(&yv);
-        let yy = yv.dot(&yv);
+        let sy = sv.dot2(&yv);
+        let yy = yv.dot2(&yv);
         self.finish_eon_pair(sv, yv, sy, yy, txn);
     }
 
@@ -1056,8 +1052,8 @@ impl Lbfgs {
 
     /// Remember `s·y` and `y·y` from the step just taken.
     pub(crate) fn note_curvature(&mut self, s: &Array1<f64>, y: &Array1<f64>) {
-        let sy = s.dot(y);
-        let yy = y.dot(y);
+        let sy = s.dot2(y);
+        let yy = y.dot2(y);
         if sy.is_finite() && yy.is_finite() {
             self.last_sy = sy;
             self.last_yy = yy;
@@ -1070,11 +1066,11 @@ impl Lbfgs {
     /// Store a geometry-step pair. Negative or vanishing curvature is dropped
     /// here; the caller resets memory from [`Self::note_curvature`].
     pub(crate) fn push_geometry(&mut self, s: Array1<f64>, y: Array1<f64>) {
-        let sy = s.dot(&y);
+        let sy = s.dot2(&y);
         if !sy.is_finite() || sy.abs() < 1e-30 || sy <= 0.0 {
             return;
         }
-        let yy = y.dot(&y);
+        let yy = y.dot2(&y);
         self.memory.push(Pair {
             s,
             y,
@@ -1142,7 +1138,7 @@ impl Lbfgs {
             && self
                 .memory
                 .last()
-                .is_some_and(|pair| pair.s.dot(&pair.y) < 0.0)
+                .is_some_and(|pair| pair.s.dot2(&pair.y) < 0.0)
         {
             self.forget();
             return gradient.mapv(|value| -1000.0 * value);
@@ -1151,7 +1147,7 @@ impl Lbfgs {
         let direction = self.direction(gradient);
         let too_far = self.distance_reset
             && cap.is_some_and(|limit| limit > 0.0 && max_atom_norm(direction.view()) >= limit);
-        let slope = direction.dot(&gradient);
+        let slope = direction.dot2(&gradient);
         let wrong_angle = self.angle_reset && (!slope.is_finite() || slope >= 0.0);
         let invalid = (self.distance_reset || self.angle_reset)
             && direction.iter().any(|value| !value.is_finite());
@@ -1232,8 +1228,8 @@ impl Lbfgs {
     /// Store `(s, y)` unless the cautious or relative-curvature test
     /// drops it. Returns whether it was stored.
     pub(crate) fn push_pair(&mut self, s: Array1<f64>, y: Array1<f64>, gnorm: Option<f64>) -> bool {
-        let sy = s.dot(&y);
-        let sn = s.iter().map(|v| v * v).sum::<f64>().sqrt();
+        let sy = s.dot2(&y);
+        let sn = crate::vecops::nrm2(s.view());
         let ss = sn * sn;
         if self.curvature_reset {
             if !sy.is_finite() || sy.abs() < 1e-30 {
@@ -1241,7 +1237,7 @@ impl Lbfgs {
                 self.stored = false;
                 return false;
             }
-            let yy = y.dot(&y);
+            let yy = y.dot2(&y);
             self.memory.push(Pair {
                 s,
                 y,
@@ -1389,7 +1385,7 @@ impl Lbfgs {
                 let force = g.mapv(|v| -v);
                 self.write_qn(g, h0);
                 let distance = self.motion(&self.work);
-                let along = self.work.dot(&force);
+                let along = self.work.dot2(&force);
                 let uphill = l2(&self.work) > 0.0 && l2(&force) > 0.0 && along < 0.0;
                 if !distance.is_finite() {
                     return None;
@@ -1440,7 +1436,7 @@ impl Lbfgs {
         let gvec: Vec<f64> = g.iter().copied().collect();
         let mut cols = Vec::new();
         for p in &self.memory {
-            if p.s.dot(&p.y) <= 0.0 {
+            if p.s.dot2(&p.y) <= 0.0 {
                 continue;
             }
             cols.push((p.s.to_vec(), p.y.to_vec()));
@@ -1520,8 +1516,8 @@ impl Lbfgs {
             s[i] = x[i] - prev[i];
             y[i] = g_new[i] - g_old[i];
         }
-        let sy = s.dot(&y);
-        let yy = y.dot(&y);
+        let sy = s.dot2(&y);
+        let yy = y.dot2(&y);
         self.finish_eon_pair(s, y, sy, yy, txn);
     }
 
@@ -1624,7 +1620,7 @@ impl Lbfgs {
         if grad.len() != g.len() || !finite(value, grad.view()) {
             return (EonSeed::Steepest, 1);
         }
-        let curvature = (&grad - g).dot(&u) / EON_FINITE_DIFFERENCE;
+        let curvature = (&grad - g).dot2(&u) / EON_FINITE_DIFFERENCE;
         if curvature.is_finite() && curvature > 0.0 {
             (EonSeed::Scale(1.0 / curvature), 1)
         } else {
@@ -2012,7 +2008,7 @@ impl Lbfgs {
         // and Wright require that alpha = 1 is tried first. With no memory
         // the direction is the raw negative gradient and needs a length.
         let mut a = if self.memory.is_empty() {
-            let dnorm = d.iter().fold(0.0_f64, |acc, v| acc + v * v).sqrt();
+            let dnorm = crate::vecops::nrm2(d.view());
             if dnorm > 1.0 { 1.0 / dnorm } else { 1.0 }
         } else {
             1.0
@@ -2286,7 +2282,7 @@ impl Lbfgs {
             let Ok(d) = self.search_direction(x.view(), g.view()) else {
                 break;
             };
-            let slope = d.dot(&g);
+            let slope = d.dot2(&g);
             if !slope.is_finite() && self.memory.is_empty() {
                 break;
             }
@@ -2383,7 +2379,7 @@ impl Lbfgs {
             let Ok(d) = self.search_direction(x.view(), g.view()) else {
                 break;
             };
-            let slope = d.dot(&g);
+            let slope = d.dot2(&g);
             if !slope.is_finite() && self.memory.is_empty() {
                 break;
             }
@@ -2537,7 +2533,7 @@ impl Lbfgs {
                     continue;
                 }
             };
-            let slope = d.dot(&g);
+            let slope = d.dot2(&g);
             if slope >= 0.0 || !slope.is_finite() {
                 if self.memory.is_empty() {
                     break;

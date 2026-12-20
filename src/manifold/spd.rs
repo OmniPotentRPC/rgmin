@@ -237,13 +237,13 @@ impl Manifold for Spd {
         let vv: Vec<f64> = v.iter().copied().collect();
         let a = solve_chol(n, &l, &uv);
         let b = solve_chol(n, &l, &vv);
-        let mut trace = 0.0;
+        let mut trace = crate::vecops::Acc::new();
         for i in 0..n {
             for j in 0..n {
-                trace += a[i * n + j] * b[j * n + i];
+                trace.add_prod(a[i * n + j], b[j * n + i]);
             }
         }
-        trace
+        trace.value()
     }
 
     /// manopt's `X symm(ehess) X + symm(U symm(egrad) X)`.

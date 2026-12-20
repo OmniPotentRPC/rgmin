@@ -1,5 +1,6 @@
 //! Dense BFGS, L-BFGS, SR1, and Powell symmetric Broyden (SR2).
 
+use crate::vecops::Dot2;
 use eindir_core::{DifferentiableObjective, Objective};
 use ndarray::{Array1, Array2};
 
@@ -83,7 +84,7 @@ where
         if control.halt(gnorm, grad.len()).is_some() {
             return control.deliver(done(value, pos, step, gnorm, grad.len(), control, false));
         }
-        let dir = -h.dot(&grad);
+        let dir = -h.dot2(&grad);
         let old = pos.clone();
         let gold = grad.clone();
         // The Wolfe search is the step control. A per-atom default
@@ -408,14 +409,14 @@ fn done(
 /// Nocedal-Wright 6.20: `s·y / y·y`, the inverse-Hessian scale of a
 /// pair. `None` when the curvature is not safely positive.
 pub(crate) fn secant_scale(s: &Array1<f64>, y: &Array1<f64>) -> Option<f64> {
-    let sy = s.dot(y);
-    let yy = y.dot(y);
+    let sy = s.dot2(y);
+    let yy = y.dot2(y);
     (sy > CURVATURE && yy > 0.0).then(|| sy / yy)
 }
 
 /// Whether the BFGS update accepts the pair. A rejected pair leaves `H` as it was.
 pub(crate) fn bfgs_accepts_pair(s: &Array1<f64>, y: &Array1<f64>) -> bool {
-    y.dot(s) > CURVATURE
+    y.dot2(s) > CURVATURE
 }
 
 /// Inverse BFGS, Nocedal-Wright 6.17:
@@ -424,20 +425,20 @@ pub(crate) fn bfgs_inverse_update(h: &mut Array2<f64>, s: &Array1<f64>, y: &Arra
     if !bfgs_accepts_pair(s, y) {
         return;
     }
-    let ys = y.dot(s);
+    let ys = y.dot2(s);
     let rho = 1.0 / ys;
-    let hy = h.dot(y);
-    let yhy = y.dot(&hy);
+    let hy = h.dot2(y);
+    let yhy = y.dot2(&hy);
     let n = s.len();
     let mut hp = Array2::<f64>::zeros((n, n));
     for i in 0..n {
         for j in 0..n {
-            let mut acc = h[(i, j)];
-            acc -= rho * s[i] * hy[j];
-            acc -= rho * hy[i] * s[j];
-            acc += rho * rho * yhy * s[i] * s[j];
-            acc += rho * s[i] * s[j];
-            hp[(i, j)] = acc;
+            let mut acc = crate::vecops::Acc::from_value(h[(i, j)]);
+            acc.sub_prod(rho * s[i], hy[j]);
+            acc.sub_prod(rho * hy[i], s[j]);
+            acc.add_prod(rho * rho * yhy * s[i], s[j]);
+            acc.add_prod(rho * s[i], s[j]);
+            hp[(i, j)] = acc.value();
         }
     }
     *h = hp;
@@ -448,12 +449,12 @@ pub(crate) fn sr2_hessian_update(b: &mut Array2<f64>, s: &Array1<f64>, y: &Array
     if s.iter().any(|v| !v.is_finite()) || y.iter().any(|v| !v.is_finite()) {
         return;
     }
-    let ss = s.dot(s);
+    let ss = s.dot2(s);
     if !(ss.is_finite() && ss > CURVATURE) {
         return;
     }
-    let delta = y - &b.dot(s);
-    let ds = delta.dot(s);
+    let delta = y - &b.dot2(s);
+    let ds = delta.dot2(s);
     if !ds.is_finite() {
         return;
     }
@@ -531,21 +532,21 @@ pub(crate) fn solve_spd(a: &Array2<f64>, rhs: &Array1<f64>) -> Option<Array1<f64
     }
     let mut l = Array2::<f64>::zeros((n, n));
     for j in 0..n {
-        let mut d = a[(j, j)];
+        let mut d = crate::vecops::Acc::from_value(a[(j, j)]);
         for k in 0..j {
-            d -= l[(j, k)] * l[(j, k)];
+            d.sub_prod(l[(j, k)], l[(j, k)]);
         }
-        if d.is_nan() || d <= 1e-14 * scale {
+        if d.value().is_nan() || d.value() <= 1e-14 * scale {
             return None;
         }
-        let ljj = d.sqrt();
+        let ljj = d.value().sqrt();
         l[(j, j)] = ljj;
         for i in (j + 1)..n {
-            let mut v = a[(i, j)];
+            let mut v = crate::vecops::Acc::from_value(a[(i, j)]);
             for k in 0..j {
-                v -= l[(i, k)] * l[(j, k)];
+                v.sub_prod(l[(i, k)], l[(j, k)]);
             }
-            l[(i, j)] = v / ljj;
+            l[(i, j)] = v.value() / ljj;
         }
     }
     let mut y = rhs.clone();
@@ -603,15 +604,15 @@ pub(crate) fn solve_dense(a: &Array2<f64>, rhs: &Array1<f64>) -> Option<Array1<f
         }
     }
     for i in (0..n).rev() {
-        let mut acc = x[i];
+        let mut acc = crate::vecops::Acc::from_value(x[i]);
         for j in (i + 1)..n {
-            acc -= m[(i, j)] * x[j];
+            acc.sub_prod(m[(i, j)], x[j]);
         }
         let di = m[(i, i)];
         if di.abs() <= CURVATURE {
             return None;
         }
-        x[i] = acc / di;
+        x[i] = acc.value() / di;
     }
     Some(x)
 }
@@ -648,8 +649,8 @@ pub(crate) fn sr1_hessian_update(
     if s.iter().any(|v| !v.is_finite()) || y.iter().any(|v| !v.is_finite()) {
         return Sr1HessianOutcome::NonFinite;
     }
-    let delta = y - &b.dot(s);
-    let ds = delta.dot(s);
+    let delta = y - &b.dot2(s);
+    let ds = delta.dot2(s);
     let dn = l2(&delta);
     let sn = l2(s);
     if !ds.is_finite() {
@@ -680,9 +681,9 @@ pub(crate) fn sr1_hessian_update(
 
 /// Inverse SR1: `H += u u^T / (u·y)`, `u = s - Hy` (Nocedal-Wright 6.25).
 pub(crate) fn sr1_inverse_update(h: &mut Array2<f64>, s: &Array1<f64>, y: &Array1<f64>) {
-    let hy = h.dot(y);
+    let hy = h.dot2(y);
     let u = s - &hy;
-    let uy = u.dot(y);
+    let uy = u.dot2(y);
     let un = l2(&u);
     let yn = l2(y);
     if uy.abs() < SR1_DENOMINATOR_SKIP * un * yn || uy.abs() <= CURVATURE {

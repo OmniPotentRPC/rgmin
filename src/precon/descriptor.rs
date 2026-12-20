@@ -22,11 +22,12 @@
 //! exponential metrics ([`super::Exp`]), SOAP and ACE pullbacks capture
 //! many-body angular stiffness directly and support periodic cells natively.
 
+use crate::vecops::{Dot2, dot_slice as dot2};
 use std::sync::Arc;
 
 use ndarray::{Array1, Array2, ArrayView1};
 use rgdesc_core::{CellSpec, Descriptor, SystemView, median_nearest_neighbor_distance};
-use rgsafemath_core::{Sum2, dot2};
+use rgsafemath_core::Sum2;
 
 use super::geom::require_atoms;
 use super::{
@@ -358,8 +359,8 @@ impl DescriptorPrecon {
         for i in 0..k {
             g_minus_i[(i, i)] -= 1.0;
         }
-        let z_delta = hp.z_mat.dot(&g_minus_i);
-        let mut p_dense = z_delta.dot(&hp.z_mat.t());
+        let z_delta = hp.z_mat.dot2(&g_minus_i);
+        let mut p_dense = z_delta.dot2(&hp.z_mat.t());
         for i in 0..n_dof {
             p_dense[(i, i)] += 1.0;
             for j in (i + 1)..n_dof {

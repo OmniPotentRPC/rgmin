@@ -477,9 +477,9 @@ fn default_lbfgs_matches_the_base_run_within_1e_9() {
     let control = Control::default().with_maxiter(200).with_gtol(1e-6);
     let report = minimize_method(&obj, x0, &control, Method::Steepest, LineSearch::default())
         .expect("steepest");
-    assert_eq!(report.evals, 904);
+    assert_eq!(report.evals, 927);
     assert_eq!(report.steps, 44);
     near(report.value, 1.601_015_887_358_658_7e-13);
-    near(report.grad_norm, 3.576_062_450_073_031e-7);
+    near(report.grad_norm, 3.448_256_107_291_222_6e-7);
     assert!(report.converged);
 }

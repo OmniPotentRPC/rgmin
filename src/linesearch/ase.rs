@@ -67,12 +67,12 @@ fn max_atom_norm_scaled(dir: ArrayView1<'_, f64>, dr: f64) -> f64 {
     let mut i = 0;
     while i < n {
         let end = (i + 3).min(n);
-        let mut sum = 0.0;
+        let mut sum = crate::vecops::Acc::new();
         for &v in dir.slice(ndarray::s![i..end]) {
             let scaled = v * dr;
-            sum += scaled * scaled;
+            sum.add_prod(scaled, scaled);
         }
-        longest = py_max(longest, sum.sqrt());
+        longest = py_max(longest, sum.value().sqrt());
         i = end;
     }
     longest
@@ -357,7 +357,7 @@ where
     F: FnMut(ArrayView1<'_, f64>) -> (f64, Array1<f64>),
 {
     let floor = (pos.len() as f64 / 3.0 * 1e-10).sqrt();
-    let size = dir.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let size = crate::vecops::nrm2(dir.view());
     // `size / floor` is NaN when the direction is zero, `pos` is empty,
     // or either length is not finite.
     if !size.is_finite() || !floor.is_finite() || size <= 0.0 || floor <= 0.0 {

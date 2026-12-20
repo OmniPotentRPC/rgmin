@@ -69,7 +69,9 @@ impl Tangent<'_> {
                 let next: Vec<f64> = (0..b)
                     .map(|r| {
                         let row = &plan.s[r * b..(r + 1) * b];
-                        let s: f64 = (0..b).filter(|&c| c != r).map(|c| row[c] * term[c]).sum();
+                        let s = crate::vecops::dot_iter(
+                            (0..b).filter(|&c| c != r).map(|c| (row[c], term[c])),
+                        );
                         -s
                     })
                     .collect();

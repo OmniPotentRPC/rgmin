@@ -17,6 +17,7 @@
 //! J. Chem. Phys. 147, 152720 (2017),
 //! <https://doi.org/10.1063/1.4986787>.
 
+use crate::vecops::Dot2;
 use eindir_core::{DifferentiableObjective, Objective};
 use ndarray::{Array1, Array2, ArrayView1};
 
@@ -403,11 +404,12 @@ impl SquaredExponentialKernel {
     #[must_use]
     pub fn value(&self, x1: ArrayView1<'_, f64>, x2: ArrayView1<'_, f64>) -> f64 {
         let inv_l2 = 1.0 / (self.scale * self.scale);
-        let mut r2 = 0.0;
+        let mut r2 = crate::vecops::Acc::new();
         for (a, b) in x1.iter().zip(x2.iter()) {
             let d = a - b;
-            r2 += d * d;
+            r2.add_prod(d, d);
         }
+        let mut r2 = r2.value();
         r2 *= inv_l2;
         self.weight * self.weight * portable_exp(-0.5 * r2)
     }
@@ -419,11 +421,12 @@ impl SquaredExponentialKernel {
         let dim = x1.len();
         let d1 = dim + 1;
         let inv_l2 = 1.0 / (self.scale * self.scale);
-        let mut r2 = 0.0;
+        let mut r2 = crate::vecops::Acc::new();
         for i in 0..dim {
             let d = x1[i] - x2[i];
-            r2 += d * d;
+            r2.add_prod(d, d);
         }
+        let mut r2 = r2.value();
         r2 *= inv_l2;
         let k = self.weight * self.weight * portable_exp(-0.5 * r2);
 
@@ -461,11 +464,12 @@ impl SquaredExponentialKernel {
         let inv_l = 1.0 / self.scale;
         let inv_l2 = inv_l * inv_l;
         let inv_l3 = inv_l2 * inv_l;
-        let mut r2 = 0.0;
+        let mut r2 = crate::vecops::Acc::new();
         for i in 0..dim {
             let d = x1[i] - x2[i];
-            r2 += d * d;
+            r2.add_prod(d, d);
         }
+        let mut r2 = r2.value();
         r2 *= inv_l2;
         let k = self.weight * self.weight * portable_exp(-0.5 * r2);
         let one_minus_half_r2 = 1.0 - 0.5 * r2;
@@ -516,11 +520,12 @@ impl SquaredExponentialKernel {
             for j in (i + 1)..n {
                 let xj = xs[j].view();
                 let col_j = j * d1;
-                let mut r2 = 0.0;
+                let mut r2 = crate::vecops::Acc::new();
                 for a in 0..dim {
                     let d = xi[a] - xj[a];
-                    r2 += d * d;
+                    r2.add_prod(d, d);
                 }
+                let mut r2 = r2.value();
                 r2 *= inv_l2;
                 let k = w2 * portable_exp(-0.5 * r2);
 
@@ -571,11 +576,12 @@ impl SquaredExponentialKernel {
             for j in (i + 1)..n {
                 let xj = xs[j].view();
                 let col_j = j * d1;
-                let mut r2 = 0.0;
+                let mut r2 = crate::vecops::Acc::new();
                 for a in 0..dim {
                     let d = xi[a] - xj[a];
-                    r2 += d * d;
+                    r2.add_prod(d, d);
                 }
+                let mut r2 = r2.value();
                 r2 *= inv_l2;
                 let dk = two_w * portable_exp(-0.5 * r2);
 
@@ -628,11 +634,12 @@ impl SquaredExponentialKernel {
             for j in (i + 1)..n {
                 let xj = xs[j].view();
                 let col_j = j * d1;
-                let mut r2 = 0.0;
+                let mut r2 = crate::vecops::Acc::new();
                 for a in 0..dim {
                     let d = xi[a] - xj[a];
-                    r2 += d * d;
+                    r2.add_prod(d, d);
                 }
+                let mut r2 = r2.value();
                 r2 *= inv_l2;
                 let k = w2 * portable_exp(-0.5 * r2);
                 let one_minus_half_r2 = 1.0 - 0.5 * r2;
@@ -679,11 +686,11 @@ pub(crate) fn cholesky_lower(a: &[f64], m: usize) -> Result<Vec<f64>> {
         let row_i = i * m;
         for j in 0..i {
             let row_j = j * m;
-            let mut sum = a[row_i + j];
+            let mut sum = crate::vecops::Acc::from_value(a[row_i + j]);
             for k in 0..j {
-                sum -= l[row_i + k] * l[row_j + k];
+                sum.sub_prod(l[row_i + k], l[row_j + k]);
             }
-            let val = sum / l[row_j + j];
+            let val = sum.value() / l[row_j + j];
             if !val.is_finite() {
                 return Err(Error::GpMin {
                     what: "kernel matrix is not positive definite after configured noise",
@@ -691,17 +698,17 @@ pub(crate) fn cholesky_lower(a: &[f64], m: usize) -> Result<Vec<f64>> {
             }
             l[row_i + j] = val;
         }
-        let mut diag = a[row_i + i];
+        let mut diag = crate::vecops::Acc::from_value(a[row_i + i]);
         for k in 0..i {
             let v = l[row_i + k];
-            diag -= v * v;
+            diag.sub_prod(v, v);
         }
-        if !(diag.is_finite() && diag > 0.0) {
+        if !(diag.value().is_finite() && diag.value() > 0.0) {
             return Err(Error::GpMin {
                 what: "kernel matrix is not positive definite after configured noise",
             });
         }
-        l[row_i + i] = diag.sqrt();
+        l[row_i + i] = diag.value().sqrt();
     }
     Ok(l)
 }
@@ -717,11 +724,11 @@ pub(crate) fn cholesky_solve_in_place(l: &[f64], m: usize, b: &mut [f64]) -> Res
     // Forward substitution: L z = b
     for i in 0..m {
         let row_i = i * m;
-        let mut sum = b[i];
+        let mut sum = crate::vecops::Acc::from_value(b[i]);
         for k in 0..i {
-            sum -= l[row_i + k] * b[k];
+            sum.sub_prod(l[row_i + k], b[k]);
         }
-        let val = sum / l[row_i + i];
+        let val = sum.value() / l[row_i + i];
         if !val.is_finite() {
             return Err(Error::GpMin {
                 what: "non-finite result during Cholesky forward substitution",
@@ -731,11 +738,11 @@ pub(crate) fn cholesky_solve_in_place(l: &[f64], m: usize, b: &mut [f64]) -> Res
     }
     // Backward substitution: L^T x = z
     for i in (0..m).rev() {
-        let mut sum = b[i];
+        let mut sum = crate::vecops::Acc::from_value(b[i]);
         for k in (i + 1)..m {
-            sum -= l[k * m + i] * b[k];
+            sum.sub_prod(l[k * m + i], b[k]);
         }
-        let val = sum / l[i * m + i];
+        let val = sum.value() / l[i * m + i];
         if !val.is_finite() {
             return Err(Error::GpMin {
                 what: "non-finite result during Cholesky backward substitution",
@@ -761,11 +768,11 @@ fn cholesky_inverse(l: &[f64], m: usize) -> Result<Vec<f64>> {
         linv[j * m + j] = diag;
         for i in (j + 1)..m {
             let row_i = i * m;
-            let mut sum = 0.0;
+            let mut sum = crate::vecops::Acc::new();
             for k in j..i {
-                sum += l[row_i + k] * linv[k * m + j];
+                sum.add_prod(l[row_i + k], linv[k * m + j]);
             }
-            let val = -sum / l[row_i + i];
+            let val = -sum.value() / l[row_i + i];
             if !val.is_finite() {
                 return Err(Error::GpMin {
                     what: "non-finite entry during Cholesky inversion",
@@ -778,12 +785,12 @@ fn cholesky_inverse(l: &[f64], m: usize) -> Result<Vec<f64>> {
     let mut inv = vec![0.0; m * m];
     for i in 0..m {
         for j in i..m {
-            let mut sum = 0.0;
+            let mut sum = crate::vecops::Acc::new();
             for k in j..m {
-                sum += linv[k * m + i] * linv[k * m + j];
+                sum.add_prod(linv[k * m + i], linv[k * m + j]);
             }
-            inv[i * m + j] = sum;
-            inv[j * m + i] = sum;
+            inv[i * m + j] = sum.value();
+            inv[j * m + i] = sum.value();
         }
     }
     Ok(inv)
@@ -932,7 +939,7 @@ impl GaussianProcess {
                 best
             }
             PriorStrategy::Average => {
-                let sum: f64 = self.energies.iter().copied().sum();
+                let sum = crate::vecops::sum_iter(self.energies.iter().copied());
                 sum / (self.energies.len() as f64)
             }
         };
@@ -1005,7 +1012,7 @@ impl GaussianProcess {
 
         let mut energy_acc = rgsafemath_core::Neumaier::new();
         energy_acc.add(self.prior_value);
-        let mut abs_sum = self.prior_value.abs();
+        let mut abs_sum = crate::vecops::Acc::from_value(self.prior_value.abs());
         let mut grad: Array1<f64> = Array1::zeros(self.dim);
 
         for (j, xj) in self.xs.iter().enumerate() {
@@ -1013,20 +1020,20 @@ impl GaussianProcess {
             let alpha_e = self.alpha[base];
             let alpha_g = &self.alpha[(base + 1)..(base + d1)];
 
-            let mut r2 = 0.0;
-            let mut q = 0.0;
+            let mut r2 = crate::vecops::Acc::new();
+            let mut q = crate::vecops::Acc::new();
             for a in 0..self.dim {
                 let d = x[a] - xj[a];
                 let u = d * inv_l2;
-                r2 += d * u;
-                q += u * alpha_g[a];
+                r2.add_prod(d, u);
+                q.add_prod(u, alpha_g[a]);
             }
-            let k = w2 * portable_exp(-0.5 * r2);
-            let combined = alpha_e + q;
+            let k = w2 * portable_exp(-0.5 * r2.value());
+            let combined = alpha_e + q.value();
             let term = k * combined;
             // Neumaier compensated summation for energy via rgsafemath-core.
             energy_acc.add(term);
-            abs_sum += term.abs();
+            abs_sum.add(term.abs());
 
             let k_inv_l2 = k * inv_l2;
             let k_comb_inv_l2 = k * combined * inv_l2;
@@ -1041,7 +1048,7 @@ impl GaussianProcess {
                 what: "non-finite GP posterior prediction",
             });
         }
-        let roundoff = 8.0 * f64::EPSILON * (1.0 + abs_sum);
+        let roundoff = 8.0 * f64::EPSILON * (1.0 + abs_sum.value());
         Ok((energy, grad, roundoff))
     }
 
@@ -1075,16 +1082,17 @@ impl GaussianProcess {
         let mut alpha = residual.clone();
         cholesky_solve_in_place(&l, m, &mut alpha)?;
 
-        let mut quad = 0.0;
+        let mut quad = crate::vecops::Acc::new();
         for i in 0..m {
-            quad += residual[i] * alpha[i];
+            quad.add_prod(residual[i], alpha[i]);
         }
-        let mut log_det_half = 0.0;
+        let mut log_det_half = crate::vecops::Acc::new();
         for i in 0..m {
-            log_det_half += l[i * m + i].ln();
+            log_det_half.add(l[i * m + i].ln());
         }
-        let log_p =
-            -0.5 * quad - log_det_half - 0.5 * (m as f64) * (2.0 * std::f64::consts::PI).ln();
+        let log_p = -0.5 * quad.value()
+            - log_det_half.value()
+            - 0.5 * (m as f64) * (2.0 * std::f64::consts::PI).ln();
 
         let cinv = cholesky_inverse(&l, m)?;
         let dc_dw = kernel.assemble_d_weight_flat(&self.xs, self.dim);
@@ -1240,18 +1248,18 @@ impl GaussianProcess {
 }
 
 fn marginal_grad_component(alpha: &[f64], cinv: &[f64], d_cov: &[f64], m: usize) -> f64 {
-    let mut quad = 0.0;
-    let mut trace = 0.0;
+    let mut quad = crate::vecops::Acc::new();
+    let mut trace = crate::vecops::Acc::new();
     for i in 0..m {
         let row = i * m;
         let ai = alpha[i];
         for j in 0..m {
             let g_ij = d_cov[row + j];
-            quad += ai * g_ij * alpha[j];
-            trace += cinv[row + j] * g_ij;
+            quad.add_prod(ai * g_ij, alpha[j]);
+            trace.add_prod(cinv[row + j], g_ij);
         }
     }
-    0.5 * (quad - trace)
+    0.5 * (quad.value() - trace.value())
 }
 
 fn project_box(val: f64, lo: f64, hi: f64) -> f64 {
@@ -1292,14 +1300,15 @@ fn points_match(a: &Array1<f64>, b: &Array1<f64>) -> bool {
         return false;
     }
     let tol = 4.0 * f64::EPSILON;
-    let mut diff2 = 0.0;
-    let mut ref2 = 0.0;
+    let mut diff2 = crate::vecops::Acc::new();
+    let mut ref2 = crate::vecops::Acc::new();
     for (x, y) in a.iter().zip(b.iter()) {
         let d = x - y;
-        diff2 += d * d;
-        ref2 += x * x + y * y;
+        diff2.add_prod(d, d);
+        ref2.add_prod(*x, *x);
+        ref2.add_prod(*y, *y);
     }
-    diff2.sqrt() <= tol * (1.0 + ref2.sqrt())
+    diff2.value().sqrt() <= tol * (1.0 + ref2.value().sqrt())
 }
 
 struct SurrogatePoint {
@@ -1327,7 +1336,7 @@ fn surrogate_wolfe_search(
 ) -> Result<Option<SurrogatePoint>> {
     let c1 = 1.0 / 10_000.0;
     let c2 = 0.9;
-    let dphi0 = g0.dot(dir);
+    let dphi0 = g0.dot2(dir);
     if !(dphi0.is_finite() && dphi0 < 0.0) {
         return Ok(None);
     }
@@ -1342,7 +1351,7 @@ fn surrogate_wolfe_search(
     for iter in 0..max_trials {
         let x_try = x0 + &(dir * alpha);
         let (f_try, g_try, e_err_try) = gp.predict_with_roundoff(x_try.view())?;
-        let dphi_try = g_try.dot(dir);
+        let dphi_try = g_try.dot2(dir);
         let roundoff = e_err0.max(e_err_try);
 
         if f_try <= f0 + roundoff && dphi_try > dphi0 {
@@ -1436,7 +1445,7 @@ fn surrogate_zoom(
         let a_j = cubic_or_bisect(a_lo, f_lo, dphi_lo, a_hi, f_hi, dphi_hi);
         let x_j = x0 + &(dir * a_j);
         let (f_j, g_j, e_err_j) = gp.predict_with_roundoff(x_j.view())?;
-        let dphi_j = g_j.dot(dir);
+        let dphi_j = g_j.dot2(dir);
         let roundoff = e_err0.max(e_err_j);
 
         if f_j <= f0 + roundoff && dphi_j > dphi0 {
@@ -1561,7 +1570,7 @@ fn relax_surrogate(
             -&g
         } else {
             let candidate = pairs.direction(g.view(), LbfgsH0::Scale(last_gamma))?;
-            let slope = g.dot(&candidate);
+            let slope = g.dot2(&candidate);
             if slope.is_finite() && slope < 0.0 {
                 candidate
             } else {
@@ -1613,8 +1622,8 @@ fn relax_surrogate(
 
         let s = &x_next - &x;
         let y = &g_next - &g;
-        let sy = s.dot(&y);
-        let yy = y.dot(&y);
+        let sy = s.dot2(&y);
+        let yy = y.dot2(&y);
         let s_norm = l2(&s);
         let y_norm = l2(&y);
         if sy.is_finite() && yy.is_finite() && yy > 0.0 && sy > curv_floor * s_norm * y_norm {

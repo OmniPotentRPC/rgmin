@@ -12,6 +12,7 @@
 //! Nocedal and Wright, *Numerical Optimization*,
 //! <https://doi.org/10.1007/978-0-387-40065-5>.
 
+use crate::vecops::Dot2;
 use eindir_core::{DifferentiableObjective, Objective};
 use ndarray::{Array1, Array2, ArrayView1};
 
@@ -131,11 +132,11 @@ where
 /// first-order evaluation of `V` at `x`.
 pub fn backward_error_floor(value: f64, x: ArrayView1<f64>) -> f64 {
     let eps = f64::EPSILON;
-    let mut sum_abs = 0.0;
+    let mut sum_abs = crate::vecops::Acc::new();
     for component in x {
-        sum_abs += component.abs();
+        sum_abs.add(component.abs());
     }
-    (x.len() as f64) * eps * (1.0 + value.abs() + sum_abs)
+    (x.len() as f64) * eps * (1.0 + value.abs() + sum_abs.value())
 }
 
 /// Whether `p` is a backward-error Newton step at `(value, x)`.
@@ -158,7 +159,7 @@ pub fn newton_decrement_acceptable(
     if !roundoff_step(value, x, grad, step) {
         return false;
     }
-    let gradient_norm = grad.dot(&grad).sqrt();
+    let gradient_norm = grad.dot2(&grad).sqrt();
     at_most(gradient_norm, backward_error_floor(value, x))
 }
 
@@ -173,7 +174,7 @@ fn roundoff_step(
         return false;
     }
     let eps = f64::EPSILON;
-    let decrement = grad.dot(&step).abs() / 2.0;
+    let decrement = grad.dot2(&step).abs() / 2.0;
     if !at_most(decrement, eps * (1.0 + value.abs())) {
         return false;
     }
@@ -456,33 +457,33 @@ fn ldlt_solve(a: &Array2<f64>, b: &Array1<f64>, allow_indefinite: bool) -> Optio
     let mut l = Array2::<f64>::zeros((n, n));
     let mut d = Array1::<f64>::zeros(n);
     for j in 0..n {
-        let mut dj = a[(j, j)];
+        let mut dj = crate::vecops::Acc::from_value(a[(j, j)]);
         for k in 0..j {
-            dj -= l[(j, k)] * l[(j, k)] * d[k];
+            dj.sub_prod(l[(j, k)] * l[(j, k)], d[k]);
         }
-        if dj.abs() < LDLT_PIVOT {
+        if dj.value().abs() < LDLT_PIVOT {
             return None;
         }
-        if !allow_indefinite && dj <= 0.0 {
+        if !allow_indefinite && dj.value() <= 0.0 {
             return None;
         }
-        d[j] = dj;
+        d[j] = dj.value();
         l[(j, j)] = 1.0;
         for i in (j + 1)..n {
-            let mut lij = a[(i, j)];
+            let mut lij = crate::vecops::Acc::from_value(a[(i, j)]);
             for k in 0..j {
-                lij -= l[(i, k)] * l[(j, k)] * d[k];
+                lij.sub_prod(l[(i, k)] * l[(j, k)], d[k]);
             }
-            l[(i, j)] = lij / dj;
+            l[(i, j)] = lij.value() / dj.value();
         }
     }
     let mut y = Array1::<f64>::zeros(n);
     for i in 0..n {
-        let mut s = b[i];
+        let mut s = crate::vecops::Acc::from_value(b[i]);
         for k in 0..i {
-            s -= l[(i, k)] * y[k];
+            s.sub_prod(l[(i, k)], y[k]);
         }
-        y[i] = s;
+        y[i] = s.value();
     }
     let mut z = Array1::<f64>::zeros(n);
     for i in 0..n {
@@ -490,11 +491,11 @@ fn ldlt_solve(a: &Array2<f64>, b: &Array1<f64>, allow_indefinite: bool) -> Optio
     }
     let mut x = Array1::<f64>::zeros(n);
     for i in (0..n).rev() {
-        let mut s = z[i];
+        let mut s = crate::vecops::Acc::from_value(z[i]);
         for k in (i + 1)..n {
-            s -= l[(k, i)] * x[k];
+            s.sub_prod(l[(k, i)], x[k]);
         }
-        x[i] = s;
+        x[i] = s.value();
     }
     Some(x)
 }

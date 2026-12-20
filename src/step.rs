@@ -145,12 +145,12 @@ pub(crate) fn scale_step(origin: &Array1<f64>, trial: &mut Array1<f64>, cap: f64
     if !binding(cap) {
         return;
     }
-    let mut n2 = 0.0;
+    let mut n2 = crate::vecops::Acc::new();
     for i in 0..trial.len() {
         let d = trial[i] - origin[i];
-        n2 += d * d;
+        n2.add_prod(d, d);
     }
-    let n = n2.sqrt();
+    let n = n2.value().sqrt();
     if n > cap && n > 0.0 {
         let s = cap / n;
         for i in 0..trial.len() {
@@ -172,20 +172,20 @@ pub(crate) fn scale_step_atom(origin: &Array1<f64>, trial: &mut Array1<f64>, cap
         let dx = trial[i] - origin[i];
         let dy = trial[i + 1] - origin[i + 1];
         let dz = trial[i + 2] - origin[i + 2];
-        let r = (dx * dx + dy * dy + dz * dz).sqrt();
+        let r = crate::vecops::dot3(&[dx, dy, dz], &[dx, dy, dz]).sqrt();
         if r > max_atom {
             max_atom = r;
         }
         i += 3;
     }
     if i < n {
-        let mut r2 = 0.0;
+        let mut r2 = crate::vecops::Acc::new();
         while i < n {
             let d = trial[i] - origin[i];
-            r2 += d * d;
+            r2.add_prod(d, d);
             i += 1;
         }
-        max_atom = max_atom.max(r2.sqrt());
+        max_atom = max_atom.max(r2.value().sqrt());
     }
     if max_atom > cap && max_atom > 0.0 {
         let s = cap / max_atom;
@@ -268,17 +268,18 @@ pub(crate) fn max_atom_norm(v: ArrayView1<'_, f64>) -> f64 {
     let mut m: f64 = 0.0;
     let mut i = 0;
     while i + 3 <= n {
-        let r = (v[i] * v[i] + v[i + 1] * v[i + 1] + v[i + 2] * v[i + 2]).sqrt();
+        let a = [v[i], v[i + 1], v[i + 2]];
+        let r = crate::vecops::dot3(&a, &a).sqrt();
         m = m.max(r);
         i += 3;
     }
     if i < n {
-        let mut r2 = 0.0;
+        let mut r2 = crate::vecops::Acc::new();
         while i < n {
-            r2 += v[i] * v[i];
+            r2.add_prod(v[i], v[i]);
             i += 1;
         }
-        m = m.max(r2.sqrt());
+        m = m.max(r2.value().sqrt());
     }
     m
 }
@@ -295,20 +296,20 @@ pub(crate) fn max_atom_motion(origin: &Array1<f64>, trial: &Array1<f64>) -> f64 
         let dx = trial[i] - origin[i];
         let dy = trial[i + 1] - origin[i + 1];
         let dz = trial[i + 2] - origin[i + 2];
-        let r = (dx * dx + dy * dy + dz * dz).sqrt();
+        let r = crate::vecops::dot3(&[dx, dy, dz], &[dx, dy, dz]).sqrt();
         if r > max_atom {
             max_atom = r;
         }
         i += 3;
     }
     if i < n {
-        let mut r2 = 0.0;
+        let mut r2 = crate::vecops::Acc::new();
         while i < n {
             let d = trial[i] - origin[i];
-            r2 += d * d;
+            r2.add_prod(d, d);
             i += 1;
         }
-        max_atom = max_atom.max(r2.sqrt());
+        max_atom = max_atom.max(r2.value().sqrt());
     }
     max_atom
 }

@@ -2183,11 +2183,11 @@ fn jacobi_eigen(a: &mut [Vec<f64>]) -> (Vec<f64>, Vec<Vec<f64>>) {
         row[i] = 1.0;
     }
     for _ in 0..64 {
-        let mut off = 0.0;
+        let mut off = crate::vecops::Acc::new();
         for i in 0..n {
             for j in (i + 1)..n {
                 let aij = a[i][j];
-                off += aij * aij;
+                off.add_prod(aij, aij);
                 if aij.abs() <= 1e-15 {
                     continue;
                 }
@@ -2221,7 +2221,7 @@ fn jacobi_eigen(a: &mut [Vec<f64>]) -> (Vec<f64>, Vec<Vec<f64>>) {
                 }
             }
         }
-        if off.sqrt() <= 1e-14 {
+        if off.value().sqrt() <= 1e-14 {
             break;
         }
     }

@@ -350,7 +350,7 @@ impl Path for Line<'_> {
         Some(axpy(self.pos, t, self.dir))
     }
     fn slope(&mut self, _t: f64, _at: ArrayView1<'_, f64>, g: ArrayView1<'_, f64>) -> f64 {
-        g.iter().zip(self.dir.iter()).map(|(g, d)| g * d).sum()
+        crate::vecops::dot_prefix(g, self.dir.view())
     }
 }
 

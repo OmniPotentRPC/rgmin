@@ -16,6 +16,7 @@
 //! [`crate::Solver::try_step_hvp`] returns the first error as
 //! [`crate::Error::Host`] and evaluates nothing after it.
 
+use crate::vecops::Dot2;
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -437,10 +438,10 @@ impl NystromPrecond {
             let hcol = product(x, col.view())?;
             y.column_mut(j).assign(&hcol);
         }
-        let ynorm = y.iter().map(|v| v * v).sum::<f64>().sqrt();
+        let ynorm = crate::vecops::dot_iter(y.iter().map(|&v| (v, v))).sqrt();
         let nu = 1e-12 * ynorm.max(1.0);
         let ynu = &y + &(nu * &omega);
-        let mut m = omega.t().dot(&ynu);
+        let mut m = omega.t().dot2(&ynu);
         for i in 0..k {
             for j in (i + 1)..k {
                 let s = 0.5 * (m[(i, j)] + m[(j, i)]);
@@ -463,12 +464,12 @@ impl NystromPrecond {
         let mut b = Array2::<f64>::zeros((n, kept.len()));
         for (bj, &i) in kept.iter().enumerate() {
             let scale = 1.0 / svals[i].sqrt();
-            let col = ynu.dot(&v.column(i).to_owned()) * scale;
+            let col = ynu.dot2(&v.column(i).to_owned()) * scale;
             b.column_mut(bj).assign(&col);
         }
         // Thin eigenfactorization of B B^T through the small Gram
         // matrix: B^T B = W S^2 W^T gives U = B W S^{-1}.
-        let g = b.t().dot(&b);
+        let g = b.t().dot2(&b);
         let (s2, w) = sym_eig_jacobi(g);
         let s2floor = 1e-14 * s2.iter().cloned().fold(0.0, f64::max).max(1.0);
         let idx: Vec<usize> = (0..s2.len()).filter(|&i| s2[i] > s2floor).collect();
@@ -476,7 +477,7 @@ impl NystromPrecond {
         let mut lam = Array1::<f64>::zeros(idx.len());
         for (uj, &i) in idx.iter().enumerate() {
             let sig = s2[i].sqrt();
-            let col = b.dot(&w.column(i).to_owned()) / sig;
+            let col = b.dot2(&w.column(i).to_owned()) / sig;
             u.column_mut(uj).assign(&col);
             lam[uj] = (s2[i] - nu).max(0.0);
         }
@@ -502,14 +503,14 @@ impl Preconditioner for NystromPrecond {
         }
         // P^{-1} r = r + U (diag(mu / (lam + mu)) - I) U^T r, scaled
         // so the unsketched complement passes through unchanged.
-        let t = self.u.t().dot(&r);
+        let t = self.u.t().dot2(&r);
         let adj = Array1::from_iter(
             t.iter()
                 .zip(self.lam.iter())
                 .map(|(ti, li)| ti * (self.mu / (li + self.mu) - 1.0)),
         );
         let mut z = r.to_owned();
-        z += &self.u.dot(&adj);
+        z += &self.u.dot2(&adj);
         z
     }
 }
@@ -557,14 +558,14 @@ pub(crate) fn sym_eig_jacobi(mut a: Array2<f64>) -> (Array1<f64>, Array2<f64>) {
     let k = a.nrows();
     let mut v = Array2::<f64>::eye(k);
     for _ in 0..64 {
-        let mut off = 0.0;
+        let mut off = crate::vecops::Acc::new();
         for p in 0..k {
             for q in (p + 1)..k {
-                off += a[(p, q)] * a[(p, q)];
+                off.add_prod(a[(p, q)], a[(p, q)]);
             }
         }
         let scale = a.diag().iter().map(|d| d.abs()).fold(1.0, f64::max);
-        if off.sqrt() <= 1e-15 * scale {
+        if off.value().sqrt() <= 1e-15 * scale {
             break;
         }
         for p in 0..k {

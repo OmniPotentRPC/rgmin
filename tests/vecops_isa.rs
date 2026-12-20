@@ -1,12 +1,13 @@
-//! Bit identity of the W = 8 vector kernels against ndarray.
+//! Bit identity of the W = 8 vector kernels across clones.
 //!
-//! The golden file is the SHA-256 of the portable `mul_add` path.
-//! Every clone this CPU can run has to reproduce it, including `par`
-//! at 1, 2, 3, and 8 threads on a forced path. Auto with `par` keeps
-//! axpy and scale on that hash. Long auto reductions are contiguous
-//! chunks of 4096, identical at every thread count. A clone this CPU
-//! cannot run is reported as not exercised. `dot` and `axpy` are fused,
-//! so they are not the ndarray product.
+//! The golden file is the SHA-256 of the portable path. `dot`, `sum`
+//! and `nrm2` are compensated: eight two-word partials, a fixed pair
+//! tree, then the tail. Every clone this CPU can run has to reproduce
+//! the hash, including `par` at 1, 2, 3, and 8 threads on a forced
+//! path. Auto with `par` keeps axpy and scale on that hash. Long auto
+//! reductions are contiguous chunks of 4096 merged in index order,
+//! identical at every thread count. A clone this CPU cannot run is
+//! reported as not exercised.
 
 use ndarray::Array1;
 use rgmin::vecops::{
@@ -153,33 +154,103 @@ fn bits(a: f64, b: f64) -> bool {
     a.to_bits() == b.to_bits()
 }
 
-/// Eight partials, each a `mul_add`, then the same pair tree as `dot`.
-fn portable_dot(xs: &[f64], ys: &[f64]) -> f64 {
+fn two_sum(a: f64, b: f64) -> (f64, f64) {
+    let s = a + b;
+    let z = s - a;
+    (s, (a - (s - z)) + (b - z))
+}
+
+/// `(hi, lo)` merged with another pair, the errors kept in `lo`.
+fn merge(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+    let (s, e) = two_sum(a.0, b.0);
+    (s, a.1 + (e + b.1))
+}
+
+/// Eight two-word partials, the pair tree of `dot`, then the tail.
+/// Each product enters as its rounded value plus its exact error.
+fn portable_dot_parts(xs: &[f64], ys: &[f64]) -> (f64, f64) {
     let n = xs.len();
+    let mut hi = [0.0_f64; 8];
+    let mut lo = [0.0_f64; 8];
     let mut i = 0;
-    let mut sum = 0.0;
-    let (mut p0, mut p1, mut p2, mut p3, mut p4, mut p5, mut p6, mut p7) =
-        (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     while i + 8 <= n {
-        p0 = xs[i].mul_add(ys[i], p0);
-        p1 = xs[i + 1].mul_add(ys[i + 1], p1);
-        p2 = xs[i + 2].mul_add(ys[i + 2], p2);
-        p3 = xs[i + 3].mul_add(ys[i + 3], p3);
-        p4 = xs[i + 4].mul_add(ys[i + 4], p4);
-        p5 = xs[i + 5].mul_add(ys[i + 5], p5);
-        p6 = xs[i + 6].mul_add(ys[i + 6], p6);
-        p7 = xs[i + 7].mul_add(ys[i + 7], p7);
+        for l in 0..8 {
+            let p = xs[i + l] * ys[i + l];
+            let r = xs[i + l].mul_add(ys[i + l], -p);
+            let (s, q) = two_sum(hi[l], p);
+            hi[l] = s;
+            lo[l] += q + r;
+        }
         i += 8;
     }
-    sum += p0 + p4;
-    sum += p1 + p5;
-    sum += p2 + p6;
-    sum += p3 + p7;
+    let mut acc = (0.0, 0.0);
+    for l in 0..4 {
+        acc = merge(acc, merge((hi[l], lo[l]), (hi[l + 4], lo[l + 4])));
+    }
     while i < n {
-        sum = xs[i].mul_add(ys[i], sum);
+        let p = xs[i] * ys[i];
+        let r = xs[i].mul_add(ys[i], -p);
+        let (s, q) = two_sum(acc.0, p);
+        acc = (s, acc.1 + (q + r));
         i += 1;
     }
-    sum
+    acc
+}
+
+/// The same tree over the terms themselves.
+fn portable_sum_parts(xs: &[f64]) -> (f64, f64) {
+    let n = xs.len();
+    let mut hi = [0.0_f64; 8];
+    let mut lo = [0.0_f64; 8];
+    let mut i = 0;
+    while i + 8 <= n {
+        for l in 0..8 {
+            let (s, q) = two_sum(hi[l], xs[i + l]);
+            hi[l] = s;
+            lo[l] += q;
+        }
+        i += 8;
+    }
+    let mut acc = (0.0, 0.0);
+    for l in 0..4 {
+        acc = merge(acc, merge((hi[l], lo[l]), (hi[l + 4], lo[l + 4])));
+    }
+    while i < n {
+        let (s, q) = two_sum(acc.0, xs[i]);
+        acc = (s, acc.1 + q);
+        i += 1;
+    }
+    acc
+}
+
+/// The two words added, or the plain left fold when they are NaN.
+fn settle(parts: (f64, f64), plain: impl FnOnce() -> f64) -> f64 {
+    let value = parts.0 + parts.1;
+    if value.is_nan() { plain() } else { value }
+}
+
+fn plain_dot(xs: &[f64], ys: &[f64]) -> f64 {
+    let mut acc = 0.0;
+    for (x, y) in xs.iter().zip(ys) {
+        acc += x * y;
+    }
+    acc
+}
+
+fn plain_sum(xs: &[f64]) -> f64 {
+    let mut acc = 0.0;
+    for x in xs {
+        acc += x;
+    }
+    acc
+}
+
+fn portable_dot(xs: &[f64], ys: &[f64]) -> f64 {
+    settle(portable_dot_parts(xs, ys), || plain_dot(xs, ys))
+}
+
+fn portable_sum(xs: &[f64]) -> f64 {
+    settle(portable_sum_parts(xs), || plain_sum(xs))
 }
 
 fn portable_axpy(a: f64, xs: &[f64], ys: &mut [f64]) {
@@ -208,10 +279,10 @@ fn assert_matches_reference() {
             expect.to_bits()
         );
         let got = sum(x.view());
-        let expect = x.sum();
+        let expect = portable_sum(x.as_slice().unwrap());
         assert!(
             bits(got, expect),
-            "sum n={n} got {got:?} ({:#x}) ndarray {expect:?} ({:#x})",
+            "sum n={n} got {got:?} ({:#x}) portable {expect:?} ({:#x})",
             got.to_bits(),
             expect.to_bits()
         );
@@ -404,35 +475,33 @@ fn par_matches_scalar_at_one_two_three_and_eight_threads() {
 
 #[cfg(feature = "par")]
 fn chunk_dot(x: &Array1<f64>, y: &Array1<f64>) -> f64 {
-    use ndarray::ArrayView1;
     let xs = x.as_slice().unwrap();
     let ys = y.as_slice().unwrap();
-    let mut acc = 0.0;
+    let mut acc = (0.0, 0.0);
     let mut i = 0;
     while i < xs.len() {
         let j = (i + 4096).min(xs.len());
-        acc += dot(ArrayView1::from(&xs[i..j]), ArrayView1::from(&ys[i..j]));
+        acc = merge(acc, portable_dot_parts(&xs[i..j], &ys[i..j]));
         i = j;
     }
-    acc
+    settle(acc, || plain_dot(xs, ys))
 }
 
 #[cfg(feature = "par")]
 fn chunk_sum(x: &Array1<f64>) -> f64 {
-    use ndarray::ArrayView1;
     let xs = x.as_slice().unwrap();
-    let mut acc = 0.0;
+    let mut acc = (0.0, 0.0);
     let mut i = 0;
     while i < xs.len() {
         let j = (i + 4096).min(xs.len());
-        acc += sum(ArrayView1::from(&xs[i..j]));
+        acc = merge(acc, portable_sum_parts(&xs[i..j]));
         i = j;
     }
-    acc
+    settle(acc, || plain_sum(xs))
 }
 
 /// Long auto reductions are contiguous chunks of 4096, each folded by
-/// the active kernel, then added from the first chunk upward.
+/// the active kernel, then merged from the first chunk upward.
 #[cfg(feature = "par")]
 #[test]
 fn parallel_reductions_match_contiguous_chunks_at_every_thread_count() {
@@ -470,9 +539,9 @@ fn parallel_reductions_match_contiguous_chunks_at_every_thread_count() {
 }
 
 fn fma_probe() -> (Array1<f64>, Array1<f64>, f64, f64) {
-    // Index 0 fills partial p0. Index 8 is the tail, fused into that sum.
+    // Index 0 fills partial p0. Index 8 is the tail.
     // (1+eps)*(1-eps) rounds to 1, so a split product cancels the -1.
-    // One mul_add keeps the -eps^2 term.
+    // The exact product keeps the -eps^2 term, as one mul_add does.
     let eps = f64::EPSILON;
     let mut x = Array1::zeros(9);
     let mut y = Array1::zeros(9);
@@ -486,7 +555,7 @@ fn fma_probe() -> (Array1<f64>, Array1<f64>, f64, f64) {
 }
 
 #[test]
-fn a_strided_view_uses_the_same_mul_add_tree() {
+fn a_strided_view_uses_the_same_tree() {
     let _guard = Guard;
     clear_simd_path();
     let (x, y) = pair(32);
@@ -501,7 +570,7 @@ fn a_strided_view_uses_the_same_mul_add_tree() {
 }
 
 #[test]
-fn dot_fuses_the_product_that_a_split_multiply_would_round_away() {
+fn dot_keeps_the_product_that_a_split_multiply_would_round_away() {
     let _guard = Guard;
     let (x, y, split, fused) = fma_probe();
     assert_ne!(split.to_bits(), fused.to_bits());

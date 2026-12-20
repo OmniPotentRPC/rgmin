@@ -104,22 +104,23 @@ impl QuickMinState {
 }
 
 fn block_power(vel: &Array1<f64>, force: &Array1<f64>, start: usize, end: usize) -> f64 {
-    let mut power = 0.0;
+    let mut power = crate::vecops::Acc::new();
     for i in start..end {
-        power += vel[i] * force[i];
+        power.add_prod(vel[i], force[i]);
     }
-    power
+    power.value()
 }
 
 /// Replace `vel[start..end]` by its projection on `force` when that
 /// projection is non-negative, and by zero otherwise.
 fn project_range(vel: &mut Array1<f64>, force: &Array1<f64>, start: usize, end: usize) {
-    let mut power = 0.0;
-    let mut fn2 = 0.0;
+    let mut power = crate::vecops::Acc::new();
+    let mut fn2 = crate::vecops::Acc::new();
     for i in start..end {
-        power += vel[i] * force[i];
-        fn2 += force[i] * force[i];
+        power.add_prod(vel[i], force[i]);
+        fn2.add_prod(force[i], force[i]);
     }
+    let (power, fn2) = (power.value(), fn2.value());
     if !matches!(
         power.partial_cmp(&0.0),
         Some(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal)

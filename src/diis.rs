@@ -12,6 +12,7 @@
 //! J. Chem. Phys. 111, 10806 (1999),
 //! <https://doi.org/10.1063/1.480484>.
 
+use crate::vecops::Dot2;
 use ndarray::Array1;
 
 use crate::step::max_atom_norm;
@@ -79,7 +80,7 @@ pub fn pulay_coefficients(gs: &[Array1<f64>]) -> Option<Vec<f64>> {
     let mut rhs = vec![0.0; m];
     for i in 0..n {
         for j in 0..n {
-            a[i * m + j] = gs[i].dot(&gs[j]);
+            a[i * m + j] = gs[i].dot2(&gs[j]);
         }
         a[i * m + n] = 1.0;
         a[n * m + i] = 1.0;
@@ -178,15 +179,15 @@ fn solve_inplace(a: &mut [f64], b: &mut [f64], n: usize) -> bool {
         }
     }
     for k in (0..n).rev() {
-        let mut s = b[k];
+        let mut s = crate::vecops::Acc::from_value(b[k]);
         for j in (k + 1)..n {
-            s -= a[k * n + j] * b[j];
+            s.sub_prod(a[k * n + j], b[j]);
         }
         let diag = a[k * n + k];
         if diag.abs() < 1e-14 {
             return false;
         }
-        b[k] = s / diag;
+        b[k] = s.value() / diag;
     }
     true
 }

@@ -26,44 +26,23 @@
 //!   enclosures.
 
 use crate::error::{Error, Result};
+use crate::vecops::Acc;
 
 fn slq_err(what: &'static str) -> Error {
     Error::Slq { what }
 }
 
 fn dot_slice(a: &[f64], b: &[f64]) -> f64 {
-    let mut sum = 0.0;
-    for (x, y) in a.iter().zip(b.iter()) {
-        sum += x * y;
-    }
-    sum
+    let n = a.len().min(b.len());
+    crate::vecops::dot_slice(&a[..n], &b[..n])
 }
 
+/// Scaled Euclidean norm, NaN on any non-finite entry.
 fn norm2_slice(a: &[f64]) -> f64 {
-    let mut scale = 0.0_f64;
-    let mut ssq = 1.0_f64;
-    for &x in a {
-        let ax = x.abs();
-        if ax == 0.0 {
-            continue;
-        }
-        if !ax.is_finite() {
-            return f64::NAN;
-        }
-        if scale < ax {
-            let r = scale / ax;
-            ssq = 1.0 + ssq * r * r;
-            scale = ax;
-        } else {
-            let r = ax / scale;
-            ssq += r * r;
-        }
+    if a.iter().any(|x| !x.is_finite()) {
+        return f64::NAN;
     }
-    if scale == 0.0 {
-        0.0
-    } else {
-        scale * ssq.sqrt()
-    }
+    crate::vecops::nrm2_scaled(a)
 }
 
 fn all_finite(a: &[f64]) -> bool {
@@ -416,38 +395,37 @@ pub fn sym_eigh(a: &[f64], m: usize) -> Result<TridiagEigh> {
     for i in (1..m).rev() {
         let l = i - 1;
         let mut h = 0.0;
-        let mut scale = 0.0;
         if l > 0 {
-            for k in 0..=l {
-                scale += q[i * m + k].abs();
-            }
+            let scale = crate::vecops::sum_iter((0..=l).map(|k| q[i * m + k].abs()));
             if scale == 0.0 {
                 off[i] = q[i * m + l];
             } else {
+                let mut h_acc = Acc::new();
                 for k in 0..=l {
                     let v = q[i * m + k] / scale;
                     q[i * m + k] = v;
-                    h += v * v;
+                    h_acc.add_prod(v, v);
                 }
+                h = h_acc.value();
                 let f = q[i * m + l];
                 let g = if f >= 0.0 { -h.sqrt() } else { h.sqrt() };
                 off[i] = scale * g;
                 h -= f * g;
                 q[i * m + l] = f - g;
-                let mut f_acc = 0.0;
+                let mut f_acc = Acc::new();
                 for j in 0..=l {
                     q[j * m + i] = q[i * m + j] / h;
-                    let mut g_acc = 0.0;
+                    let mut g_acc = Acc::new();
                     for k in 0..=j {
-                        g_acc += q[j * m + k] * q[i * m + k];
+                        g_acc.add_prod(q[j * m + k], q[i * m + k]);
                     }
                     for k in (j + 1)..=l {
-                        g_acc += q[k * m + j] * q[i * m + k];
+                        g_acc.add_prod(q[k * m + j], q[i * m + k]);
                     }
-                    off[j] = g_acc / h;
-                    f_acc += off[j] * q[i * m + j];
+                    off[j] = g_acc.value() / h;
+                    f_acc.add_prod(off[j], q[i * m + j]);
                 }
-                let hh = f_acc / (h + h);
+                let hh = f_acc.value() / (h + h);
                 for j in 0..=l {
                     let f_j = q[i * m + j];
                     let g_j = off[j] - hh * f_j;
@@ -469,10 +447,11 @@ pub fn sym_eigh(a: &[f64], m: usize) -> Result<TridiagEigh> {
     for i in 0..m {
         if diag[i] != 0.0 {
             for j in 0..i {
-                let mut g = 0.0;
+                let mut g = Acc::new();
                 for k in 0..i {
-                    g += q[i * m + k] * q[k * m + j];
+                    g.add_prod(q[i * m + k], q[k * m + j]);
                 }
+                let g = g.value();
                 for k in 0..i {
                     q[k * m + j] -= g * q[k * m + i];
                 }
@@ -490,11 +469,11 @@ pub fn sym_eigh(a: &[f64], m: usize) -> Result<TridiagEigh> {
     let mut vectors = vec![0.0; cells];
     for row in 0..m {
         for col in 0..m {
-            let mut sum = 0.0;
+            let mut sum = Acc::new();
             for k in 0..m {
-                sum += q[row * m + k] * tri.vectors[k * m + col];
+                sum.add_prod(q[row * m + k], tri.vectors[k * m + col]);
             }
-            vectors[row * m + col] = sum;
+            vectors[row * m + col] = sum.value();
         }
     }
     Ok(TridiagEigh {
@@ -596,7 +575,7 @@ pub struct QuadratureEstimate {
 fn eval_gauss_ln(diag: &[f64], offdiag: &[f64], norm_sq: f64) -> Result<(f64, f64)> {
     let eig = tridiag_eigh(diag, offdiag)?;
     let m = diag.len();
-    let mut sum = 0.0;
+    let mut sum = Acc::new();
     for j in 0..m {
         let lam = eig.values[j];
         if !(lam > 0.0 && lam.is_finite()) {
@@ -605,9 +584,9 @@ fn eval_gauss_ln(diag: &[f64], offdiag: &[f64], norm_sq: f64) -> Result<(f64, f6
             ));
         }
         let w = eig.vectors[j];
-        sum += w * w * lam.ln();
+        sum.add_prod(w * w, lam.ln());
     }
-    let val = norm_sq * sum;
+    let val = norm_sq * sum.value();
     if !val.is_finite() {
         return Err(slq_err("Gauss quadrature for ln was not finite"));
     }
@@ -958,16 +937,16 @@ where
         let invariant = b_j <= breakdown_tol || m == n;
 
         let eig = tridiag_eigh(&alpha, &beta[..m - 1])?;
-        let mut sum = 0.0;
+        let mut sum = Acc::new();
         for col in 0..m {
             let fv = func(eig.values[col])?;
             if !fv.is_finite() {
                 return Err(slq_err("scalar function returned non-finite value"));
             }
             let wt = eig.vectors[col];
-            sum += wt * wt * fv;
+            sum.add_prod(wt * wt, fv);
         }
-        let val = norm_sq * sum;
+        let val = norm_sq * sum.value();
         if !val.is_finite() {
             return Err(slq_err("Lanczos quadrature sum was not finite"));
         }
@@ -2506,13 +2485,13 @@ where
     let probe_deflate = screen_deflated_pairs(dim, kernel, negative_pairs, positive_deflation)?;
 
     // Contribution + first-order deflation residual estimate of deflated negative modes.
-    let mut negative_logabs = 0.0;
-    let mut deflation_error_estimate = 0.0;
+    let mut negative_logabs = Acc::new();
+    let mut deflation_error_estimate = Acc::new();
     for pair in negative_pairs {
         if !(pair.eigenvalue < 0.0 && pair.eigenvalue.is_finite()) {
             return Err(slq_err("negative_pairs contains a non-negative eigenvalue"));
         }
-        negative_logabs += pair.eigenvalue.abs().ln();
+        negative_logabs.add(pair.eigenvalue.abs().ln());
         let gap = (deflation_lower_estimate - pair.eigenvalue).abs();
         let denom_eig = pair.eigenvalue.abs() * gap;
         let denom_schur = pair.eigenvalue.abs() * deflation_lower_estimate;
@@ -2525,19 +2504,20 @@ where
                 "degenerate negative eigenvalue deflation denominator",
             ));
         }
-        deflation_error_estimate += (pair.residual * pair.residual) / denom_eig
-            + (pair.residual * pair.residual) / denom_schur;
+        deflation_error_estimate.add((pair.residual * pair.residual) / denom_eig);
+        deflation_error_estimate.add((pair.residual * pair.residual) / denom_schur);
     }
+    let negative_logabs = negative_logabs.value();
 
     // Contribution + first-order deflation residual estimate of deflated positive modes.
-    let mut deflated_positive_logabs = 0.0;
+    let mut deflated_positive_logabs = Acc::new();
     for pair in positive_deflation {
         if !(pair.eigenvalue > 0.0 && pair.eigenvalue.is_finite()) {
             return Err(slq_err(
                 "positive_deflation contains a non-positive eigenvalue",
             ));
         }
-        deflated_positive_logabs += pair.eigenvalue.ln();
+        deflated_positive_logabs.add(pair.eigenvalue.ln());
         let denom_schur = pair.eigenvalue * deflation_lower_estimate;
         let denom_self = 2.0 * pair.eigenvalue * pair.eigenvalue;
         if denom_schur <= 0.0
@@ -2549,9 +2529,11 @@ where
                 "degenerate positive eigenvalue deflation denominator",
             ));
         }
-        deflation_error_estimate += (pair.residual * pair.residual) / denom_schur
-            + (pair.residual * pair.residual) / denom_self;
+        deflation_error_estimate.add((pair.residual * pair.residual) / denom_schur);
+        deflation_error_estimate.add((pair.residual * pair.residual) / denom_self);
     }
+    let deflated_positive_logabs = deflated_positive_logabs.value();
+    let deflation_error_estimate = deflation_error_estimate.value();
 
     let total_deflated = probe_deflate.len();
     if total_deflated >= dim {
@@ -2593,7 +2575,7 @@ where
 
     // Exact projected trace of the symmetric control variate:
     // tr(P_rem L_cv P_rem) = tr(L_cv) - sum_{u in probe_deflate} u^T L_cv u.
-    let mut cv_projected_trace = cv_full_trace;
+    let mut cv_projected_trace = Acc::from_value(cv_full_trace);
     for u in &probe_deflate {
         let u_val = cv_quad(u)?;
         if !u_val.is_finite() {
@@ -2601,8 +2583,9 @@ where
                 "control variate returned non-finite value on deflation vector",
             ));
         }
-        cv_projected_trace -= u_val;
+        cv_projected_trace.add(-u_val);
     }
+    let cv_projected_trace = cv_projected_trace.value();
 
     // Exact polynomial moment subtraction:
     // - linear only:    tr(A_rem - I_rem) = tr_a_rem - rem_dim
@@ -2639,8 +2622,8 @@ where
     let mut q_basis: Vec<Vec<f64>> = Vec::with_capacity(sketch_r);
     let mut matvecs = 0usize;
     let mut probes = 0usize;
-    let mut det_q_trace = 0.0_f64;
-    let mut det_quad_err = 0.0_f64;
+    let mut det_q_trace = Acc::new();
+    let mut det_quad_err = Acc::new();
 
     if sketch_r > 0 {
         let mut s_rng = SplitMix64::new(domain_separated_seed(
@@ -2739,13 +2722,14 @@ where
                 } else {
                     0.0
                 };
-                det_q_trace += est.value - lin_val - cv_val;
-                det_quad_err += est.error_estimate;
+                det_q_trace.add(est.value - lin_val - cv_val);
+                det_quad_err.add(est.error_estimate);
                 probes += 1;
                 matvecs += est.matvecs;
             }
         }
     }
+    let (det_q_trace, det_quad_err) = (det_q_trace.value(), det_quad_err.value());
 
     // If Q + probe_deflate spans the entire space, no stochastic trace remains.
     if total_deflated + q_basis.len() >= dim {
@@ -2791,8 +2775,8 @@ where
     let mut next_checkpoint_idx = 0usize;
 
     for sample_idx in 1..=max_samples {
-        let mut sample_val = 0.0;
-        let mut sample_quad_err = 0.0;
+        let mut sample_val = Acc::new();
+        let mut sample_quad_err = Acc::new();
         for color in 0..stride {
             probe.fill(0.0);
             for idx in 0..dim {
@@ -2837,11 +2821,12 @@ where
             } else {
                 0.0
             };
-            sample_val += est.value - lin_val - cv_val;
-            sample_quad_err += est.error_estimate;
+            sample_val.add(est.value - lin_val - cv_val);
+            sample_quad_err.add(est.error_estimate);
             probes += 1;
             matvecs += est.matvecs;
         }
+        let (sample_val, sample_quad_err) = (sample_val.value(), sample_quad_err.value());
         samples = sample_idx;
         quad_err_sum += sample_quad_err;
         let delta = sample_val - mean;

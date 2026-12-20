@@ -25,7 +25,7 @@ fn sub(a: V3, b: V3) -> V3 {
 }
 
 fn dot(a: V3, b: V3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    crate::vecops::dot3(&a, &b)
 }
 
 fn cross(a: V3, b: V3) -> V3 {

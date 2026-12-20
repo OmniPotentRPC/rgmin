@@ -31,7 +31,7 @@ where
 {
     let x = axpy(pos, alpha, dir);
     let (f, g) = oracle(x.view());
-    let dphi = g.iter().zip(dir.iter()).map(|(gi, di)| gi * di).sum();
+    let dphi = crate::vecops::dot_prefix(g.view(), dir.view());
     (f, dphi)
 }
 

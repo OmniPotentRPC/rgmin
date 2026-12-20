@@ -12,6 +12,7 @@
 //! the point it leaves, so a line search runs on the curve
 //! `R(t) = constrain(x + t d)` with slope `g . R'(t)`.
 
+use crate::vecops::Dot2;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -230,10 +231,10 @@ impl<'a> Space<'a> {
             }
         }
         let basis = self.basis()?;
-        let k = basis.t().dot(&h).dot(&basis);
+        let k = basis.t().dot2(&h).dot2(&basis);
         Ok(Model {
             k: (&k + &k.t()) * 0.5,
-            g: basis.t().dot(gq),
+            g: basis.t().dot2(gq),
             basis,
         })
     }
@@ -294,7 +295,7 @@ impl Path for Curve<'_, '_> {
 
     fn slope(&mut self, _t: f64, at: ArrayView1<'_, f64>, g: ArrayView1<'_, f64>) -> f64 {
         match self.space.tangent.curve_velocity(at, &self.dir) {
-            Ok(v) => g.dot(&v),
+            Ok(v) => g.dot2(&v),
             Err(_) => f64::NAN,
         }
     }
@@ -936,7 +937,7 @@ impl Solver {
         // certifies the descent, as on a line.
         let tied = match linesearch {
             LineSearch::Wolfe { c1, c2, .. } if ok && nval == value => {
-                let initial = t * raw.dot(dir);
+                let initial = t * raw.dot2(dir);
                 let at = curve.slope(t, trial.view(), grad.view()) * t;
                 initial < 0.0
                     && crate::linesearch::conditions::armijo(nval, value, 1.0, initial, c1)
@@ -1041,7 +1042,7 @@ impl Solver {
                 dir.clone()
             }
             Inner::Bfgs { h, fresh } | Inner::Sr1 { h, fresh } => {
-                let mut d = -h.dot(gq);
+                let mut d = -h.dot2(gq);
                 if *fresh && accept != Accept::None {
                     d *= istep;
                 }
@@ -1471,14 +1472,14 @@ impl Solver {
         }
         let Model { k, g: gr, basis } = &model;
         let mut dir_q = match (newton_kind, &self.inner) {
-            (Some(NewtonKind::Shifted), _) => basis.dot(&shifted_newton(k, gr)),
-            (Some(NewtonKind::Rfo), _) => basis.dot(&rfo_direction(k, gr)),
+            (Some(NewtonKind::Shifted), _) => basis.dot2(&shifted_newton(k, gr)),
+            (Some(NewtonKind::Rfo), _) => basis.dot2(&rfo_direction(k, gr)),
             (None, Inner::Lbfgs(solver)) => {
                 // The reduced Hessian on the tangent space and the identity
                 // across it: `H_0^-1` of the two-loop.
                 let n = self.dim;
                 let p =
-                    basis.dot(k).dot(&basis.t()) + Array2::<f64>::eye(n) - basis.dot(&basis.t());
+                    basis.dot2(k).dot2(&basis.t()) + Array2::<f64>::eye(n) - basis.dot2(&basis.t());
                 solver.direction_with_precon(start.gq.view(), Some(&p))
             }
             _ => unreachable!(),
@@ -1615,7 +1616,7 @@ impl Solver {
             .max(radius);
         let space = &start.space;
         let Model { k, g: gr, basis } = model;
-        let mut dir_q = basis.dot(&dogleg_direction(k, gr, radius));
+        let mut dir_q = basis.dot2(&dogleg_direction(k, gr, radius));
         space.project(&mut dir_q)?;
         let trust_norm = l2(&dir_q);
         let caps = self.caps();
@@ -1628,7 +1629,7 @@ impl Solver {
         };
         let (rho, taken, trial) = match space.place(obj.bounds(), &space.by_root_w(&dir_q), caps) {
             Ok(trial) => {
-                let p = basis.t().dot(&space.by_root_m(&(&trial - &*x)));
+                let p = basis.t().dot2(&space.by_root_m(&(&trial - &*x)));
                 let (ft, gt) = obj.value_and_gradient(trial.view());
                 let rho = reduction_ratio(start.value - ft, predicted_reduction(k, gr, &p));
                 (rho, l2(&p), Some((trial, ft, gt)))
@@ -1683,7 +1684,8 @@ impl Solver {
                 let cap = self
                     .atom_maxmove
                     .unwrap_or_else(|| self.control.istep.max(RADIUS_START));
-                let step = scale_displacement_to_atom_cap(&space.by_root_w(&basis.dot(&mode)), cap);
+                let step =
+                    scale_displacement_to_atom_cap(&space.by_root_w(&basis.dot2(&mode)), cap);
                 let no_caps = Caps {
                     atom: None,
                     euclid: None,
@@ -1784,7 +1786,7 @@ impl Solver {
                     space.project(&mut step)?;
                     if steps_differ(step.view(), p_cg.view()) {
                         let hs = reduced.hessian_vector(x.view(), step.view());
-                        pred = -(gq.dot(&step) + 0.5 * step.dot(&hs));
+                        pred = -(gq.dot2(&step) + 0.5 * step.dot2(&hs));
                     }
                     let (ft, gt) = obj.value_and_gradient(trial.view());
                     trial_gradients = 1;

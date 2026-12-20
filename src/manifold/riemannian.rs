@@ -591,11 +591,11 @@ impl RiemannianManifold {
         self.check("x", x)?;
         self.check("u", u)?;
         self.check("v", v)?;
-        let mut total = 0.0;
+        let mut total = crate::vecops::Acc::new();
         for (f, r) in self.factors.iter().zip(self.ranges()) {
-            total += f.inner(&x[r.clone()], &u[r.clone()], &v[r])?;
+            total.add(f.inner(&x[r.clone()], &u[r.clone()], &v[r])?);
         }
-        Ok(total)
+        Ok(total.value())
     }
 
     /// One Riemannian gradient step: `rgrad_out = egrad_to_rgrad(x, egrad)`
@@ -675,21 +675,21 @@ impl Manifold for RiemannianManifold {
 // Dense column-major helpers. Entry (i, j) of an m x n matrix is a[i + m j].
 
 fn frob(a: &[f64], b: &[f64]) -> f64 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
+    let n = a.len().min(b.len());
+    crate::vecops::dot_slice(&a[..n], &b[..n])
 }
 
 /// `a (m x k) b (k x n)`.
 fn mul(m: usize, k: usize, n: usize, a: &[f64], b: &[f64]) -> Vec<f64> {
     let mut c = vec![0.0; m * n];
     for j in 0..n {
-        for l in 0..k {
-            let blj = b[l + k * j];
-            if blj == 0.0 {
-                continue;
-            }
-            for i in 0..m {
-                c[i + m * j] += a[i + m * l] * blj;
-            }
+        for i in 0..m {
+            // A zero entry of `b` contributes nothing, whatever `a` holds.
+            c[i + m * j] = crate::vecops::dot_iter(
+                (0..k)
+                    .filter(|&l| b[l + k * j] != 0.0)
+                    .map(|l| (a[i + m * l], b[l + k * j])),
+            );
         }
     }
     c
@@ -742,7 +742,7 @@ fn eye(p: usize) -> Vec<f64> {
 
 fn norm1(m: usize, a: &[f64]) -> f64 {
     (0..m)
-        .map(|j| a[m * j..m * (j + 1)].iter().map(|v| v.abs()).sum::<f64>())
+        .map(|j| crate::vecops::sum_iter(a[m * j..m * (j + 1)].iter().map(|v| v.abs())))
         .fold(0.0, f64::max)
 }
 
@@ -752,15 +752,16 @@ fn sym_eig(p: usize, a: &[f64]) -> (Vec<f64>, Vec<f64>) {
     let mut a = a.to_vec();
     let mut q = eye(p);
     for _ in 0..100 {
-        let total: f64 = a.iter().map(|v| v * v).sum();
-        let mut off = 0.0;
+        let total = crate::vecops::dot_slice(&a, &a);
+        let mut off = crate::vecops::Acc::new();
         for j in 0..p {
             for i in 0..p {
                 if i != j {
-                    off += a[i + p * j] * a[i + p * j];
+                    off.add_prod(a[i + p * j], a[i + p * j]);
                 }
             }
         }
+        let off = off.value();
         if off == 0.0 || off <= f64::EPSILON * f64::EPSILON * total {
             break;
         }
@@ -804,7 +805,7 @@ fn from_eig(p: usize, q: &[f64], d: &[f64]) -> Vec<f64> {
     let mut out = vec![0.0; p * p];
     for j in 0..p {
         for i in 0..=j {
-            let v: f64 = (0..p).map(|k| q[i + p * k] * d[k] * q[j + p * k]).sum();
+            let v = crate::vecops::dot_iter((0..p).map(|k| (q[i + p * k] * d[k], q[j + p * k])));
             out[i + p * j] = v;
             out[j + p * i] = v;
         }

@@ -1,5 +1,6 @@
 //! Extend an objective by infinity outside a session's coordinate box.
 
+use crate::vecops::Dot2;
 use eindir_core::{Bounds, DifferentiableObjective, Gradient, Objective};
 use ndarray::{Array1, Array2, ArrayView1};
 
@@ -189,7 +190,7 @@ pub(crate) fn project_direction(
         }
     };
     project(&mut direction);
-    if grad.dot(&direction) >= 0.0 {
+    if grad.dot2(&direction) >= 0.0 {
         direction = grad.mapv(|value| -value);
         project(&mut direction);
     }

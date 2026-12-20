@@ -61,7 +61,7 @@ impl DenseLu {
             .try_reserve_exact(n)
             .map_err(|_| PeriodicBlockError::CapacityOverflow)?;
         let mut sign = 1_i8;
-        let mut log_abs_det = 0.0;
+        let mut log_abs_det = crate::vecops::Acc::new();
         for column in 0..n {
             let mut pivot = column;
             let mut largest = data[column * n + column].abs();
@@ -95,7 +95,7 @@ impl DenseLu {
             if diagonal < 0.0 {
                 sign = -sign;
             }
-            log_abs_det += diagonal.abs().ln();
+            log_abs_det.add(diagonal.abs().ln());
             for row in column + 1..n {
                 data[row * n + column] /= diagonal;
                 let multiplier = data[row * n + column];
@@ -104,7 +104,7 @@ impl DenseLu {
                 }
             }
         }
-        if data.iter().any(|value| !value.is_finite()) || !log_abs_det.is_finite() {
+        if data.iter().any(|value| !value.is_finite()) || !log_abs_det.value().is_finite() {
             return Err(PeriodicBlockError::NonFinite);
         }
         Ok(Self {
@@ -112,7 +112,7 @@ impl DenseLu {
             n,
             swaps,
             sign,
-            log_abs_det,
+            log_abs_det: log_abs_det.value(),
         })
     }
 
@@ -246,7 +246,7 @@ impl PeriodicBorderedFactor {
             .ok_or(PeriodicBlockError::CapacityOverflow)?;
         let mut lower_multiplier = try_zeros(multipliers_len)?;
         let mut sign = 1_i8;
-        let mut log_abs_det = 0.0;
+        let mut log_abs_det = crate::vecops::Acc::new();
         for block in 0..blocks {
             let mut current = diagonal[block * block_entries..(block + 1) * block_entries].to_vec();
             if block > 0 {
@@ -260,7 +260,7 @@ impl PeriodicBorderedFactor {
             }
             let factor = DenseLu::factor(current, block_size)?;
             sign *= factor.sign;
-            log_abs_det += factor.log_abs_det;
+            log_abs_det.add(factor.log_abs_det);
             schur.push(factor);
         }
 
@@ -304,32 +304,41 @@ impl PeriodicBorderedFactor {
         }
         for row in 0..block_size {
             for column in 0..reduced_rank {
-                let mut top = 0.0;
-                let mut bottom = 0.0;
+                let mut top = crate::vecops::Acc::new();
+                let mut bottom = crate::vecops::Acc::new();
                 for inner in 0..block_size {
-                    top += corner[inner * block_size + row]
-                        * basis[((blocks - 1) * block_size + inner) * reduced_rank + column];
-                    bottom +=
-                        corner[row * block_size + inner] * basis[inner * reduced_rank + column];
+                    top.add_prod(
+                        corner[inner * block_size + row],
+                        basis[((blocks - 1) * block_size + inner) * reduced_rank + column],
+                    );
+                    bottom.add_prod(
+                        corner[row * block_size + inner],
+                        basis[inner * reduced_rank + column],
+                    );
                 }
-                reduced[row * reduced_rank + column] += top;
-                reduced[(block_size + row) * reduced_rank + column] += bottom;
+                reduced[row * reduced_rank + column] += top.value();
+                reduced[(block_size + row) * reduced_rank + column] += bottom.value();
             }
         }
         for row in 0..border_rank {
             for column in 0..reduced_rank {
-                let mut value = 0.0;
+                let mut value = crate::vecops::Acc::new();
                 for inner in 0..full_size {
-                    value -=
-                        border[inner * border_rank + row] * basis[inner * reduced_rank + column];
+                    value.sub_prod(
+                        border[inner * border_rank + row],
+                        basis[inner * reduced_rank + column],
+                    );
                 }
-                reduced[(cyclic_rank + row) * reduced_rank + column] = value;
+                reduced[(cyclic_rank + row) * reduced_rank + column] = value.value();
             }
         }
         let reduced_factor = DenseLu::factor(reduced, reduced_rank)?;
         sign *= reduced_factor.sign;
-        log_abs_det += reduced_factor.log_abs_det;
-        Ok(Self { sign, log_abs_det })
+        log_abs_det.add(reduced_factor.log_abs_det);
+        Ok(Self {
+            sign,
+            log_abs_det: log_abs_det.value(),
+        })
     }
 
     /// Sign of the bordered determinant (`-1` or `1`).
@@ -379,7 +388,7 @@ impl PeriodicBlockFactor {
             .ok_or(PeriodicBlockError::CapacityOverflow)?;
         let mut lower_multiplier = try_zeros(multipliers_len)?;
         let mut sign = 1_i8;
-        let mut log_abs_det = 0.0;
+        let mut log_abs_det = crate::vecops::Acc::new();
         for block in 0..blocks {
             let mut current = diagonal[block * block_entries..(block + 1) * block_entries].to_vec();
             if block > 0 {
@@ -395,7 +404,7 @@ impl PeriodicBlockFactor {
             }
             let factor = DenseLu::factor(current, block_size)?;
             sign *= factor.sign;
-            log_abs_det += factor.log_abs_det;
+            log_abs_det.add(factor.log_abs_det);
             schur.push(factor);
         }
 
@@ -432,21 +441,26 @@ impl PeriodicBlockFactor {
         }
         for row in 0..block_size {
             for column in 0..rank {
-                let mut top = 0.0;
-                let mut bottom = 0.0;
+                let mut top = crate::vecops::Acc::new();
+                let mut bottom = crate::vecops::Acc::new();
                 for inner in 0..block_size {
-                    top += corner[inner * block_size + row]
-                        * basis[((blocks - 1) * block_size + inner) * rank + column];
-                    bottom += corner[row * block_size + inner] * basis[inner * rank + column];
+                    top.add_prod(
+                        corner[inner * block_size + row],
+                        basis[((blocks - 1) * block_size + inner) * rank + column],
+                    );
+                    bottom.add_prod(
+                        corner[row * block_size + inner],
+                        basis[inner * rank + column],
+                    );
                 }
-                closure_matrix[row * rank + column] += top;
-                closure_matrix[(block_size + row) * rank + column] += bottom;
+                closure_matrix[row * rank + column] += top.value();
+                closure_matrix[(block_size + row) * rank + column] += bottom.value();
             }
         }
         let closure = DenseLu::factor(closure_matrix, rank)?;
         sign *= closure.sign;
-        log_abs_det += closure.log_abs_det;
-        if !log_abs_det.is_finite() {
+        log_abs_det.add(closure.log_abs_det);
+        if !log_abs_det.value().is_finite() {
             return Err(PeriodicBlockError::NonFinite);
         }
         Ok(Self {
@@ -459,7 +473,7 @@ impl PeriodicBlockFactor {
             woodbury_basis: basis,
             closure,
             sign,
-            log_abs_det,
+            log_abs_det: log_abs_det.value(),
         })
     }
 
@@ -509,11 +523,11 @@ impl PeriodicBlockFactor {
         )?;
         for row in 0..rank {
             for column in 0..rank {
-                let mut value = 0.0;
+                let mut value = crate::vecops::Acc::new();
                 for inner in 0..n {
-                    value -= border[inner * rank + row] * solution[inner * rank + column];
+                    value.sub_prod(border[inner * rank + row], solution[inner * rank + column]);
                 }
-                reduced[row * rank + column] = value;
+                reduced[row * rank + column] = value.value();
             }
         }
         let reduced_factor = DenseLu::factor(reduced, rank)?;
@@ -576,12 +590,14 @@ impl PeriodicBlockFactor {
         self.closure.solve_in_place(&mut reduced, columns)?;
         for row in 0..n {
             for rhs_column in 0..columns {
-                let mut correction = 0.0;
+                let mut correction = crate::vecops::Acc::new();
                 for column in 0..rank {
-                    correction += self.woodbury_basis[row * rank + column]
-                        * reduced[column * columns + rhs_column];
+                    correction.add_prod(
+                        self.woodbury_basis[row * rank + column],
+                        reduced[column * columns + rhs_column],
+                    );
                 }
-                solution[row * columns + rhs_column] -= correction;
+                solution[row * columns + rhs_column] -= correction.value();
             }
         }
         if solution.iter().any(|value| !value.is_finite()) {
@@ -645,11 +661,11 @@ fn subtract_product(
 ) -> Result<(), PeriodicBlockError> {
     for row in 0..n {
         for column in 0..n {
-            let mut value = 0.0;
+            let mut value = crate::vecops::Acc::new();
             for inner in 0..n {
-                value += left[row * n + inner] * right[inner * n + column];
+                value.add_prod(left[row * n + inner], right[inner * n + column]);
             }
-            target[row * n + column] -= value;
+            target[row * n + column] -= value.value();
         }
     }
     if target.iter().any(|value| !value.is_finite()) {

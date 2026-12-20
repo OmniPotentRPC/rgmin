@@ -234,21 +234,25 @@ impl LindhFactor {
         for i in 0..natoms {
             let d = &self.diag_block[i];
             for a in 0..3 {
-                let mut s = d[a][0] * x[3 * i] + d[a][1] * x[3 * i + 1] + d[a][2] * x[3 * i + 2];
+                let mut s = crate::vecops::Acc::new();
+                for c in 0..3 {
+                    s.add_prod(d[a][c], x[3 * i + c]);
+                }
                 for off in &self.offs[i] {
                     let base = 3 * off.j;
-                    s += off.h[a][0] * x[base]
-                        + off.h[a][1] * x[base + 1]
-                        + off.h[a][2] * x[base + 2];
+                    for c in 0..3 {
+                        s.add_prod(off.h[a][c], x[base + c]);
+                    }
                 }
-                y[3 * i + a] = s;
+                y[3 * i + a] = s.value();
             }
         }
     }
 }
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
-    a.iter().zip(b.iter()).map(|(x, y)| x * y).sum()
+    let n = a.len().min(b.len());
+    crate::vecops::dot_slice(&a[..n], &b[..n])
 }
 
 fn nrm2(a: &[f64]) -> f64 {
@@ -760,7 +764,7 @@ fn delta(x: &[f64], i: usize, j: usize, cell: [f64; 3]) -> [f64; 3] {
 }
 
 fn dot3(a: &[f64; 3], b: &[f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    crate::vecops::dot3(a, b)
 }
 
 fn norm(a: &[f64; 3]) -> f64 {

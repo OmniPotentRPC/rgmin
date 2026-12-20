@@ -207,12 +207,10 @@ impl Manifold for Oblique {
             return None;
         }
         let n = self.n;
-        let sq: f64 = (0..self.m)
-            .map(|j| {
-                let r = s![j * n..(j + 1) * n];
-                sphere::dist_unit(x.slice(r), y.slice(r)).powi(2)
-            })
-            .sum();
+        let sq = crate::vecops::sum_iter((0..self.m).map(|j| {
+            let r = s![j * n..(j + 1) * n];
+            sphere::dist_unit(x.slice(r), y.slice(r)).powi(2)
+        }));
         Some(sq.sqrt())
     }
 

@@ -10,28 +10,40 @@
 //! matching one for the solver's own algebra. Algorithms call these
 //! functions; storage-specific execution lives behind them.
 //!
-//! Contiguous `dot` keeps eight partials `p0`..`p7`. Each product is
-//! one `mul_add` into its partial. The partials then combine as
-//! `(p0+p4)`, `(p1+p5)`, `(p2+p6)`, `(p3+p7)`, and the tail is one
-//! `mul_add` per element. `sum` uses the same tree of plain adds.
+//! Every reduction here is compensated with the error-free transforms
+//! of `rgsafemath-core`. Contiguous `dot` keeps eight `Sum2` partials:
+//! each product is split exactly by a fused multiply-add and added by
+//! `two_sum`, and the rounding errors collect in a second word per
+//! partial. The partials merge as `(p0+p4)`, `(p1+p5)`, `(p2+p6)`,
+//! `(p3+p7)` and the tail joins one element at a time. `sum` is the
+//! same tree of `two_sum` steps. The result is the plain reduction
+//! evaluated as if in twice the working precision, so regrouping a
+//! call site moves it by at most a rounding of the final word. A
+//! non-finite input or an overflow makes the error word NaN; the
+//! reduction then returns the plain IEEE result instead.
 //! The `simd` feature compiles that loop with `multiversion` 0.9 for
 //! `x86_64+avx512f+fma` (rustc >= 1.89), `x86_64+avx2+fma`,
 //! `aarch64+sve`, and `aarch64+neon`, plus the default clone.
 //! `RGMIN_SIMD` is `scalar`, `avx2`, `avx512`, `neon`, or `sve`.
 //! An unknown name is ignored. A name this CPU cannot run selects
-//! the portable `mul_add` path. That path is the bit reference: a
-//! hardware FMA and `f64::mul_add` round once, so every clone matches
-//! it. The `par` feature folds each contiguous chunk of 4096 with
-//! that same tree, then adds the chunk totals from the first index
-//! upward. Element updates use the same chunk size. Thread count
-//! does not change a bit.
+//! the portable `mul_add` path. That path is the bit reference: every
+//! step is one correctly rounded add or fused multiply-add in a fixed
+//! lane order, so every clone matches it. The `par` feature folds each
+//! contiguous chunk of 4096 with that same tree, then merges the chunk
+//! accumulators from the first index upward. Element updates use the
+//! same chunk size. Thread count does not change a bit.
+//!
+//! [`Dot2`] gives arrays a `dot2` method with the shapes of ndarray's
+//! `dot`: vector-vector, matrix-vector, vector-matrix and
+//! matrix-matrix products, each entry one compensated inner product.
 
 use std::cell::Cell;
 use std::sync::OnceLock;
 
-use ndarray::{Array1, ArrayView1};
+use ndarray::{Array1, Array2, ArrayBase, ArrayView1, ArrayView2, Data, Ix1, Ix2};
+use rgsafemath_core::{Sum2, two_sum};
 
-/// Eight partials, the ndarray 0.17 fold width.
+/// Eight compensated partials, the ndarray 0.17 fold width.
 const W: usize = 8;
 /// Fixed `par` chunk length. A multiple of [`W`], independent of the pool size.
 #[cfg(feature = "par")]
@@ -209,41 +221,72 @@ pub fn active_simd_path() -> &'static str {
     }
 }
 
+/// `a * b` as its rounded value and the exact rounding error. Inside a
+/// clone the fused multiply-add is one instruction; on the portable
+/// path it is the `mul_add` of the platform.
+#[inline(always)]
+fn two_prod_fused(a: f64, b: f64) -> (f64, f64) {
+    let p = a * b;
+    (p, a.mul_add(b, -p))
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "fma")]
+fn two_prod_fma3(a: f64, b: f64) -> (f64, f64) {
+    two_prod_fused(a, b)
+}
+
+/// [`two_prod_fused`] for code outside the clones. A CPU with FMA runs
+/// the instruction, so a scalar loop never pays for a library call.
+#[inline]
+fn two_prod(a: f64, b: f64) -> (f64, f64) {
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("fma") {
+        // SAFETY: the CPU reports FMA.
+        return unsafe { two_prod_fma3(a, b) };
+    }
+    two_prod_fused(a, b)
+}
+
+/// Add `a * b` to `acc` with the product split exactly.
+#[inline]
+fn add_prod(acc: &mut Sum2, a: f64, b: f64) {
+    let (p, r) = two_prod(a, b);
+    acc.merge(Sum2::from_parts(p, r));
+}
+
 macro_rules! dot_w8 {
     ($xs:expr, $ys:expr) => {{
         let xs: &[f64] = $xs;
         let ys: &[f64] = $ys;
-        let n = xs.len();
+        let n = xs.len().min(ys.len());
         let mut i = 0;
-        let mut sum = 0.0f64;
-        let (mut p0, mut p1, mut p2, mut p3, mut p4, mut p5, mut p6, mut p7) =
-            (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        let mut hi = [0.0f64; W];
+        let mut lo = [0.0f64; W];
         while i + W <= n {
-            // SAFETY: `i + 7 < n` because `i + W <= n`.
-            unsafe {
-                p0 = (*xs.get_unchecked(i)).mul_add(*ys.get_unchecked(i), p0);
-                p1 = (*xs.get_unchecked(i + 1)).mul_add(*ys.get_unchecked(i + 1), p1);
-                p2 = (*xs.get_unchecked(i + 2)).mul_add(*ys.get_unchecked(i + 2), p2);
-                p3 = (*xs.get_unchecked(i + 3)).mul_add(*ys.get_unchecked(i + 3), p3);
-                p4 = (*xs.get_unchecked(i + 4)).mul_add(*ys.get_unchecked(i + 4), p4);
-                p5 = (*xs.get_unchecked(i + 5)).mul_add(*ys.get_unchecked(i + 5), p5);
-                p6 = (*xs.get_unchecked(i + 6)).mul_add(*ys.get_unchecked(i + 6), p6);
-                p7 = (*xs.get_unchecked(i + 7)).mul_add(*ys.get_unchecked(i + 7), p7);
+            for l in 0..W {
+                // SAFETY: `i + l < n` because `l < W` and `i + W <= n`.
+                let (a, b) = unsafe { (*xs.get_unchecked(i + l), *ys.get_unchecked(i + l)) };
+                let (p, r) = two_prod_fused(a, b);
+                let (s, q) = two_sum(hi[l], p);
+                hi[l] = s;
+                lo[l] = lo[l] + (q + r);
             }
             i += W;
         }
-        sum = sum + (p0 + p4);
-        sum = sum + (p1 + p5);
-        sum = sum + (p2 + p6);
-        sum = sum + (p3 + p7);
+        let mut acc = Sum2::new();
+        for l in 0..W / 2 {
+            let mut pair = Sum2::from_parts(hi[l], lo[l]);
+            pair.merge(Sum2::from_parts(hi[l + W / 2], lo[l + W / 2]));
+            acc.merge(pair);
+        }
         while i < n {
             // SAFETY: `i < n`.
-            unsafe {
-                sum = (*xs.get_unchecked(i)).mul_add(*ys.get_unchecked(i), sum);
-            }
+            let (p, r) = unsafe { two_prod_fused(*xs.get_unchecked(i), *ys.get_unchecked(i)) };
+            acc.merge(Sum2::from_parts(p, r));
             i += 1;
         }
-        sum
+        acc
     }};
 }
 
@@ -252,31 +295,28 @@ macro_rules! sum_w8 {
         let xs: &[f64] = $xs;
         let n = xs.len();
         let mut i = 0;
-        let mut acc = 0.0f64;
-        let (mut p0, mut p1, mut p2, mut p3, mut p4, mut p5, mut p6, mut p7) =
-            (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        let mut hi = [0.0f64; W];
+        let mut lo = [0.0f64; W];
         while i + W <= n {
-            // SAFETY: `i + 7 < n` because `i + W <= n`.
-            unsafe {
-                p0 = p0 + *xs.get_unchecked(i);
-                p1 = p1 + *xs.get_unchecked(i + 1);
-                p2 = p2 + *xs.get_unchecked(i + 2);
-                p3 = p3 + *xs.get_unchecked(i + 3);
-                p4 = p4 + *xs.get_unchecked(i + 4);
-                p5 = p5 + *xs.get_unchecked(i + 5);
-                p6 = p6 + *xs.get_unchecked(i + 6);
-                p7 = p7 + *xs.get_unchecked(i + 7);
+            for l in 0..W {
+                // SAFETY: `i + l < n` because `l < W` and `i + W <= n`.
+                let v = unsafe { *xs.get_unchecked(i + l) };
+                let (s, q) = two_sum(hi[l], v);
+                hi[l] = s;
+                lo[l] = lo[l] + q;
             }
             i += W;
         }
-        acc = acc + (p0 + p4);
-        acc = acc + (p1 + p5);
-        acc = acc + (p2 + p6);
-        acc = acc + (p3 + p7);
+        let mut acc = Sum2::new();
+        for l in 0..W / 2 {
+            let mut pair = Sum2::from_parts(hi[l], lo[l]);
+            pair.merge(Sum2::from_parts(hi[l + W / 2], lo[l + W / 2]));
+            acc.merge(pair);
+        }
         while i < n {
             // SAFETY: `i < n`.
             unsafe {
-                acc = acc + *xs.get_unchecked(i);
+                acc.add(*xs.get_unchecked(i));
             }
             i += 1;
         }
@@ -391,7 +431,7 @@ macro_rules! define_kernels {
 }
 
 define_kernels!(
-    fn dot_mv(xs: &[f64], ys: &[f64]) -> f64,
+    fn dot_mv(xs: &[f64], ys: &[f64]) -> Sum2,
     avx2 dot_avx2_version,
     avx512 dot_avx512_version,
     neon dot_neon_version,
@@ -399,7 +439,7 @@ define_kernels!(
     dot_w8
 );
 define_kernels!(
-    fn sum_mv(xs: &[f64]) -> f64,
+    fn sum_mv(xs: &[f64]) -> Sum2,
     avx2 sum_avx2_version,
     avx512 sum_avx512_version,
     neon sum_neon_version,
@@ -473,13 +513,44 @@ macro_rules! dispatch_dot {
     }};
 }
 
+/// The compensated value, or the plain IEEE reduction when a
+/// non-finite term or an overflow left the error word NaN.
+fn settle(acc: Sum2, plain: impl FnOnce() -> f64) -> f64 {
+    let value = acc.value();
+    if value.is_nan() { plain() } else { value }
+}
+
+fn dot_plain(xs: &[f64], ys: &[f64]) -> f64 {
+    let mut acc = 0.0;
+    for (x, y) in xs.iter().zip(ys) {
+        acc += x * y;
+    }
+    acc
+}
+
+fn sum_plain(xs: &[f64]) -> f64 {
+    let mut acc = 0.0;
+    for x in xs {
+        acc += x;
+    }
+    acc
+}
+
 fn dot_contiguous(xs: &[f64], ys: &[f64]) -> f64 {
+    if xs.len() < W {
+        // Shorter than one block: the kernel is its tail loop alone.
+        let mut acc = Sum2::new();
+        for (x, y) in xs.iter().zip(ys) {
+            add_prod(&mut acc, *x, *y);
+        }
+        return settle(acc, || dot_plain(xs, ys));
+    }
     let picked = choice();
     #[cfg(feature = "par")]
     if matches!(picked, Choice::Auto) && xs.len() >= PAR_MIN_LEN {
-        return dot_parallel(picked, xs, ys);
+        return settle(dot_parallel(picked, xs, ys), || dot_plain(xs, ys));
     }
-    dispatch_dot!(picked, xs, ys)
+    settle(dispatch_dot!(picked, xs, ys), || dot_plain(xs, ys))
 }
 
 macro_rules! dispatch_sum {
@@ -517,42 +588,50 @@ macro_rules! dispatch_sum {
 }
 
 fn sum_contiguous(xs: &[f64]) -> f64 {
+    if xs.len() < W {
+        // Shorter than one block: the kernel is its tail loop alone.
+        let mut acc = Sum2::new();
+        for x in xs {
+            acc.add(*x);
+        }
+        return settle(acc, || sum_plain(xs));
+    }
     let picked = choice();
     #[cfg(feature = "par")]
     if matches!(picked, Choice::Auto) && xs.len() >= PAR_MIN_LEN {
-        return sum_parallel(picked, xs);
+        return settle(sum_parallel(picked, xs), || sum_plain(xs));
     }
-    dispatch_sum!(picked, xs)
+    settle(dispatch_sum!(picked, xs), || sum_plain(xs))
 }
 
 #[cfg(feature = "par")]
-fn fold_in_index_order(parts: Vec<f64>) -> f64 {
-    let mut acc = 0.0;
+fn merge_in_index_order(parts: Vec<Sum2>) -> Sum2 {
+    let mut acc = Sum2::new();
     for part in parts {
-        acc = acc + part;
+        acc.merge(part);
     }
     acc
 }
 
 #[cfg(feature = "par")]
-fn dot_parallel(picked: Choice, xs: &[f64], ys: &[f64]) -> f64 {
+fn dot_parallel(picked: Choice, xs: &[f64], ys: &[f64]) -> Sum2 {
     use rayon::prelude::*;
-    let parts: Vec<f64> = xs
+    let parts: Vec<Sum2> = xs
         .par_chunks(PAR_CHUNK)
         .zip(ys.par_chunks(PAR_CHUNK))
         .map(move |(cx, cy)| dispatch_dot!(picked, cx, cy))
         .collect();
-    fold_in_index_order(parts)
+    merge_in_index_order(parts)
 }
 
 #[cfg(feature = "par")]
-fn sum_parallel(picked: Choice, xs: &[f64]) -> f64 {
+fn sum_parallel(picked: Choice, xs: &[f64]) -> Sum2 {
     use rayon::prelude::*;
-    let parts: Vec<f64> = xs
+    let parts: Vec<Sum2> = xs
         .par_chunks(PAR_CHUNK)
         .map(move |cx| dispatch_sum!(picked, cx))
         .collect();
-    fold_in_index_order(parts)
+    merge_in_index_order(parts)
 }
 
 #[cfg(feature = "par")]
@@ -705,18 +784,74 @@ fn div_one(picked: Choice, xs: &[f64], ys: &mut [f64], floor: f64) {
     }
 }
 
-/// `x . y` summed from the first index upward.
+/// A compensated running sum for scalar loops.
 ///
-/// [`dot`] fuses each product into an eight-partial tree. This loop
-/// keeps a separate multiply and add, in element order, for noise
+/// Terms and products enter through the error-free transforms of
+/// `Sum2`. The plain IEEE sum is carried alongside and returned when a
+/// non-finite term or an overflow left the error word NaN.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Acc {
+    comp: Sum2,
+    plain: f64,
+}
+
+impl Acc {
+    /// An empty sum.
+    pub const fn new() -> Self {
+        Self {
+            comp: Sum2::new(),
+            plain: 0.0,
+        }
+    }
+
+    /// A sum that starts at `initial`.
+    pub const fn from_value(initial: f64) -> Self {
+        Self {
+            comp: Sum2::from_value(initial),
+            plain: initial,
+        }
+    }
+
+    /// Add `v`.
+    #[inline]
+    pub fn add(&mut self, v: f64) {
+        self.comp.add(v);
+        self.plain += v;
+    }
+
+    /// Add `a * b` without rounding the product.
+    #[inline]
+    pub fn add_prod(&mut self, a: f64, b: f64) {
+        let (p, r) = two_prod(a, b);
+        self.comp.merge(Sum2::from_parts(p, r));
+        self.plain += p;
+    }
+
+    /// Subtract `a * b` without rounding the product.
+    #[inline]
+    pub fn sub_prod(&mut self, a: f64, b: f64) {
+        self.add_prod(-a, b);
+    }
+
+    /// The compensated total.
+    #[inline]
+    pub fn value(&self) -> f64 {
+        settle(self.comp, || self.plain)
+    }
+}
+
+/// `x . y` accumulated from the first index upward.
+///
+/// [`dot`] splits the products over eight partials. This loop keeps
+/// one compensated accumulator in element order, for noise
 /// projections.
 pub fn dot_ordered(x: ArrayView1<f64>, y: ArrayView1<f64>) -> f64 {
     debug_assert_eq!(x.len(), y.len());
-    let mut acc = 0.0;
+    let mut acc = Acc::new();
     for i in 0..x.len() {
-        acc += x[i] * y[i];
+        acc.add_prod(x[i], y[i]);
     }
-    acc
+    acc.value()
 }
 
 /// `x . y`.
@@ -725,12 +860,177 @@ pub fn dot(x: ArrayView1<f64>, y: ArrayView1<f64>) -> f64 {
     match (x.as_slice(), y.as_slice()) {
         (Some(xs), Some(ys)) => dot_contiguous(xs, ys),
         // A strided view has the same element order. Copying into the
-        // contiguous kernel keeps the mul_add tree, including chunks.
+        // contiguous kernel keeps the same tree, including chunks.
         _ => {
             let xs: Vec<f64> = x.iter().copied().collect();
             let ys: Vec<f64> = y.iter().copied().collect();
             dot_contiguous(&xs, &ys)
         }
+    }
+}
+
+/// `x . y` over the common prefix, for callers that paired the two
+/// vectors with `zip`.
+pub fn dot_prefix(x: ArrayView1<f64>, y: ArrayView1<f64>) -> f64 {
+    let n = x.len().min(y.len());
+    dot(x.slice(ndarray::s![..n]), y.slice(ndarray::s![..n]))
+}
+
+/// `x . y` for slices, the same kernel as [`dot`].
+pub fn dot_slice(x: &[f64], y: &[f64]) -> f64 {
+    assert_eq!(x.len(), y.len());
+    dot_contiguous(x, y)
+}
+
+/// `sum_i x_i` for a slice, the same kernel as [`sum`].
+pub fn sum_slice(x: &[f64]) -> f64 {
+    sum_contiguous(x)
+}
+
+/// `||x||_2` for a slice, the same kernel as [`nrm2`].
+pub fn nrm2_slice(x: &[f64]) -> f64 {
+    dot_contiguous(x, x).sqrt()
+}
+
+/// `||x||_2` without overflow or underflow of the squares.
+///
+/// The entries are divided by the power of two at or below the largest
+/// magnitude, which is exact, and the squares are summed compensated.
+/// NaN gives NaN and an infinite entry gives infinity.
+pub fn nrm2_scaled(x: &[f64]) -> f64 {
+    let mut largest = 0.0_f64;
+    for &v in x {
+        if v.is_nan() {
+            return f64::NAN;
+        }
+        largest = largest.max(v.abs());
+    }
+    if largest == 0.0 || largest.is_infinite() {
+        return largest;
+    }
+    let exponent = (largest.to_bits() >> 52) & 0x7ff;
+    let unit = if exponent == 0 {
+        f64::MIN_POSITIVE
+    } else {
+        f64::from_bits(exponent << 52)
+    };
+    let mut acc = Acc::new();
+    for &v in x {
+        let scaled = v / unit;
+        acc.add_prod(scaled, scaled);
+    }
+    unit * acc.value().sqrt()
+}
+
+/// `a . b` for two 3-vectors, one accumulator in component order.
+pub fn dot3(a: &[f64; 3], b: &[f64; 3]) -> f64 {
+    let mut acc = Acc::new();
+    acc.add_prod(a[0], b[0]);
+    acc.add_prod(a[1], b[1]);
+    acc.add_prod(a[2], b[2]);
+    acc.value()
+}
+
+/// `sum_i x_i` over any iterator, one accumulator in iteration order.
+pub fn sum_iter(values: impl IntoIterator<Item = f64>) -> f64 {
+    let mut acc = Acc::new();
+    for v in values {
+        acc.add(v);
+    }
+    acc.value()
+}
+
+/// `sum_i a_i b_i` over any iterator of pairs, one accumulator in
+/// iteration order.
+pub fn dot_iter(pairs: impl IntoIterator<Item = (f64, f64)>) -> f64 {
+    let mut acc = Acc::new();
+    for (a, b) in pairs {
+        acc.add_prod(a, b);
+    }
+    acc.value()
+}
+
+fn row_major(a: ArrayView2<'_, f64>) -> std::borrow::Cow<'_, [f64]> {
+    match a.to_slice() {
+        Some(s) => std::borrow::Cow::Borrowed(s),
+        None => std::borrow::Cow::Owned(a.iter().copied().collect()),
+    }
+}
+
+/// `A x`, each entry one [`dot`] of a row with `x`.
+pub fn gemv(a: ArrayView2<f64>, x: ArrayView1<f64>) -> Array1<f64> {
+    let (m, k) = a.dim();
+    assert_eq!(k, x.len());
+    let rows = row_major(a);
+    let xs: std::borrow::Cow<'_, [f64]> = match x.to_slice() {
+        Some(s) => std::borrow::Cow::Borrowed(s),
+        None => std::borrow::Cow::Owned(x.iter().copied().collect()),
+    };
+    Array1::from_shape_fn(m, |i| dot_contiguous(&rows[i * k..(i + 1) * k], &xs))
+}
+
+/// `A B`, each entry one [`dot`] of a row of `A` with a column of `B`.
+pub fn gemm(a: ArrayView2<f64>, b: ArrayView2<f64>) -> Array2<f64> {
+    let (m, k) = a.dim();
+    let (bk, n) = b.dim();
+    assert_eq!(k, bk);
+    let rows = row_major(a);
+    // Columns of `B` laid out as contiguous rows.
+    let cols: Vec<f64> = b.t().iter().copied().collect();
+    Array2::from_shape_fn((m, n), |(i, j)| {
+        dot_contiguous(&rows[i * k..(i + 1) * k], &cols[j * k..(j + 1) * k])
+    })
+}
+
+/// Compensated products with the shapes of ndarray's `dot`.
+pub trait Dot2<Rhs: ?Sized> {
+    /// A scalar for two vectors, otherwise the product array.
+    type Output;
+    /// The product of `self` and `rhs`, each entry one [`dot`].
+    fn dot2(&self, rhs: &Rhs) -> Self::Output;
+}
+
+impl<S, S2> Dot2<ArrayBase<S2, Ix1>> for ArrayBase<S, Ix1>
+where
+    S: Data<Elem = f64>,
+    S2: Data<Elem = f64>,
+{
+    type Output = f64;
+    fn dot2(&self, rhs: &ArrayBase<S2, Ix1>) -> f64 {
+        dot(self.view(), rhs.view())
+    }
+}
+
+impl<S, S2> Dot2<ArrayBase<S2, Ix1>> for ArrayBase<S, Ix2>
+where
+    S: Data<Elem = f64>,
+    S2: Data<Elem = f64>,
+{
+    type Output = Array1<f64>;
+    fn dot2(&self, rhs: &ArrayBase<S2, Ix1>) -> Array1<f64> {
+        gemv(self.view(), rhs.view())
+    }
+}
+
+impl<S, S2> Dot2<ArrayBase<S2, Ix2>> for ArrayBase<S, Ix1>
+where
+    S: Data<Elem = f64>,
+    S2: Data<Elem = f64>,
+{
+    type Output = Array1<f64>;
+    fn dot2(&self, rhs: &ArrayBase<S2, Ix2>) -> Array1<f64> {
+        gemv(rhs.t(), self.view())
+    }
+}
+
+impl<S, S2> Dot2<ArrayBase<S2, Ix2>> for ArrayBase<S, Ix2>
+where
+    S: Data<Elem = f64>,
+    S2: Data<Elem = f64>,
+{
+    type Output = Array2<f64>;
+    fn dot2(&self, rhs: &ArrayBase<S2, Ix2>) -> Array2<f64> {
+        gemm(self.view(), rhs.view())
     }
 }
 
@@ -762,7 +1062,8 @@ pub fn sum(x: ArrayView1<f64>) -> f64 {
     if let Some(xs) = x.as_slice() {
         sum_contiguous(xs)
     } else {
-        x.sum()
+        let xs: Vec<f64> = x.iter().copied().collect();
+        sum_contiguous(&xs)
     }
 }
 
@@ -774,8 +1075,8 @@ pub fn nrm2(x: ArrayView1<f64>) -> f64 {
 /// `||x - y||_2`, the same bits as [`nrm2`] of the stored difference.
 ///
 /// Each element is subtracted once and the squares then fold through
-/// [`nrm2`], including its eight-partial tree and any SIMD clone that
-/// tree selects. Above the parallel cutoff that is also how a long
+/// [`nrm2`], including its eight compensated partials and any SIMD
+/// clone that tree selects. Above the parallel cutoff that is also how a long
 /// `d · d` folds, so the two lengths agree.
 pub fn nrm2_diff(x: ArrayView1<f64>, y: ArrayView1<f64>) -> f64 {
     assert_eq!(x.len(), y.len());

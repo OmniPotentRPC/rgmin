@@ -14,6 +14,7 @@
 //! Huangfu and Hall, *Parallelizing the dual revised simplex method*,
 //! <https://doi.org/10.1007/s12532-017-0130-5>.
 
+use crate::vecops::Dot2;
 use highs::{HighsModelStatus, RowProblem, Sense};
 use highs_sys::{Highs_passHessian, HighsInt, STATUS_OK};
 use ndarray::{Array1, Array2, ArrayView1};
@@ -311,7 +312,7 @@ impl Lbfgs {
         }
         if !opts.needs_qp() && opts.center_axes.is_none() {
             project(&mut direction);
-            if g.dot(&direction) >= 0.0 {
+            if g.dot2(&direction) >= 0.0 {
                 direction = g.mapv(|value| -value);
                 project(&mut direction);
             }
@@ -334,7 +335,7 @@ impl Lbfgs {
         }
         project(&mut step);
         for (row, rhs) in &opts.equalities {
-            let residual = row.iter().map(|(k, a)| a * step[*k]).sum::<f64>() - rhs;
+            let residual = crate::vecops::dot_iter(row.iter().map(|(k, a)| (*a, step[*k]))) - rhs;
             if !residual.is_finite() || residual.abs() > EQUALITY_FEASIBILITY_TOLERANCE {
                 return Err(Error::Highs(
                     "bounded step violates a linear equality".into(),
@@ -343,7 +344,8 @@ impl Lbfgs {
         }
         if let Some((atoms, dim)) = opts.center_axes {
             for axis in 0..dim {
-                let residual = (0..atoms).map(|atom| step[atom * dim + axis]).sum::<f64>();
+                let residual =
+                    crate::vecops::sum_iter((0..atoms).map(|atom| step[atom * dim + axis]));
                 if !residual.is_finite() || residual.abs() > EQUALITY_FEASIBILITY_TOLERANCE {
                     return Err(Error::Highs("bounded step violates centering".into()));
                 }
@@ -546,12 +548,12 @@ fn scale_site_motion(d: &mut Array1<f64>, n_atoms: usize, dim: usize, trust: Opt
     }
     let mut max_mot = 0.0_f64;
     for i in 0..n_atoms {
-        let mut n2 = 0.0;
+        let mut n2 = crate::vecops::Acc::new();
         for h in 0..dim {
             let v = d[i * dim + h];
-            n2 += v * v;
+            n2.add_prod(v, v);
         }
-        max_mot = max_mot.max(n2.sqrt());
+        max_mot = max_mot.max(n2.value().sqrt());
     }
     if max_mot > tmax {
         let s = tmax / max_mot;
@@ -564,11 +566,11 @@ fn scale_site_motion(d: &mut Array1<f64>, n_atoms: usize, dim: usize, trust: Opt
 fn center_axes(d: &mut Array1<f64>, n_atoms: usize, dim: usize) {
     let n = n_atoms as f64;
     for h in 0..dim {
-        let mut sum = 0.0;
+        let mut sum = crate::vecops::Acc::new();
         for i in 0..n_atoms {
-            sum += d[i * dim + h];
+            sum.add(d[i * dim + h]);
         }
-        let mean = sum / n;
+        let mean = sum.value() / n;
         for i in 0..n_atoms {
             d[i * dim + h] -= mean;
         }

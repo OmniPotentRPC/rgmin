@@ -67,16 +67,19 @@ fn weight(req: &RigidRequest<'_>, coord: usize) -> f64 {
 
 fn metric_dot(a: &[f64], b: &[f64], req: &RigidRequest<'_>) -> f64 {
     if req.mass_weighted_coords || !req.mass_metric {
-        return a.iter().zip(b).map(|(u, v)| u * v).sum();
+        let n = a.len().min(b.len());
+        return crate::vecops::dot_slice(&a[..n], &b[..n]);
     }
-    let mut s = 0.0;
+    let mut s = crate::vecops::Acc::new();
     let nat = a.len() / 3;
     for i in 0..nat {
         let mi = atom_mass(req, i);
         let bse = 3 * i;
-        s += mi * (a[bse] * b[bse] + a[bse + 1] * b[bse + 1] + a[bse + 2] * b[bse + 2]);
+        for d in 0..3 {
+            s.add_prod(mi * a[bse + d], b[bse + d]);
+        }
     }
-    s
+    s.value()
 }
 
 fn scale_cols(a: &mut [f64], n: usize, m: usize, req: &RigidRequest<'_>, up: bool) {
@@ -117,12 +120,7 @@ fn accumulate_norm(ssq: &mut f64, scale: &mut f64, x: f64) {
 }
 
 fn scaled_norm(v: &[f64]) -> f64 {
-    let mut ssq = 0.0;
-    let mut scale = 0.0;
-    for x in v {
-        accumulate_norm(&mut ssq, &mut scale, *x);
-    }
-    scale * ssq.sqrt()
+    crate::vecops::nrm2_scaled(v)
 }
 
 /// Weighted Cartesian centre with both coordinates and weights scaled before

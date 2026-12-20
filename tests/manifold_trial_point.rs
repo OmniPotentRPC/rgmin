@@ -366,9 +366,9 @@ fn flat_walks_keep_their_digests() {
     // Newton-PCG's Krylov products follow the SIMD dot, so the bit digest
     // is not stable across CPUs. The other three walks are.
     let cases = [
-        (Method::NewtonCg, 0xf760_362d_9a91_9afa_u64),
+        (Method::NewtonCg, 0x3908_e1ce_3047_26b5_u64),
         (Method::fire(FireKind::V2), 0x552b_a4b9_b0eb_63a9),
-        (Method::lbfgs(), 0x9753_1d14_9209_f75e),
+        (Method::lbfgs(), 0xc8f2_af0e_bc15_928f),
     ];
     for (method, recorded) in cases {
         let objective = Tilt::new(1.0);

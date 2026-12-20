@@ -325,19 +325,14 @@ impl Conjugacy {
 }
 
 fn dot(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>) -> f64 {
-    a.iter().zip(b.iter()).map(|(x, y)| x * y).sum()
+    crate::vecops::dot_prefix(a, b)
 }
 
-/// `a · (b - c)` as the same left fold as [`dot`] of `a` with the stored difference.
+/// `a · (b - c)`, each difference formed once before its product.
 fn dot_diff(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>, c: ArrayView1<'_, f64>) -> f64 {
     debug_assert_eq!(a.len(), b.len());
     debug_assert_eq!(a.len(), c.len());
-    let mut acc = 0.0;
-    for i in 0..a.len() {
-        let y = b[i] - c[i];
-        acc += a[i] * y;
-    }
-    acc
+    crate::vecops::dot(a, (&b - &c).view())
 }
 
 /// `num/den`, or 0 when `den` is negligible beside `num`.
@@ -378,7 +373,7 @@ mod tests {
         let gold = Array1::from((0..n).map(|i| (i as f64 * 0.11).cos()).collect::<Vec<_>>());
         let d = Array1::from((0..n).map(|i| (i as f64 * 0.05).sin()).collect::<Vec<_>>());
         let y = &g - &gold;
-        let y_g: f64 = g.iter().zip(y.iter()).map(|(a, b)| a * b).sum();
+        let y_g = crate::vecops::dot(g.view(), y.view());
         assert_eq!(
             dot_diff(g.view(), g.view(), gold.view()).to_bits(),
             y_g.to_bits()
@@ -388,15 +383,15 @@ mod tests {
             previous_gradient: gold.view(),
             previous_direction: d.view(),
         };
-        let gg_old: f64 = gold.iter().map(|v| v * v).sum();
+        let gg_old = crate::vecops::dot(gold.view(), gold.view());
         assert_eq!(
             Conjugacy::PolakRibiere.beta(&ctx).to_bits(),
             (y_g / gg_old).to_bits()
         );
         let z = g.mapv(|v| v * 0.5);
         let z_old = gold.mapv(|v| v * 0.5);
-        let zy: f64 = z.iter().zip(y.iter()).map(|(a, b)| a * b).sum();
-        let gz_old: f64 = gold.iter().zip(z_old.iter()).map(|(a, b)| a * b).sum();
+        let zy = crate::vecops::dot(z.view(), y.view());
+        let gz_old = crate::vecops::dot(gold.view(), z_old.view());
         assert_eq!(
             Conjugacy::PolakRibiere
                 .beta_metric(&ctx, z.view(), z_old.view())
