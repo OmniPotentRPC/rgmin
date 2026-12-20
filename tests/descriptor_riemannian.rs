@@ -12,13 +12,15 @@
 //!    both directly on constant-horizontal spaces (periodic cell and
 //!    `with_remove_rigid(false)`) and via O'Neill's horizontal lift on the
 //!    SE(3) quotient manifold (`CellSpec::Free`).
-//! 3. Exact `O(||v||^3)` geodesic accuracy of [`Manifold::exp`] and
-//!    [`Manifold::retract`] (versus `O(||v||^2)` linear retraction via
-//!    `with_geodesic_retraction(false)`) and parameter-free curvature-adaptive
-//!    trust-region step bounding on large velocities.
+//! 3. Exact `O(||v||^3)` geodesic accuracy of
+//!    [`DescriptorManifold::geodesic_step`] and [`Manifold::retract`] (versus
+//!    `O(||v||^2)` linear retraction via `with_geodesic_retraction(false)`) and
+//!    parameter-free curvature-adaptive trust-region step bounding on large
+//!    velocities. [`Manifold::exp`] stays `None`: it is not this polynomial.
 //! 4. Exact first-order Levi-Civita metric compatibility of
-//!    [`Manifold::parallel_transport_along`]: zero first derivative at `t = 0`
-//!    and `O(t^2)` inner-product defect decay along geodesics.
+//!    [`DescriptorManifold::connection_transport`]: zero first derivative at
+//!    `t = 0` and `O(t^2)` inner-product defect decay along geodesics.
+//!    [`Manifold::parallel_transport_along`] stays `None`.
 //! 5. End-to-end convergence of [`rgmin::rtr::minimize_rtr`] and
 //!    [`rgmin::minimize_rlbfgs`] on stiff 3-atom Morse trimer and 4-atom
 //!    Lennard-Jones clusters using `DescriptorManifold::oas` with `MorsePair`
@@ -331,7 +333,8 @@ fn ehess2rhess_is_exact_self_adjoint_on_morse_and_soap_pes() {
                 Some(species.clone()),
                 CellSpec::Free,
             ),
-            true,
+            // P = k = 3, so OAS clamps to the identity. The Weingarten term is 0.
+            false,
         ),
         (
             "soap-fixed",
@@ -364,13 +367,26 @@ fn ehess2rhess_is_exact_self_adjoint_on_morse_and_soap_pes() {
             "{label}: ehess2rhess symmetry violated: lhs={lhs}, rhs={rhs}, err={err:e}, bound={bound:e}"
         );
 
-        // Verify the Weingarten / Christoffel correction is genuinely active on curved metrics.
+        // A curved metric has a nonzero Weingarten term. A free trimer has
+        // P = N(N-1)/2 = 3 distances and k = 3 horizontal directions, so the
+        // unclamped OAS coefficient exceeds 1, rho clamps to 1 and W_eff is 0.
+        // That immersion is linear in x and its Weingarten term is identically 0.
+        let gn_u = m.egrad2rgrad(&x, &hu);
+        let corr_norm = l2(&(&rhu - &gn_u));
+        let saturated = m
+            .shrinkage_at(&x)
+            .is_some_and(|rho| rho.to_bits() == 1.0_f64.to_bits());
         if *expect_curved {
-            let gn_u = m.egrad2rgrad(&x, &hu);
-            let corr_norm = l2(&(&rhu - &gn_u));
+            assert!(!saturated, "{label}: a curved chart saturated OAS");
             assert!(
                 corr_norm > mach_eps().sqrt(),
                 "{label}: Weingarten / Christoffel term vanished unexpectedly: corr_norm={corr_norm:e}"
+            );
+        } else if saturated {
+            assert_eq!(
+                corr_norm.to_bits(),
+                0.0_f64.to_bits(),
+                "{label}: saturated OAS Weingarten {corr_norm:e}"
             );
         }
     }
@@ -539,16 +555,66 @@ fn exp_and_retract_third_order_geodesic_accuracy_and_curvature_safety() {
         let e_lin_1 = tangential_residual(&y_lin_1, t1);
         let e_lin_2 = tangential_residual(&y_lin_2, t2);
 
-        // Exact 2nd-order geodesic exp eliminates the O(t^2) tangential error -> O(t^3).
-        let y_exp_1 = m.exp(&x, &v1).expect("geodesic exp at t1");
-        let y_exp_2 = m.exp(&x, &v2).expect("geodesic exp at t2");
+        // geodesic_step is the O(||v||^3) polynomial. Manifold::exp stays None.
+        let y_exp_1 = m.geodesic_step(&x, &v1).expect("geodesic step at t1");
+        let y_exp_2 = m.geodesic_step(&x, &v2).expect("geodesic step at t2");
         let y_ret_2 = m.retract(&x, &v2);
+        assert!(Manifold::exp(&m, &x, &v1).is_none());
 
         let ret_exp_diff = l2(&(&y_ret_2 - &y_exp_2));
         assert!(
             ret_exp_diff < eq_tol,
-            "{label}: small-step retract diverged from exp: diff={ret_exp_diff:e}"
+            "{label}: small-step retract diverged from geodesic step: diff={ret_exp_diff:e}"
         );
+
+        let v_metric_unit = &v_unit / m.norm(&x, &v_unit);
+        let rho = m.shrinkage_at(&x).expect("shrinkage");
+        if rho.to_bits() == 1.0_f64.to_bits() {
+            // Three free atoms: k = 3 and P = N(N-1)/2 = 3. The unclamped OAS
+            // coefficient exceeds 1, so rho clamps to 1 and W_eff is 0. The
+            // immersion is linear in x: the geodesic step is the linear
+            // retraction, normal curvature is 0, and a large step is not clipped.
+            assert!(
+                l2(&(&y_exp_1 - &y_lin_1)) < eq_tol && l2(&(&y_exp_2 - &y_lin_2)) < eq_tol,
+                "{label}: saturated OAS geodesic left the linear retraction"
+            );
+            let nc = m
+                .normal_curvature(x.view(), v_metric_unit.view())
+                .expect("normal curvature");
+            assert_eq!(
+                nc.kappa_normal.to_bits(),
+                0.0_f64.to_bits(),
+                "{label}: saturated OAS kappa {}",
+                nc.kappa_normal
+            );
+            let v_large = &v_metric_unit * 20.0;
+            let adap = metric
+                .curvature_adaptive_geodesic_retraction(
+                    desc.as_ref(),
+                    &sys,
+                    v_large.as_slice().expect("contiguous v_large"),
+                )
+                .expect("curvature-adaptive retraction");
+            assert_eq!(
+                adap.step_scale.to_bits(),
+                1.0_f64.to_bits(),
+                "{label}: saturated OAS scale {}",
+                adap.step_scale
+            );
+            assert!(
+                !adap.clipped_by_curvature,
+                "{label}: saturated OAS must not clip"
+            );
+            let y_step = m
+                .geodesic_step(&x, &v_large)
+                .expect("saturated geodesic step");
+            let y_ret_large = m.retract(&x, &v_large);
+            assert!(
+                l2(&(&y_step - &y_ret_large)) < eq_tol,
+                "{label}: saturated retract left the geodesic step"
+            );
+            continue;
+        }
 
         let e_geo_1 = tangential_residual(&y_exp_1, t1);
         let e_geo_2 = tangential_residual(&y_exp_2, t2);
@@ -569,7 +635,6 @@ fn exp_and_retract_third_order_geodesic_accuracy_and_curvature_safety() {
         );
 
         // Curvature-adaptive step safety on a large tangent step (20 * R_N in G-metric).
-        let v_metric_unit = &v_unit / m.norm(&x, &v_unit);
         let nc = m
             .normal_curvature(x.view(), v_metric_unit.view())
             .expect("normal curvature");
@@ -604,7 +669,9 @@ fn exp_and_retract_third_order_geodesic_accuracy_and_curvature_safety() {
             adap.retraction.acceleration_ratio
         );
 
-        let y_exp_large = m.exp(&x, &v_large).expect("unclipped exp");
+        let y_exp_large = m
+            .geodesic_step(&x, &v_large)
+            .expect("unclipped geodesic step");
         let y_ret_large = m.retract(&x, &v_large);
         assert!(y_ret_large.iter().all(|c| c.is_finite()));
 
@@ -688,13 +755,13 @@ fn parallel_transport_along_is_metric_compatible_to_second_order() {
 
         let ip_at = |t: f64| -> f64 {
             let td = &d * t;
-            let y = m.exp(&x, &td).expect("exp along geodesic");
+            let y = m.geodesic_step(&x, &td).expect("geodesic step");
             let ut = m
-                .parallel_transport_along(&x, &td, &u)
-                .expect("parallel_transport_along u");
+                .connection_transport(&x, &td, &u)
+                .expect("connection_transport u");
             let wt = m
-                .parallel_transport_along(&x, &td, &w)
-                .expect("parallel_transport_along w");
+                .connection_transport(&x, &td, &w)
+                .expect("connection_transport w");
             m.inner(&y, &ut, &wt)
         };
 
@@ -718,7 +785,9 @@ fn parallel_transport_along_is_metric_compatible_to_second_order() {
         }
 
         // Compare against naive non-Levi-Civita projection (O(t) defect).
-        let y2 = m.exp(&x, &(&d * t2)).expect("exp at t2");
+        let y2 = m
+            .geodesic_step(&x, &(&d * t2))
+            .expect("geodesic step at t2");
         let naive_err_2 = (m.inner(&y2, &u, &w) - g0).abs();
         if naive_err_2 > mach_eps().sqrt() {
             assert!(
@@ -888,7 +957,14 @@ fn rtr_and_rlbfgs_converge_stiff_clusters_and_curvatures_are_e3_invariant() {
             false,
         ),
         (&trimer_morse_damped, &x0_trimer, &u_trimer, &v_trimer, true),
-        (&trimer_manifolds[1], &x0_trimer, &u_trimer, &v_trimer, true),
+        // Free trimer SOAP: P = k = 3, OAS clamps to the identity, kappa = 0.
+        (
+            &trimer_manifolds[1],
+            &x0_trimer,
+            &u_trimer,
+            &v_trimer,
+            false,
+        ),
         (&lj4_manifolds[0], &x0_lj4, &u_lj4, &v_lj4, false),
         (&lj4_manifolds[1], &x0_lj4, &u_lj4, &v_lj4, true),
     ];
@@ -918,11 +994,29 @@ fn rtr_and_rlbfgs_converge_stiff_clusters_and_curvatures_are_e3_invariant() {
                 && nc0.kappa_normal.is_finite(),
             "{label}: non-finite curvature diagnostic"
         );
+        let saturated = m
+            .shrinkage_at(x)
+            .is_some_and(|rho| rho.to_bits() == 1.0_f64.to_bits());
         if expect_nontrivial {
             assert!(
-                scal0.frobenius_ii_sq > 0.0 && nc0.kappa_normal > 0.0,
-                "{label}: expected strictly curved geometry, got frob={}, kappa_N={}",
+                !saturated && scal0.frobenius_ii_sq > 0.0 && nc0.kappa_normal > 0.0,
+                "{label}: expected strictly curved geometry, got frob={}, kappa_N={}, saturated={saturated}",
                 scal0.frobenius_ii_sq,
+                nc0.kappa_normal
+            );
+        } else if saturated {
+            // P = k on this free chart, so the unclamped OAS coefficient exceeds 1.
+            // rho = 1, W_eff = 0 and the second fundamental form is identically 0.
+            assert_eq!(
+                scal0.frobenius_ii_sq.to_bits(),
+                0.0_f64.to_bits(),
+                "{label}: saturated OAS Frobenius {}",
+                scal0.frobenius_ii_sq
+            );
+            assert_eq!(
+                nc0.kappa_normal.to_bits(),
+                0.0_f64.to_bits(),
+                "{label}: saturated OAS kappa {}",
                 nc0.kappa_normal
             );
         }
@@ -1289,8 +1383,9 @@ fn frozen_substrate_slab_preserves_constraints_and_matches_free_subspace_fd() {
             "{label}: expected nonzero free Riemannian gradient"
         );
 
-        let y_exp = m.exp(&x, &v_raw).expect("frozen exp");
-        assert_frozen_pinned(&x, &y_exp, n_frozen, label, "exp");
+        let y_exp = m.geodesic_step(&x, &v_raw).expect("frozen geodesic step");
+        assert!(Manifold::exp(m, &x, &v_raw).is_none());
+        assert_frozen_pinned(&x, &y_exp, n_frozen, label, "geodesic_step");
         assert!(
             l2(&(&y_exp - &x)) > mach_eps().sqrt(),
             "{label}: exp produced zero displacement on free atoms"
@@ -1304,9 +1399,10 @@ fn frozen_substrate_slab_preserves_constraints_and_matches_free_subspace_fd() {
         assert_frozen_pinned(&x, &y_lin, n_frozen, label, "retract(linear)");
 
         let pt = m
-            .parallel_transport_along(&x, &d_raw, &u_raw)
-            .expect("frozen parallel_transport_along");
-        assert_frozen_zero(&pt, n_frozen, label, "parallel_transport_along");
+            .connection_transport(&x, &d_raw, &u_raw)
+            .expect("frozen connection_transport");
+        assert!(Manifold::parallel_transport_along(m, &x, &d_raw, &u_raw).is_none());
+        assert_frozen_zero(&pt, n_frozen, label, "connection_transport");
 
         let tu = m.transport(&x, &y_exp, &u_raw);
         let tv = m.transport(&x, &y_exp, &v_raw);
@@ -1356,8 +1452,12 @@ fn frozen_substrate_slab_preserves_constraints_and_matches_free_subspace_fd() {
         }
 
         let v_unit = &v_proj / l2(&v_proj);
-        let xp_geo = m.exp(&x, &(&v_unit * h)).expect("exp(+h v)");
-        let xm_geo = m.exp(&x, &(&v_unit * (-h))).expect("exp(-h v)");
+        let xp_geo = m
+            .geodesic_step(&x, &(&v_unit * h))
+            .expect("geodesic step +h v");
+        let xm_geo = m
+            .geodesic_step(&x, &(&v_unit * (-h)))
+            .expect("geodesic step -h v");
         let fd_geo =
             (slab_value_grad(xp_geo.view()).0 - slab_value_grad(xm_geo.view()).0) / (2.0 * h);
         let lhs_geo = m.inner(&x, &rgrad, &v_unit);
@@ -1393,8 +1493,12 @@ fn frozen_substrate_slab_preserves_constraints_and_matches_free_subspace_fd() {
         let v2 = &v_unit * t2;
         let y_lin_1 = m_linear.retract(&x, &v1);
         let y_lin_2 = m_linear.retract(&x, &v2);
-        let y_exp_1 = m.exp(&x, &v1).expect("frozen exp at t1");
-        let y_exp_2 = m.exp(&x, &v2).expect("frozen exp at t2");
+        let y_exp_1 = m
+            .geodesic_step(&x, &v1)
+            .expect("frozen geodesic step at t1");
+        let y_exp_2 = m
+            .geodesic_step(&x, &v2)
+            .expect("frozen geodesic step at t2");
         let y_ret_2 = m.retract(&x, &v2);
 
         assert_frozen_pinned(&x, &y_exp_2, n_frozen, label, "exp(t2)");
@@ -1449,13 +1553,15 @@ fn frozen_substrate_slab_preserves_constraints_and_matches_free_subspace_fd() {
             let g0 = m.inner(&x, &u_proj, &v_proj);
             let ip_at = |t: f64| -> f64 {
                 let td = &d_unit * t;
-                let y = m.exp(&x, &td).expect("exp along frozen geodesic");
+                let y = m
+                    .geodesic_step(&x, &td)
+                    .expect("geodesic step along frozen chart");
                 let ut = m
-                    .parallel_transport_along(&x, &td, &u_proj)
-                    .expect("frozen pt u");
+                    .connection_transport(&x, &td, &u_proj)
+                    .expect("frozen connection u");
                 let vt = m
-                    .parallel_transport_along(&x, &td, &v_proj)
-                    .expect("frozen pt v");
+                    .connection_transport(&x, &td, &v_proj)
+                    .expect("frozen connection v");
                 m.inner(&y, &ut, &vt)
             };
             let deriv = (ip_at(h) - ip_at(-h)) / (2.0 * h);
