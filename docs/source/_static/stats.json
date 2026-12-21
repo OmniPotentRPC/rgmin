@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_utc": "2026-12-18T10:46:27Z",
+  "updated_utc": "2026-12-21T14:17:59Z",
   "project": {
     "name": "rgmin",
     "slug": "rgmin",
@@ -10,27 +10,27 @@
   "crates": {
     "rgmin": {
       "name": "rgmin",
-      "latest_version": "1.3.0",
-      "downloads": 35670,
-      "recent_downloads": 35670,
-      "versions": 16,
+      "latest_version": "1.6.2",
+      "downloads": 38213,
+      "recent_downloads": 38213,
+      "versions": 21,
       "url": "https://crates.io/crates/rgmin",
       "status": "ok",
-      "fetched_at": "2026-12-18T10:46:27Z"
+      "fetched_at": "2026-12-21T14:17:59Z"
     }
   },
   "pypi": {
     "rgmin": {
       "name": "rgmin",
       "url": "https://pypi.org/project/rgmin/",
-      "latest_version": "1.3.0",
-      "releases": 12,
-      "last_day": 2190,
-      "last_week": 3359,
-      "last_month": 9040,
-      "downloads": 9040,
+      "latest_version": "1.6.2",
+      "releases": 15,
+      "last_day": 212,
+      "last_week": 5661,
+      "last_month": 11981,
+      "downloads": 11981,
       "status": "ok",
-      "fetched_at": "2026-12-18T10:46:27Z"
+      "fetched_at": "2026-12-21T14:17:59Z"
     }
   },
   "conda_forge": {},
@@ -48,7 +48,7 @@
     "release_downloads": 0,
     "contributors": 1,
     "status": "ok",
-    "fetched_at": "2026-12-18T10:46:27Z"
+    "fetched_at": "2026-12-21T14:17:59Z"
   },
   "scholarly": {
     "works": [
@@ -61,7 +61,7 @@
         "openalex_citations": 0,
         "citations": 0,
         "status": "ok",
-        "fetched_at": "2026-12-18T10:46:27Z"
+        "fetched_at": "2026-12-21T14:17:59Z"
       }
     ],
     "zenodo": [
@@ -71,16 +71,16 @@
         "label": "Zenodo Concept Archive",
         "note": "all versions",
         "unique_downloads": 12,
-        "unique_views": 26,
+        "unique_views": 34,
         "status": "ok",
-        "fetched_at": "2026-12-18T10:46:27Z"
+        "fetched_at": "2026-12-21T14:17:59Z"
       }
     ],
     "total_citations": 0,
     "zenodo_downloads": 12,
-    "zenodo_views": 26,
+    "zenodo_views": 34,
     "status": "ok",
-    "fetched_at": "2026-12-18T10:46:27Z"
+    "fetched_at": "2026-12-21T14:17:59Z"
   },
   "antics": {
     "mode": "share",
@@ -89,21 +89,31 @@
     "domain": "rgmin.rgoswami.me",
     "dashboard_url": "https://antics.turtletech.us/share/6fd8787f-bd59-4692-aa09-a0e2784afaba",
     "title": "rgmin documentation",
-    "visitor_days": 38,
-    "pageviews": 68,
+    "visitor_days": 105,
+    "pageviews": 196,
     "top_pages": [
       {
         "label": "Crawler",
-        "visitors": 19,
-        "pageviews": 38
+        "visitors": 65,
+        "pageviews": 137
       },
       {
         "label": "/",
-        "visitors": 12,
-        "pageviews": 28
+        "visitors": 24,
+        "pageviews": 49
       },
       {
         "label": "/contributing/index.html",
+        "visitors": 2,
+        "pageviews": 4
+      },
+      {
+        "label": "/changelog.html",
+        "visitors": 2,
+        "pageviews": 4
+      },
+      {
+        "label": "/contributing/",
         "visitors": 1,
         "pageviews": 2
       }
@@ -111,11 +121,21 @@
     "top_sources": [
       {
         "label": "Direct",
-        "visitors": 38,
-        "pageviews": 73
+        "visitors": 93,
+        "pageviews": 187
+      },
+      {
+        "label": "www.aocr.org",
+        "visitors": 11,
+        "pageviews": 22
       },
       {
         "label": "bing.com",
+        "visitors": 1,
+        "pageviews": 2
+      },
+      {
+        "label": "www.google.com",
         "visitors": 1,
         "pageviews": 2
       }
@@ -123,38 +143,38 @@
     "top_countries": [
       {
         "label": "US",
-        "visitors": 18,
-        "pageviews": 36
+        "visitors": 42,
+        "pageviews": 84
       },
       {
         "label": "CN",
-        "visitors": 14,
-        "pageviews": 28
+        "visitors": 34,
+        "pageviews": 76
       },
       {
         "label": "SG",
-        "visitors": 2,
-        "pageviews": 4
+        "visitors": 8,
+        "pageviews": 16
       },
       {
-        "label": "HK",
-        "visitors": 2,
-        "pageviews": 4
+        "label": "BR",
+        "visitors": 5,
+        "pageviews": 10
       },
       {
         "label": "NL",
-        "visitors": 2,
-        "pageviews": 3
+        "visitors": 3,
+        "pageviews": 5
       }
     ],
     "status": "ok",
-    "fetched_at": "2026-12-18T10:46:27Z"
+    "fetched_at": "2026-12-21T14:17:59Z"
   },
   "ecosystems": [],
   "totals": {
-    "all_downloads": 44722,
-    "crates_downloads": 35670,
-    "pypi_downloads": 9040,
+    "all_downloads": 50206,
+    "crates_downloads": 38213,
+    "pypi_downloads": 11981,
     "conda_forge_downloads": 0,
     "github_release_downloads": 0,
     "zenodo_downloads": 12,
@@ -172,6 +192,18 @@
       "citations": 0,
       "antics_visitor_days": 38,
       "antics_pageviews": 68
+    },
+    {
+      "date": "2026-12-21",
+      "all_downloads": 50206,
+      "crates_downloads": 38213,
+      "pypi_downloads": 11981,
+      "conda_forge_downloads": 0,
+      "github_releases": 0,
+      "github_stars": 0,
+      "citations": 0,
+      "antics_visitor_days": 105,
+      "antics_pageviews": 196
     }
   ]
 }
