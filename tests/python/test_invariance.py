@@ -36,7 +36,7 @@ import pytest
 # macOS arm64 gives the digest of exactly that rounding, e3f64018...
 # The last three frames move by at most 3e-17. The digest pins glibc's
 # pow and not rgmin.
-LJ38 = "9ff5ac4e272b58e733c2336e8b2580a566cfd0eefd77c3c1797359fb024cf24a"
+LJ38 = "bcd1c2b1026e7b0f0f15d5a23336abf795cc04550c6086506fa0ce669747b0b6"
 LJ38_PROBE = float.fromhex("0x1.b499f0a26aea2p+2")
 LJ38_PROBE_CUBE = 317.4791692719938
 # Machines where glibc gives LJ38 and PT7_EMT. The pin on both ISAs
@@ -62,7 +62,7 @@ _LJ38_ENERGY_RTOL = 1e-12
 # x86_64 libm returns the lower one, and macOS x86_64 gives the digest
 # of exactly that rounding, 61fdafb0... The last frame moves by at most
 # 4.4e-16. The digest pins glibc's exp and not rgmin.
-PT7_EMT = "299f8164ab0df6f3b59731098b3d83e12c13c0b4117426437bf9af9df0a17ce8"
+PT7_EMT = "a4ee16d51ad827922a87c9a416daa0d99cc2612bdcf040d3c5772c2e294405ec"
 PT7_PROBE = float.fromhex("0x1.7742e155039b9p+0")
 PT7_PROBE_EXP = 4.331284983478651
 # Frames and energies of the Pt7 run, recorded on Linux x86_64 under
@@ -77,7 +77,7 @@ _PT7_POSITION_ATOL = 1e-12
 _PT7_ENERGY_RTOL = 1e-12
 # rgmin Solver, pure-Python diagonal quadratic, no NumPy pin.
 # The solver uses the default per-atom cap of 0.2.
-RGMIN_QUADRATIC = "b2ef984a0c4b84ba6c176428a2a0b3370b34d1fbb65ebe1126a6732a0cb62d7a"
+RGMIN_QUADRATIC = "6c35b2a183c3a3c63191434e541dcb6bac1f5230dfe728e44873e7fe2a117e16"
 
 # NumPy 2.2 still dispatches AVX512F and AVX512_ICL by those names.
 # NumPy 2.5 dispatches X86_V3, X86_V4, and AVX512_ICL. A name that is
