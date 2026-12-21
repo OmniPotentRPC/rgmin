@@ -980,14 +980,10 @@ where
         }
         v = next;
     }
-    for k in 0..v.len() {
-        let outward =
-            (x[k] <= bounds.low[k] && v[k] < 0.0) || (x[k] >= bounds.high[k] && v[k] > 0.0);
-        if outward {
-            v[k] = 0.0;
-        }
-    }
-    v
+    // Dykstra did not converge: zeroing individual ambient coordinates can
+    // leave T_x M on a curved manifold, so return the zero tangent (always in
+    // T_x M and never outward across an active box face).
+    Array1::zeros(dir.len())
 }
 
 /// Retract `x` onto the manifold and, when that point lies outside the

@@ -9,7 +9,7 @@ Get the entry
 ~~~~~~~~~~~~~
 
 ``CITATION.cff`` at the top of the repository is the citation record, in the Citation File Format (CFF).
-It names version 1.6.1, dated 20 December 2026.
+It names version 1.7.0, dated 20 December 2026.
 cffconvert turns it into BibTeX.
 Run it at the top of a checkout:
 
@@ -50,7 +50,7 @@ With the release from crates.io, it prints:
 
 ::
 
-    rgmin v1.6.1
+    rgmin v1.7.0
 
 With the ``develop`` branch, the short commit follows the ``#``:
 

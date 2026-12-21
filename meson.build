@@ -3,7 +3,7 @@ project(
     'c',
     'cpp',
     # [[[cog import rgmin_version as v; cog.outl(f"    version: '{v.VERSION}',")]]]
-    version: '1.6.1',
+    version: '1.7.0',
     # [[[end]]]
     meson_version: '>=1.3.0',
     default_options: ['buildtype=debugoptimized', 'warning_level=3'],

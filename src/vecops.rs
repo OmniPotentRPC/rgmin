@@ -153,7 +153,11 @@ fn avx512_ready() -> bool {
 }
 
 fn neon_ready() -> bool {
-    cfg!(all(feature = "simd", target_feature = "neon"))
+    cfg!(all(
+        feature = "simd",
+        target_arch = "aarch64",
+        target_feature = "neon"
+    ))
 }
 
 fn sve_ready() -> bool {
@@ -230,9 +234,10 @@ fn two_prod_fused(a: f64, b: f64) -> (f64, f64) {
     (p, a.mul_add(b, -p))
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(feature = "simd", target_arch = "x86_64"))]
 #[target_feature(enable = "fma")]
-fn two_prod_fma3(a: f64, b: f64) -> (f64, f64) {
+#[inline(never)]
+unsafe fn two_prod_fma3(a: f64, b: f64) -> (f64, f64) {
     two_prod_fused(a, b)
 }
 
@@ -240,16 +245,17 @@ fn two_prod_fma3(a: f64, b: f64) -> (f64, f64) {
 /// the instruction, so a scalar loop never pays for a library call.
 #[inline]
 fn two_prod(a: f64, b: f64) -> (f64, f64) {
-    #[cfg(target_arch = "x86_64")]
-    if std::is_x86_feature_detected!("fma") {
+    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+    if !matches!(choice(), Choice::Forced(Path::Scalar)) && std::is_x86_feature_detected!("fma") {
         // SAFETY: the CPU reports FMA.
         return unsafe { two_prod_fma3(a, b) };
     }
     two_prod_fused(a, b)
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(feature = "simd", target_arch = "x86_64"))]
 #[target_feature(enable = "fma")]
+#[inline(never)]
 unsafe fn dot_ordered_fma(x: ArrayView1<f64>, y: ArrayView1<f64>) -> f64 {
     let mut comp = Sum2::new();
     let mut plain = 0.0;
@@ -261,8 +267,9 @@ unsafe fn dot_ordered_fma(x: ArrayView1<f64>, y: ArrayView1<f64>) -> f64 {
     settle(comp, || plain)
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(feature = "simd", target_arch = "x86_64"))]
 #[target_feature(enable = "fma")]
+#[inline(never)]
 unsafe fn dot3_fma(a: &[f64; 3], b: &[f64; 3]) -> f64 {
     let mut comp = Sum2::new();
     let (p0, r0) = two_prod_fused(a[0], b[0]);
@@ -274,8 +281,9 @@ unsafe fn dot3_fma(a: &[f64; 3], b: &[f64; 3]) -> f64 {
     settle(comp, || (p0 + p1) + p2)
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(feature = "simd", target_arch = "x86_64"))]
 #[target_feature(enable = "fma")]
+#[inline(never)]
 unsafe fn dot_iter_fma(pairs: impl IntoIterator<Item = (f64, f64)>) -> f64 {
     let mut comp = Sum2::new();
     let mut plain = 0.0;
@@ -647,8 +655,9 @@ fn diff_sq_plain(xs: &[f64], ys: &[f64]) -> f64 {
     acc
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(feature = "simd", target_arch = "x86_64"))]
 #[target_feature(enable = "fma")]
+#[inline(never)]
 unsafe fn dot_short_fma(xs: &[f64], ys: &[f64]) -> Sum2 {
     let mut acc = Sum2::new();
     for (&x, &y) in xs.iter().zip(ys) {
@@ -658,8 +667,9 @@ unsafe fn dot_short_fma(xs: &[f64], ys: &[f64]) -> Sum2 {
     acc
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(feature = "simd", target_arch = "x86_64"))]
 #[target_feature(enable = "fma")]
+#[inline(never)]
 unsafe fn diff_sq_short_fma(xs: &[f64], ys: &[f64]) -> Sum2 {
     let mut acc = Sum2::new();
     for (&x, &y) in xs.iter().zip(ys) {
@@ -679,10 +689,11 @@ fn sum_plain(xs: &[f64]) -> f64 {
 }
 
 fn dot_contiguous(xs: &[f64], ys: &[f64]) -> f64 {
+    let picked = choice();
     if xs.len() < W {
         // Shorter than one block: the kernel is its tail loop alone.
-        #[cfg(target_arch = "x86_64")]
-        if std::is_x86_feature_detected!("fma") {
+        #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+        if !matches!(picked, Choice::Forced(Path::Scalar)) && std::is_x86_feature_detected!("fma") {
             // SAFETY: runtime check confirmed hardware FMA.
             let acc = unsafe { dot_short_fma(xs, ys) };
             return settle(acc, || dot_plain(xs, ys));
@@ -694,7 +705,6 @@ fn dot_contiguous(xs: &[f64], ys: &[f64]) -> f64 {
         }
         return settle(acc, || dot_plain(xs, ys));
     }
-    let picked = choice();
     #[cfg(feature = "par")]
     if matches!(picked, Choice::Auto) && xs.len() >= PAR_MIN_LEN {
         return settle(dot_parallel(picked, xs, ys), || dot_plain(xs, ys));
@@ -703,9 +713,10 @@ fn dot_contiguous(xs: &[f64], ys: &[f64]) -> f64 {
 }
 
 fn diff_sq_contiguous(xs: &[f64], ys: &[f64]) -> f64 {
+    let picked = choice();
     if xs.len() < W {
-        #[cfg(target_arch = "x86_64")]
-        if std::is_x86_feature_detected!("fma") {
+        #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+        if !matches!(picked, Choice::Forced(Path::Scalar)) && std::is_x86_feature_detected!("fma") {
             // SAFETY: runtime check confirmed hardware FMA.
             let acc = unsafe { diff_sq_short_fma(xs, ys) };
             return settle(acc, || diff_sq_plain(xs, ys));
@@ -718,7 +729,6 @@ fn diff_sq_contiguous(xs: &[f64], ys: &[f64]) -> f64 {
         }
         return settle(acc, || diff_sq_plain(xs, ys));
     }
-    let picked = choice();
     #[cfg(feature = "par")]
     if matches!(picked, Choice::Auto) && xs.len() >= PAR_MIN_LEN {
         return settle(diff_sq_parallel(picked, xs, ys), || diff_sq_plain(xs, ys));
@@ -1031,8 +1041,8 @@ impl Acc {
 /// projections.
 pub fn dot_ordered(x: ArrayView1<f64>, y: ArrayView1<f64>) -> f64 {
     debug_assert_eq!(x.len(), y.len());
-    #[cfg(target_arch = "x86_64")]
-    if std::is_x86_feature_detected!("fma") {
+    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+    if !matches!(choice(), Choice::Forced(Path::Scalar)) && std::is_x86_feature_detected!("fma") {
         // SAFETY: runtime check confirmed hardware FMA.
         return unsafe { dot_ordered_fma(x, y) };
     }
@@ -1093,8 +1103,8 @@ pub fn nrm2_scaled(x: &[f64]) -> f64 {
 
 /// `a . b` for two 3-vectors, one accumulator in component order.
 pub fn dot3(a: &[f64; 3], b: &[f64; 3]) -> f64 {
-    #[cfg(target_arch = "x86_64")]
-    if std::is_x86_feature_detected!("fma") {
+    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+    if !matches!(choice(), Choice::Forced(Path::Scalar)) && std::is_x86_feature_detected!("fma") {
         // SAFETY: runtime check confirmed hardware FMA.
         return unsafe { dot3_fma(a, b) };
     }
@@ -1117,8 +1127,8 @@ pub fn sum_iter(values: impl IntoIterator<Item = f64>) -> f64 {
 /// `sum_i a_i b_i` over any iterator of pairs, one accumulator in
 /// iteration order.
 pub fn dot_iter(pairs: impl IntoIterator<Item = (f64, f64)>) -> f64 {
-    #[cfg(target_arch = "x86_64")]
-    if std::is_x86_feature_detected!("fma") {
+    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+    if !matches!(choice(), Choice::Forced(Path::Scalar)) && std::is_x86_feature_detected!("fma") {
         // SAFETY: runtime check confirmed hardware FMA.
         return unsafe { dot_iter_fma(pairs) };
     }

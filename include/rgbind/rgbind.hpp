@@ -375,8 +375,6 @@ inline MappedStatus map_status(Enum code, std::string_view last_error,
 
 #ifndef RGBIND_NO_PYTHON
 
-#include <exception>
-#include <limits>
 #include <new>
 #include <type_traits>
 
@@ -538,7 +536,7 @@ public:
    * @param err Exception caught under the GIL. Moved from on success.
    * @return Void.
    */
-  void capture(nb::python_error &err) noexcept {
+  void capture(nb::python_error &err) {
     int expected = 0;
     if (!state_.compare_exchange_strong(expected, -1,
                                         std::memory_order_acq_rel,
@@ -547,18 +545,9 @@ public:
     }
     // F5: other workers see stop and return before calling Python.
     stop.store(true, std::memory_order_release);
-    try {
-      py_ = new nb::python_error(std::move(err));
-    } catch (...) {
-      py_ = nullptr;
-    }
+    py_ = new (std::nothrow) nb::python_error(std::move(err));
     if (py_ == nullptr) {
-      try {
-        cxx_ = new std::exception_ptr(std::make_exception_ptr(std::bad_alloc()));
-        state_.store(2, std::memory_order_release);
-      } catch (...) {
-        state_.store(0, std::memory_order_release);
-      }
+      state_.store(0, std::memory_order_release);
       return;
     }
     state_.store(1, std::memory_order_release);
@@ -569,7 +558,7 @@ public:
    * @param ptr Current exception. Ignored when a slot is already taken.
    * @return Void.
    */
-  void capture(std::exception_ptr ptr) noexcept {
+  void capture(std::exception_ptr ptr) {
     int expected = 0;
     if (!state_.compare_exchange_strong(expected, -1,
                                         std::memory_order_acq_rel,
@@ -577,18 +566,9 @@ public:
       return;
     }
     stop.store(true, std::memory_order_release);
-    try {
-      cxx_ = new std::exception_ptr(std::move(ptr));
-    } catch (...) {
-      cxx_ = nullptr;
-    }
+    cxx_ = new (std::nothrow) std::exception_ptr(std::move(ptr));
     if (cxx_ == nullptr) {
-      try {
-        cxx_ = new std::exception_ptr(std::make_exception_ptr(std::bad_alloc()));
-        state_.store(2, std::memory_order_release);
-      } catch (...) {
-        state_.store(0, std::memory_order_release);
-      }
+      state_.store(0, std::memory_order_release);
       return;
     }
     state_.store(2, std::memory_order_release);
@@ -642,22 +622,10 @@ public:
    * @return Void.
    */
   ~CallContext() {
-    nb::python_error *py = py_;
+    delete py_;
     py_ = nullptr;
-    std::exception_ptr *cxx = cxx_;
+    delete cxx_;
     cxx_ = nullptr;
-    if (py != nullptr && Py_IsInitialized()) {
-      try {
-        nb::gil_scoped_acquire gil;
-        if (gil.is_valid()) {
-          delete py;
-          py = nullptr;
-        }
-      } catch (...) {
-      }
-    }
-    delete cxx;
-    // py is leaked when the GIL cannot be taken: DECREF off-GIL is undefined.
   }
 
 private:
@@ -952,20 +920,10 @@ inline nb::ndarray<nb::numpy, double> echo_f64(const F64Array &arr) {
   std::size_t count = 1;
   for (std::size_t i = 0; i < nd; ++i) {
     shape[i] = arr.shape(i);
-    if (shape[i] != 0 &&
-        count > std::numeric_limits<std::size_t>::max() / shape[i]) {
-      throw std::invalid_argument("rgbind::echo_f64: shape product overflows");
-    }
     count *= shape[i];
   }
-  if (count > std::numeric_limits<std::size_t>::max() / sizeof(double)) {
-    throw std::invalid_argument("rgbind::echo_f64: byte size overflows");
-  }
-  if (count != 0 && arr.data() == nullptr) {
-    throw std::invalid_argument("rgbind::echo_f64: null data");
-  }
   double *data = new double[count == 0 ? 1 : count];
-  if (count != 0) {
+  if (count != 0 && arr.data() != nullptr) {
     std::memcpy(data, arr.data(), count * sizeof(double));
   }
   nb::capsule owner(data, [](void *ptr) noexcept {
