@@ -8,6 +8,7 @@
 //! <https://doi.org/10.1145/2049662.2049669>. The compact form is Byrd,
 //! Nocedal and Schnabel, <https://doi.org/10.1007/BF01582063>.
 
+use crate::vecops::Dot2;
 use ndarray::{Array1, Array2, ArrayView1, Axis};
 
 use super::Pair;
@@ -24,7 +25,7 @@ impl Compact {
     /// The compact matrix of `pairs`, oldest first. No pairs is `B = I`.
     pub(super) fn new(n: usize, pairs: &[Pair]) -> Self {
         let m = pairs.len();
-        let theta = pairs.last().map_or(1.0, |p| p.y.dot(&p.y) * p.rho);
+        let theta = pairs.last().map_or(1.0, |p| p.y.dot2(&p.y) * p.rho);
         let mut w = Array2::zeros((n, 2 * m));
         let mut k = Array2::zeros((2 * m, 2 * m));
         for (i, pi) in pairs.iter().enumerate() {
@@ -33,10 +34,10 @@ impl Compact {
             k[(i, i)] = -1.0 / pi.rho;
             for (j, pj) in pairs.iter().enumerate() {
                 if i > j {
-                    k[(m + i, j)] = pi.s.dot(&pj.y);
+                    k[(m + i, j)] = pi.s.dot2(&pj.y);
                     k[(j, m + i)] = k[(m + i, j)];
                 }
-                k[(m + i, m + j)] = theta * pi.s.dot(&pj.s);
+                k[(m + i, m + j)] = theta * pi.s.dot2(&pj.s);
             }
         }
         Self { theta, w, k }
@@ -72,7 +73,7 @@ fn solve(mut a: Array2<f64>, mut b: Array1<f64>) -> Option<Array1<f64>> {
         }
     }
     for r in (0..n).rev() {
-        let tail: f64 = ((r + 1)..n).map(|j| a[(r, j)] * b[j]).sum();
+        let tail = crate::vecops::dot_iter(((r + 1)..n).map(|j| (a[(r, j)], b[j])));
         b[r] = (b[r] - tail) / a[(r, r)];
     }
     Some(b)
@@ -108,13 +109,13 @@ pub(super) fn cauchy(
     }
     breaks.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut xcp = x.to_owned();
-    let mut p = b.w.t().dot(&d);
+    let mut p = b.w.t().dot2(&d);
     let mut c = Array1::zeros(p.len());
-    let mut f1 = -d.dot(&d);
+    let mut f1 = -d.dot2(&d);
     if f1 == 0.0 {
         return Some((xcp, c));
     }
-    let f2_org = -b.theta * f1 - p.dot(&b.mv(&p)?);
+    let f2_org = -b.theta * f1 - p.dot2(&b.mv(&p)?);
     let mut f2 = f2_org;
     let mut dtm = -f1 / f2;
     let mut t_old = 0.0;
@@ -131,8 +132,8 @@ pub(super) fn cauchy(
         d[i] = 0.0;
         let wi = b.w.row(i).to_owned();
         let mw = b.mv(&wi)?;
-        f1 += dt * f2 + di * di - b.theta * di * zi + di * c.dot(&mw);
-        f2 += -b.theta * di * di + 2.0 * di * p.dot(&mw) - di * di * wi.dot(&mw);
+        f1 += dt * f2 + di * di - b.theta * di * zi + di * c.dot2(&mw);
+        f2 += -b.theta * di * di + 2.0 * di * p.dot2(&mw) - di * di * wi.dot2(&mw);
         p.scaled_add(-di, &wi);
         f2 = f2.max(f64::EPSILON * f2_org);
         dtm = if k + 1 == breaks.len() && bounded {
@@ -175,17 +176,17 @@ pub(super) fn subspace(
     let r: Array1<f64> = free
         .iter()
         .zip(wf.rows())
-        .map(|(&i, w)| w.dot(&mc) - g[i] - th * (xcp[i] - x[i]))
+        .map(|(&i, w)| w.dot2(&mc) - g[i] - th * (xcp[i] - x[i]))
         .collect();
-    let u = solve(&b.k - &(wf.t().dot(&wf) / th), wf.t().dot(&r))?;
-    let d = &r / th + &(wf.dot(&u) / (th * th));
+    let u = solve(&b.k - &(wf.t().dot2(&wf) / th), wf.t().dot2(&r))?;
+    let d = &r / th + &(wf.dot2(&u) / (th * th));
     let mut xbar = xcp.clone();
     let mut clipped = false;
     for (&i, &di) in free.iter().zip(&d) {
         xbar[i] = (xcp[i] + di).max(lo[i]).min(hi[i]);
         clipped |= xbar[i] != xcp[i] + di;
     }
-    if !clipped || (&xbar - &x).dot(&g) <= 0.0 {
+    if !clipped || (&xbar - &x).dot2(&g) <= 0.0 {
         return Some(xbar);
     }
     let alpha = free.iter().zip(&d).fold(1.0_f64, |a, (&i, &di)| match di {

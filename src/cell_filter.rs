@@ -519,11 +519,14 @@ where
         let mut gradient = vec![0.0; 3 * (self.natoms + 3)];
         for atom in 0..self.natoms {
             for axis in 0..3 {
-                let mut pulled = 0.0;
+                let mut pulled = crate::vecops::Acc::new();
                 for source in 0..3 {
-                    pulled += sample.forces[3 * atom + source] * decoded.used.m[source][axis];
+                    pulled.add_prod(
+                        sample.forces[3 * atom + source],
+                        decoded.used.m[source][axis],
+                    );
                 }
-                gradient[3 * atom + axis] = -pulled;
+                gradient[3 * atom + axis] = -pulled.value();
             }
         }
         let cell_force = match self.kind {
@@ -622,11 +625,11 @@ fn cartesian_positions(reference: &[f64], deform: Mat3) -> Vec<f64> {
     let natoms = reference.len() / 3;
     for atom in 0..natoms {
         for axis in 0..3 {
-            let mut acc = 0.0;
+            let mut acc = crate::vecops::Acc::new();
             for source in 0..3 {
-                acc += reference[3 * atom + source] * deform.m[axis][source];
+                acc.add_prod(reference[3 * atom + source], deform.m[axis][source]);
             }
-            out[3 * atom + axis] = acc;
+            out[3 * atom + axis] = acc.value();
         }
     }
     out
@@ -639,13 +642,13 @@ fn frechet_force(exponent: Mat3, force_on_f: Mat3, cell_factor: f64, exp_cell_fa
             let mut direction = Mat3::zero();
             direction.m[row][col] = 1.0;
             let derivative = expm_frechet(exponent, direction);
-            let mut paired = 0.0;
+            let mut paired = crate::vecops::Acc::new();
             for i in 0..3 {
                 for j in 0..3 {
-                    paired += derivative.m[i][j] * force_on_f.m[i][j];
+                    paired.add_prod(derivative.m[i][j], force_on_f.m[i][j]);
                 }
             }
-            out.m[row][col] = paired / cell_factor / exp_cell_factor;
+            out.m[row][col] = paired.value() / cell_factor / exp_cell_factor;
         }
     }
     out
@@ -770,13 +773,13 @@ impl Mat3 {
     }
 
     fn frobenius(self) -> f64 {
-        let mut sum = 0.0;
+        let mut sum = crate::vecops::Acc::new();
         for row in self.m {
             for value in row {
-                sum += value * value;
+                sum.add_prod(value, value);
             }
         }
-        libm::sqrt(sum)
+        libm::sqrt(sum.value())
     }
 
     fn is_finite(self) -> bool {
@@ -864,11 +867,11 @@ fn mul_n<const N: usize>(left: &[[f64; N]; N], right: &[[f64; N]; N]) -> [[f64; 
     let mut out = [[0.0; N]; N];
     for i in 0..N {
         for j in 0..N {
-            let mut acc = 0.0;
+            let mut acc = crate::vecops::Acc::new();
             for k in 0..N {
-                acc += left[i][k] * right[k][j];
+                acc.add_prod(left[i][k], right[k][j]);
             }
-            out[i][j] = acc;
+            out[i][j] = acc.value();
         }
     }
     out
@@ -877,12 +880,12 @@ fn mul_n<const N: usize>(left: &[[f64; N]; N], right: &[[f64; N]; N]) -> [[f64; 
 fn inf_norm<const N: usize>(matrix: &[[f64; N]; N]) -> f64 {
     let mut max = 0.0;
     for row in matrix {
-        let mut sum = 0.0;
+        let mut sum = crate::vecops::Acc::new();
         for value in row {
-            sum += value.abs();
+            sum.add(value.abs());
         }
-        if sum > max {
-            max = sum;
+        if sum.value() > max {
+            max = sum.value();
         }
     }
     max
@@ -908,15 +911,15 @@ fn logm(matrix: Mat3) -> Option<Mat3> {
 
 fn near_scalar(matrix: Mat3) -> Option<f64> {
     let mean = (matrix.m[0][0] + matrix.m[1][1] + matrix.m[2][2]) / 3.0;
-    let mut error = 0.0;
+    let mut error = crate::vecops::Acc::new();
     for i in 0..3 {
         for j in 0..3 {
             let target = if i == j { mean } else { 0.0 };
             let delta = matrix.m[i][j] - target;
-            error += delta * delta;
+            error.add_prod(delta, delta);
         }
     }
-    if libm::sqrt(error) <= 1.0e-12 * (mean.abs() + 1.0) {
+    if libm::sqrt(error.value()) <= 1.0e-12 * (mean.abs() + 1.0) {
         Some(mean)
     } else {
         None

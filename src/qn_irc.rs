@@ -11,6 +11,7 @@
 //! inside the ball, Gonzalez--Schlegel equality is restored by the
 //! radial [`IrcTrust::project`]. Algebra is [`crate::vecops`].
 
+use crate::vecops::Dot2;
 use ndarray::{Array1, Array2};
 
 use crate::hvp::sym_eig_jacobi;
@@ -61,10 +62,11 @@ impl BfgsModel {
     /// saddle. `pairs` stays 0; only [`Self::update`] counts.
     pub fn seed_mode(&mut self, u: &Array1<f64>, lam: f64) {
         let n = self.b.nrows().min(u.len());
-        let mut nrm = 0.0;
+        let mut nrm = crate::vecops::Acc::new();
         for i in 0..n {
-            nrm += u[i] * u[i];
+            nrm.add_prod(u[i], u[i]);
         }
+        let mut nrm = nrm.value();
         nrm = nrm.sqrt();
         if nrm <= 1e-16 {
             return;
@@ -144,7 +146,7 @@ pub(crate) fn bfgs_hessian_outcome(
     if ys <= HESSIAN_CURVATURE_FLOOR {
         return BfgsHessianOutcome::RefusedGradientStep;
     }
-    let bs = b.dot(s);
+    let bs = b.dot2(s);
     let sbs = dot(s.view(), bs.view());
     if sbs.abs() <= HESSIAN_CURVATURE_FLOOR {
         return BfgsHessianOutcome::RefusedStepHessianStep;
@@ -207,7 +209,7 @@ pub fn qn_get_s(
     order: usize,
     alpha: f64,
 ) -> (Array1<f64>, Array1<f64>) {
-    let vg = evecs.t().dot(g);
+    let vg = evecs.t().dot2(g);
     let n = evals.len();
     let mut sproj = Array1::zeros(n);
     let mut dsproj = Array1::zeros(n);
@@ -228,8 +230,8 @@ pub fn qn_get_s(
         sproj[i] = vg[i] / denom;
         dsproj[i] = sproj[i] * one / denom;
     }
-    let s = -evecs.dot(&sproj);
-    let dsda = evecs.dot(&dsproj);
+    let s = -evecs.dot2(&sproj);
+    let dsda = evecs.dot2(&dsproj);
     (s, dsda)
 }
 
@@ -292,8 +294,8 @@ pub fn qn_irc_get_s(
     d1: &Array1<f64>,
     alpha: f64,
 ) -> (Array1<f64>, Array1<f64>) {
-    let vg = evecs.t().dot(g);
-    let vd1 = evecs.t().dot(d1);
+    let vg = evecs.t().dot2(g);
+    let vd1 = evecs.t().dot2(d1);
     let n = evals.len();
     let mut sproj = Array1::zeros(n);
     let mut dsproj = Array1::zeros(n);
@@ -302,7 +304,7 @@ pub fn qn_irc_get_s(
         sproj[i] = -(vg[i] + alpha * vd1[i]) / denom;
         dsproj[i] = -(sproj[i] + vd1[i]) / denom;
     }
-    (evecs.dot(&sproj), evecs.dot(&dsproj))
+    (evecs.dot2(&sproj), evecs.dot2(&dsproj))
 }
 
 /// Cartesian gradient and \(d_1\) into the mass-weighted stepper metric.

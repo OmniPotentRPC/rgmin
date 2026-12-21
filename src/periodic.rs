@@ -98,11 +98,11 @@ impl Panel {
         if tau == 0.0 {
             return;
         }
-        let mut dot = y[k];
+        let mut dot = crate::vecops::Acc::from_value(y[k]);
         for row in (k + 1)..self.rows {
-            dot += self.v[row * self.cols + k] * y[row];
+            dot.add_prod(self.v[row * self.cols + k], y[row]);
         }
-        let scale = tau * dot;
+        let scale = tau * dot.value();
         y[k] -= scale;
         for row in (k + 1)..self.rows {
             y[row] -= scale * self.v[row * self.cols + k];
@@ -119,12 +119,12 @@ fn column_norm(work: &[f64], width: usize, column: usize, first: usize, rows: us
     if scale == 0.0 {
         return 0.0;
     }
-    let mut sum = 0.0;
+    let mut sum = crate::vecops::Acc::new();
     for row in first..rows {
         let ratio = work[row * width + column] / scale;
-        sum += ratio * ratio;
+        sum.add_prod(ratio, ratio);
     }
-    scale * sum.sqrt()
+    scale * sum.value().sqrt()
 }
 
 /// In-place Householder QR of the first `cols` columns of a row-major
@@ -150,11 +150,11 @@ fn householder(work: &mut [f64], rows: usize, width: usize, cols: usize) -> Pane
         }
         work[k * width + k] = beta;
         for column in (k + 1)..width {
-            let mut dot = work[k * width + column];
+            let mut dot = crate::vecops::Acc::from_value(work[k * width + column]);
             for row in (k + 1)..rows {
-                dot += v[row * cols + k] * work[row * width + column];
+                dot.add_prod(v[row * cols + k], work[row * width + column]);
             }
-            let scale = tau[k] * dot;
+            let scale = tau[k] * dot.value();
             work[k * width + column] -= scale;
             for row in (k + 1)..rows {
                 work[row * width + column] -= scale * v[row * cols + k];
@@ -351,7 +351,7 @@ impl CyclicFactor {
                     best = index;
                 }
             }
-            let projected: f64 = z.iter().zip(&x).map(|(a, b)| a * b).sum();
+            let projected = crate::vecops::dot_iter(z.iter().zip(&x).map(|(a, b)| (*a, *b)));
             if !projected.is_finite() {
                 return Err(CyclicError::NonFiniteNormEstimate);
             }
@@ -381,68 +381,68 @@ impl CyclicFactor {
 }
 
 fn finite_abs_sum(values: &[f64]) -> Result<f64, CyclicError> {
-    let mut sum = 0.0;
+    let mut sum = crate::vecops::Acc::new();
     for value in values {
-        sum += value.abs();
-        if !sum.is_finite() {
+        sum.add(value.abs());
+        if !sum.value().is_finite() {
             return Err(CyclicError::NonFiniteNormEstimate);
         }
     }
-    Ok(sum)
+    Ok(sum.value())
 }
 
 fn subtract_product(rhs: &mut [f64], matrix: &[f64], rows: usize, cols: usize, x: &[f64]) {
     for row in 0..rows {
-        let mut sum = 0.0;
+        let mut sum = crate::vecops::Acc::new();
         for column in 0..cols {
-            sum += matrix[row * cols + column] * x[column];
+            sum.add_prod(matrix[row * cols + column], x[column]);
         }
-        rhs[row] -= sum;
+        rhs[row] -= sum.value();
     }
 }
 
 fn transpose_subtract(rhs: &mut [f64], matrix: &[f64], rows: usize, cols: usize, v: &[f64]) {
     for column in 0..cols {
-        let mut sum = 0.0;
+        let mut sum = crate::vecops::Acc::new();
         for row in 0..rows {
-            sum += matrix[row * cols + column] * v[row];
+            sum.add_prod(matrix[row * cols + column], v[row]);
         }
-        rhs[column] -= sum;
+        rhs[column] -= sum.value();
     }
 }
 
 fn upper_solve(r: &[f64], n: usize, rhs: &mut [f64]) -> Result<(), CyclicError> {
     for row in (0..n).rev() {
-        let mut sum = rhs[row];
+        let mut sum = crate::vecops::Acc::from_value(rhs[row]);
         for column in (row + 1)..n {
-            sum -= r[row * n + column] * rhs[column];
+            sum.sub_prod(r[row * n + column], rhs[column]);
         }
         let diagonal = r[row * n + row];
         if diagonal == 0.0 {
             return Err(CyclicError::Singular);
         }
-        rhs[row] = sum / diagonal;
+        rhs[row] = sum.value() / diagonal;
     }
     Ok(())
 }
 
 fn lower_transpose_solve(r: &[f64], n: usize, rhs: &mut [f64]) -> Result<(), CyclicError> {
     for row in 0..n {
-        let mut sum = rhs[row];
+        let mut sum = crate::vecops::Acc::from_value(rhs[row]);
         for inner in 0..row {
-            sum -= r[inner * n + row] * rhs[inner];
+            sum.sub_prod(r[inner * n + row], rhs[inner]);
         }
         let diagonal = r[row * n + row];
         if diagonal == 0.0 {
             return Err(CyclicError::Singular);
         }
-        rhs[row] = sum / diagonal;
+        rhs[row] = sum.value() / diagonal;
     }
     Ok(())
 }
 
 fn diagonal_log(r: &[f64], n: usize) -> Result<f64, CyclicError> {
-    let mut total = 0.0;
+    let mut total = crate::vecops::Acc::new();
     for index in 0..n {
         let value = r[index * n + index].abs();
         if !value.is_finite() {
@@ -451,9 +451,9 @@ fn diagonal_log(r: &[f64], n: usize) -> Result<f64, CyclicError> {
         if value == 0.0 {
             return Err(CyclicError::Singular);
         }
-        total += value.ln();
+        total.add(value.ln());
     }
-    Ok(total)
+    Ok(total.value())
 }
 
 fn upper_block(work: &[f64], width: usize, n: usize, column0: usize) -> Vec<f64> {
@@ -705,32 +705,32 @@ pub fn bordered_cyclic_log_abs(
     let mut column_norms1 = vec![0.0; matrix_order];
     for (block, transfer) in transfers.iter().enumerate() {
         for column in 0..m {
-            let mut sum = 0.0;
+            let mut sum = crate::vecops::Acc::new();
             for row in 0..m {
                 let mut entry = -transfer[row * m + column];
                 if b == 1 && row == column {
                     entry += 1.0;
                 }
-                sum += entry.abs();
-                if !sum.is_finite() {
+                sum.add(entry.abs());
+                if !sum.value().is_finite() {
                     return Err(CyclicError::NonFiniteNormEstimate);
                 }
             }
             if b > 1 {
-                sum += 1.0;
-                if !sum.is_finite() {
+                sum.add(1.0);
+                if !sum.value().is_finite() {
                     return Err(CyclicError::NonFiniteNormEstimate);
                 }
             }
             if block == 0 {
                 for vector in row_border {
-                    sum += vector[column].abs();
-                    if !sum.is_finite() {
+                    sum.add(vector[column].abs());
+                    if !sum.value().is_finite() {
                         return Err(CyclicError::NonFiniteNormEstimate);
                     }
                 }
             }
-            column_norms1[block * m + column] = sum;
+            column_norms1[block * m + column] = sum.value();
         }
     }
     for (slot, vector) in column_border.iter().enumerate() {

@@ -226,12 +226,13 @@ fn inv_sqrt_spd(g: &[f64], p: usize) -> Option<Vec<f64>> {
         v[i + p * i] = 1.0;
     }
     for _ in 0..(16 * p) {
-        let mut off = 0.0;
+        let mut off = crate::vecops::Acc::new();
         for j in 1..p {
             for i in 0..j {
-                off += a[i + p * j].abs();
+                off.add(a[i + p * j].abs());
             }
         }
+        let off = off.value();
         if off < 1e-15 {
             break;
         }

@@ -508,7 +508,8 @@ with_setters!(GmresOptions {
 });
 
 fn dot(left: &[f64], right: &[f64]) -> f64 {
-    left.iter().zip(right).map(|(a, b)| a * b).sum()
+    let n = left.len().min(right.len());
+    crate::vecops::dot_slice(&left[..n], &right[..n])
 }
 
 fn norm(vector: &[f64]) -> f64 {
@@ -530,12 +531,12 @@ fn norm(vector: &[f64]) -> f64 {
     if largest >= unscaled_lower && largest <= unscaled_upper {
         return dot(vector, vector).sqrt();
     }
-    let mut sum_squares = 0.0;
+    let mut sum_squares = crate::vecops::Acc::new();
     for value in vector {
         let ratio = value / largest;
-        sum_squares += ratio * ratio;
+        sum_squares.add_prod(ratio, ratio);
     }
-    largest * sum_squares.sqrt()
+    largest * sum_squares.value().sqrt()
 }
 
 fn finite(vector: &[f64]) -> bool {
@@ -553,10 +554,11 @@ fn projected_coefficients(
     let count = columns.len();
     let mut coefficients = vec![0.0; count];
     for row in (0..count).rev() {
-        let mut value = transformed_rhs[row];
+        let mut value = crate::vecops::Acc::from_value(transformed_rhs[row]);
         for column in (row + 1)..count {
-            value -= columns[column][row] * coefficients[column];
+            value.sub_prod(columns[column][row], coefficients[column]);
         }
+        let value = value.value();
         let diagonal = columns[row][row];
         if !diagonal.is_finite() {
             return Err(KrylovRefusal::NonFinite);

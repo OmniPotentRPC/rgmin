@@ -312,7 +312,7 @@ fn identity(m: usize) -> Vec<f64> {
 
 fn norm1(a: &[f64], m: usize) -> f64 {
     (0..m)
-        .map(|column| (0..m).map(|row| a[row * m + column].abs()).sum::<f64>())
+        .map(|column| crate::vecops::sum_iter((0..m).map(|row| a[row * m + column].abs())))
         .fold(
             0.0,
             |acc, col| {
@@ -356,11 +356,11 @@ fn solve(mut a: Vec<f64>, mut b: Vec<f64>, m: usize) -> Result<Vec<f64>, MagnusE
     for column in (0..m).rev() {
         let diagonal = a[column * m + column];
         for k in 0..m {
-            let mut value = b[column * m + k];
+            let mut value = crate::vecops::Acc::from_value(b[column * m + k]);
             for inner in column + 1..m {
-                value -= a[column * m + inner] * b[inner * m + k];
+                value.sub_prod(a[column * m + inner], b[inner * m + k]);
             }
-            b[column * m + k] = value / diagonal;
+            b[column * m + k] = value.value() / diagonal;
         }
     }
     Ok(b)

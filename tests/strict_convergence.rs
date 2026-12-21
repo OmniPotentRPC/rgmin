@@ -162,7 +162,7 @@ fn many_step_runs_converge_identically_in_strict_mode() {
     let cases: Vec<(&str, Method, Option<usize>)> = vec![
         ("sr1", Method::Sr1, Some(76)),
         ("sr2", Method::Sr2, Some(34)),
-        ("ode12r", Method::Ode12r, Some(558)),
+        ("ode12r", Method::Ode12r, Some(546)),
         ("bfgs", Method::Bfgs, None),
         ("lbfgs", Method::lbfgs(), None),
         ("steepest", Method::Steepest, None),
@@ -229,7 +229,7 @@ fn trust_region_rejections_are_not_stalls() {
 /// The session runs the same methods and agrees with the one-shot.
 #[test]
 fn session_runs_converge_identically_in_strict_mode() {
-    for (method, steps) in [(Method::Sr1, 76), (Method::Sr2, 34), (Method::Ode12r, 558)] {
+    for (method, steps) in [(Method::Sr1, 76), (Method::Sr2, 34), (Method::Ode12r, 546)] {
         let mut lax_solver = Solver::new(method.clone(), rose_control(), 2);
         let mut lax_x = array![ROSE_START[0], ROSE_START[1]];
         let lax = lax_solver.run(&rose(), &mut lax_x).unwrap();

@@ -25,8 +25,13 @@ fn ellipse() -> Oracle<impl Fn(ArrayView1<f64>) -> (f64, Array1<f64>) + Send + S
     })
 }
 
+// A line minimum found from energies places the point to about the square
+// root of the unit roundoff, so the exact-search runs stop on a gradient
+// above that resolution.
+const EXACT_GTOL: f64 = 1e-7;
+
 fn exact_cg_solver(nstcgsteep: u32) -> Solver {
-    let mut solver = Solver::new(Method::GromacsCg, control(0.1, 1e-10, 10), 3);
+    let mut solver = Solver::new(Method::GromacsCg, control(0.1, EXACT_GTOL, 10), 3);
     solver.set_linesearch(LineSearch::brent(80, 1e-15));
     solver
         .set_gromacs_cg_config(GromacsCgConfig::default().with_nstcgsteep(nstcgsteep))
@@ -911,7 +916,7 @@ fn gromacs_cg_step_count_matches_maxiter_on_analytic_quadratic() {
         (3, 3, Status::Tolerance),
         (10, 3, Status::Tolerance),
     ] {
-        let ctrl = control(0.1, 1e-10, budget);
+        let ctrl = control(0.1, EXACT_GTOL, budget);
         let rep = minimize_method(&objective, start.clone(), &ctrl, Method::GromacsCg, ls).unwrap();
         assert_eq!(rep.steps, want_steps, "minimize_method budget={budget}");
         assert_eq!(rep.status, want_status, "minimize_method budget={budget}");

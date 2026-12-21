@@ -67,7 +67,7 @@ fn fletcher_reeves_reaches_gtol_without_stopping_at_iteration_sixteen() {
 fn polak_ribiere_keeps_the_two_dimensional_counts() {
     let fixed = run(2, Conjugacy::PolakRibiere, 20, 0.0);
     assert_eq!(fixed.steps, 20);
-    assert_eq!(fixed.evals, 120, "{fixed:?}");
+    assert_eq!(fixed.evals, 148, "{fixed:?}");
     let solved = run(2, Conjugacy::PolakRibiere, 500, 1e-5);
     assert_eq!(solved.status, Status::Tolerance);
     assert_eq!(solved.steps, 11, "{solved:?}");
@@ -81,6 +81,6 @@ fn polak_ribiere_keeps_the_ten_dimensional_counts() {
     assert_eq!(fixed.evals, 58, "{fixed:?}");
     let solved = run(10, Conjugacy::PolakRibiere, 2000, 1e-5);
     assert_eq!(solved.status, Status::Tolerance);
-    assert_eq!(solved.steps, 278, "{solved:?}");
-    assert_eq!(solved.evals, 638, "{solved:?}");
+    assert_eq!(solved.steps, 269, "{solved:?}");
+    assert_eq!(solved.evals, 620, "{solved:?}");
 }

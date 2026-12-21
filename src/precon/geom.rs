@@ -37,7 +37,7 @@ pub(super) fn mic(a: [f64; 3], b: [f64; 3], lengths: Option<[f64; 3]>) -> [f64; 
 }
 
 pub(super) fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    crate::vecops::dot3(&a, &b)
 }
 
 pub(super) fn norm3(a: [f64; 3]) -> f64 {

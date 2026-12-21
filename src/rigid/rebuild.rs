@@ -133,7 +133,7 @@ impl RigidWorkspace {
         if frozen.len() != n || !frozen.iter().any(|b| *b != 0) {
             return m;
         }
-        let mut g = [[0.0; 6]; 6];
+        let mut gram = [[crate::vecops::Acc::new(); 6]; 6];
         for i in 0..n {
             if frozen[i] == 0 {
                 continue;
@@ -141,10 +141,11 @@ impl RigidWorkspace {
             for a in 0..m {
                 let va = self.cand[a * n + i];
                 for b in 0..m {
-                    g[a][b] += va * self.cand[b * n + i];
+                    gram[a][b].add_prod(va, self.cand[b * n + i]);
                 }
             }
         }
+        let g = gram.map(|row| row.map(|entry| entry.value()));
         let (eval, evec) = jacobi6(g, m);
         let mut peak = 0.0_f64;
         for k in 0..m {
@@ -162,10 +163,11 @@ impl RigidWorkspace {
         for s in 0..nk {
             let col = keep[s];
             for i in 0..n {
-                let mut acc = 0.0;
+                let mut acc = crate::vecops::Acc::new();
                 for j in 0..m {
-                    acc += self.cand[j * n + i] * evec[j][col];
+                    acc.add_prod(self.cand[j * n + i], evec[j][col]);
                 }
+                let mut acc = acc.value();
                 if frozen[i] != 0 {
                     acc = 0.0;
                 }

@@ -269,7 +269,7 @@ impl StopNorm {
                 let mut i = 0;
                 while i < g.len() {
                     let end = (i + 3).min(g.len());
-                    let r2: f64 = (i..end).map(|k| g[k] * g[k]).sum();
+                    let r2 = crate::vecops::dot_iter((i..end).map(|k| (g[k], g[k])));
                     if !r2.is_finite() {
                         return f64::INFINITY;
                     }

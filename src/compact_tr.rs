@@ -238,11 +238,8 @@ fn two_loop(model: &Model<'_>, g: &[f64]) -> Vec<f64> {
 }
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
-    let mut s = 0.0;
-    for (x, y) in a.iter().zip(b.iter()) {
-        s += *x * *y;
-    }
-    s
+    let n = a.len().min(b.len());
+    crate::vecops::dot_slice(&a[..n], &b[..n])
 }
 
 fn axpy(a: f64, x: &[f64], y: &mut [f64]) {
@@ -256,7 +253,7 @@ fn max_atom(v: &[f64]) -> f64 {
     let mut i = 0;
     while i < v.len() {
         let end = (i + 3).min(v.len());
-        let r2: f64 = v[i..end].iter().map(|x| x * x).sum();
+        let r2 = crate::vecops::dot_slice(&v[i..end], &v[i..end]);
         m = m.max(r2.sqrt());
         i = end;
     }
@@ -302,10 +299,11 @@ fn solve_linear(n: usize, a: &[f64], rhs: &[f64]) -> Option<Vec<f64>> {
     }
     let mut x = vec![0.0; n];
     for i in (0..n).rev() {
-        let mut s = b[i];
+        let mut s = crate::vecops::Acc::from_value(b[i]);
         for j in (i + 1)..n {
-            s -= m[i * n + j] * x[j];
+            s.sub_prod(m[i * n + j], x[j]);
         }
+        let s = s.value();
         let diag = m[i * n + i];
         if !diag.is_finite() || diag.abs() < 1e-18 {
             return None;

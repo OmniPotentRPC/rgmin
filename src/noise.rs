@@ -146,7 +146,7 @@ pub fn ecnoise(values: &[f64]) -> Result<NoiseEstimate> {
         let jf = j as f64;
         gamma *= 0.5 * (jf / (2.0 * jf - 1.0));
         let active = &diffs[..count];
-        let mean_sq = active.iter().map(|t| t * t).sum::<f64>() / count as f64;
+        let mean_sq = crate::vecops::dot_slice(active, active) / count as f64;
         level[j - 1] = (gamma * mean_sq).sqrt();
         let emin = active.iter().copied().fold(f64::INFINITY, f64::min);
         let emax = active.iter().copied().fold(f64::NEG_INFINITY, f64::max);
@@ -271,7 +271,7 @@ where
     O: Gradient<f64> + Objective<f64> + Sync + ?Sized,
 {
     let k = k.max(1);
-    let mut sum_sq = 0.0;
+    let mut sum_sq = crate::vecops::Acc::new();
     let mut n_ok = 0usize;
     let mut level = Vec::new();
     let mut last_fail = None;
@@ -279,7 +279,7 @@ where
         let est =
             sample_gradient_noise_one(objective, x, direction, h, m, direction_seed(seed, j))?;
         if est.ok == NoiseFlag::Detected {
-            sum_sq += est.eps * est.eps;
+            sum_sq.add_prod(est.eps, est.eps);
             n_ok += 1;
             if level.is_empty() {
                 level = est.level;
@@ -292,7 +292,7 @@ where
         return Ok(last_fail.expect("k >= 1 produces a table"));
     }
     Ok(NoiseEstimate {
-        eps: (sum_sq / n_ok as f64).sqrt(),
+        eps: (sum_sq.value() / n_ok as f64).sqrt(),
         level,
         ok: NoiseFlag::Detected,
     })

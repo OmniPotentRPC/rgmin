@@ -9,9 +9,10 @@
 //!
 //! Pair assembly is a cell list. Occupied bins are visited in
 //! lexicographic order and the pairs are sorted by atom index. A
-//! matrix-vector product writes each row from that row's own sum. Every
-//! dot product in the solve folds fixed chunks of 1024 in chunk order,
-//! starting from `0.0`, in every build and at every length. The `par`
+//! matrix-vector product writes each row from that row's own compensated
+//! sum. Every dot product in the solve takes one compensated inner
+//! product per fixed chunk of 1024 and adds the chunk values in chunk
+//! order, in every build and at every length. The `par`
 //! feature only decides whether those chunks run concurrently. Each
 //! kernel has its own atom-count gate, and the gate does not read the
 //! thread count.
@@ -122,6 +123,7 @@ pub enum PreconSpec<'a> {
     },
 }
 
+use crate::vecops::Dot2;
 use std::sync::Arc;
 
 use ndarray::{Array1, Array2, ArrayView1};
@@ -622,12 +624,12 @@ pub fn max_atom_displacement(previous: ArrayView1<f64>, current: ArrayView1<f64>
     }
     let mut best = 0.0_f64;
     for i in (0..previous.len()).step_by(3) {
-        let mut s = 0.0;
+        let mut s = crate::vecops::Acc::new();
         for k in 0..3 {
             let d = previous[i + k] - current[i + k];
-            s += d * d;
+            s.add_prod(d, d);
         }
-        best = best.max(s.sqrt());
+        best = best.max(s.value().sqrt());
     }
     best
 }
@@ -827,12 +829,13 @@ where
             what: "gradient length does not match positions",
         });
     }
-    let mut num = 0.0;
+    let mut num = crate::vecops::Acc::new();
     for i in 0..positions.len() {
-        num += (g1[i] - g0[i]) * v[i];
+        num.add_prod(g1[i] - g0[i], v[i]);
     }
+    let num = num.value();
     let pv = p1.apply(v.view());
-    let den = v.dot(&pv);
+    let den = v.dot2(&pv);
     if !(den.is_finite() && den.abs() > 1e-30 && num.is_finite()) {
         return Err(Error::Precon {
             what: "mu estimate denominator vanished",
@@ -887,11 +890,12 @@ where
             what: "gradient length does not match positions",
         });
     }
-    let mut num = 0.0;
+    let mut num = crate::vecops::Acc::new();
     for i in 0..positions.len() {
-        num += (g1[i] - grad_here[i]) * v[i];
+        num.add_prod(g1[i] - grad_here[i], v[i]);
     }
-    let den = v.dot(&metric.apply(v.view()));
+    let num = num.value();
+    let den = v.dot2(&metric.apply(v.view()));
     if !(den.is_finite() && den.abs() > 1e-30 && num.is_finite()) {
         return Err(Error::Precon {
             what: "mu estimate denominator vanished",
@@ -946,12 +950,12 @@ fn position_span(positions: ArrayView1<f64>) -> [f64; 3] {
 }
 
 fn cartesian_distance(positions: ArrayView1<f64>, i: usize, j: usize) -> f64 {
-    let mut s = 0.0;
+    let mut s = crate::vecops::Acc::new();
     for a in 0..3 {
         let d = positions[3 * i + a] - positions[3 * j + a];
-        s += d * d;
+        s.add_prod(d, d);
     }
-    s.sqrt()
+    s.value().sqrt()
 }
 
 type BondRow = (usize, usize, f64);
@@ -1298,11 +1302,11 @@ where
 }
 
 fn row_dot(a: &Csr, x: &[f64], i: usize) -> f64 {
-    let mut s = 0.0;
+    let mut s = crate::vecops::Acc::new();
     for k in a.row_ptr[i]..a.row_ptr[i + 1] {
-        s += a.val[k] * x[a.col_idx[k]];
+        s.add_prod(a.val[k], x[a.col_idx[k]]);
     }
-    s
+    s.value()
 }
 
 fn matvec(a: &Csr, x: &[f64], y: &mut [f64], gate: usize) {
@@ -1327,8 +1331,8 @@ fn matvec(a: &Csr, x: &[f64], y: &mut [f64], gate: usize) {
     }
 }
 
-/// Dot product. Chunks of [`DOT_CHUNK`] are summed left to right from
-/// `0.0` in every build. The `par` feature evaluates the chunks
+/// Dot product. Each chunk of [`DOT_CHUNK`] is one compensated inner
+/// product in every build. The `par` feature evaluates the chunks
 /// concurrently when `atoms >= gate`; the fold of the partials stays
 /// in chunk order.
 fn dot(a: &[f64], b: &[f64], gate: usize) -> f64 {
@@ -1340,13 +1344,9 @@ fn dot(a: &[f64], b: &[f64], gate: usize) -> f64 {
     let partials = ordered_map(nchunks, atoms, gate, |c| {
         let start = c * DOT_CHUNK;
         let end = (start + DOT_CHUNK).min(a.len());
-        let mut acc = 0.0;
-        for i in start..end {
-            acc += a[i] * b[i];
-        }
-        acc
+        crate::vecops::dot_slice(&a[start..end], &b[start..end])
     });
-    partials.into_iter().fold(0.0, |acc, v| acc + v)
+    crate::vecops::sum_iter(partials)
 }
 
 fn nrm2(a: &[f64], gate: usize) -> f64 {
@@ -1655,7 +1655,7 @@ mod tests {
             "iters {iters} should take more than one step and at most n"
         );
         assert_eq!(
-            hash, 0xf9a8d91302c9cb63,
+            hash, 0x9063658891db9030,
             "committed hash drifted: iters {iters} hash {hash:#x}"
         );
     }

@@ -31,7 +31,7 @@ use super::Manifold;
 pub struct Sphere;
 
 fn dot(a: &Array1<f64>, b: &Array1<f64>) -> f64 {
-    a.iter().zip(b.iter()).map(|(u, v)| u * v).sum()
+    crate::vecops::dot_prefix(a.view(), b.view())
 }
 
 fn nrm(a: &Array1<f64>) -> f64 {
@@ -39,7 +39,7 @@ fn nrm(a: &Array1<f64>) -> f64 {
 }
 
 fn vdot(a: ArrayView1<f64>, b: ArrayView1<f64>) -> f64 {
-    a.iter().zip(b.iter()).map(|(u, v)| u * v).sum()
+    crate::vecops::dot_prefix(a, b)
 }
 
 /// \(\sin t / t\), with the series below the cancellation threshold.
@@ -66,12 +66,7 @@ pub(crate) fn exp_unit(x: ArrayView1<f64>, v: ArrayView1<f64>) -> Array1<f64> {
 
 /// Arc length \(2\arcsin(\|x-y\|/2)\), accurate for near and far points.
 pub(crate) fn dist_unit(x: ArrayView1<f64>, y: ArrayView1<f64>) -> f64 {
-    let chord: f64 = x
-        .iter()
-        .zip(y.iter())
-        .map(|(a, b)| (a - b) * (a - b))
-        .sum::<f64>()
-        .sqrt();
+    let chord = crate::vecops::dot_iter(x.iter().zip(y.iter()).map(|(a, b)| (a - b, a - b))).sqrt();
     2.0 * (0.5 * chord).min(1.0).asin()
 }
 

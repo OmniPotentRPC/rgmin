@@ -1,0 +1,1 @@
+`DescriptorManifold` and `DescriptorPrecon` take the free-cell OAS sample count from `rgdesc_core::oas_sample_count` through `PullbackMetric`. The horizontal pullback does not count Jacobian rows itself. The `descriptor` feature now requires `rgdesc-core` 0.3.0.

@@ -43,6 +43,7 @@ pub struct EonFeat {
     pub reset: u8,
 }
 use crate::step::{apply_caps, finite, non_finite};
+use crate::vecops::Acc;
 
 fn feat_of(
     step: &Array1<f64>,
@@ -52,35 +53,37 @@ fn feat_of(
     reset: bool,
 ) -> EonFeat {
     let n = step.len();
-    let mut ss = 0.0;
-    let mut sy = 0.0;
-    let mut gs = 0.0;
-    let mut gg = 0.0;
-    let mut gn = 0.0;
-    let mut atom_sum = 0.0;
+    let mut ss = Acc::new();
+    let mut sy = Acc::new();
+    let mut gs = Acc::new();
+    let mut gg = Acc::new();
+    let mut gn = Acc::new();
+    let mut atom_sum = Acc::new();
     let mut atom_max = 0.0_f64;
     let mut atoms = 0.0;
     let mut i = 0;
     while i < n {
         let end = (i + 3).min(n);
-        let mut a2 = 0.0;
+        let mut a2 = Acc::new();
         for k in i..end {
             let s = step[k];
             let y = gnew[k] - gold[k];
             let f = -gold[k];
-            ss += s * s;
-            sy += s * y;
-            gs += f * s;
-            gg += f * f;
-            gn += gnew[k] * gnew[k];
-            a2 += s * s;
+            ss.add_prod(s, s);
+            sy.add_prod(s, y);
+            gs.add_prod(f, s);
+            gg.add_prod(f, f);
+            gn.add_prod(gnew[k], gnew[k]);
+            a2.add_prod(s, s);
         }
-        let a = a2.sqrt();
-        atom_sum += a;
+        let a = a2.value().sqrt();
+        atom_sum.add(a);
         atom_max = atom_max.max(a);
         atoms += 1.0;
         i = end;
     }
+    let (ss, sy, gs, gg, gn) = (ss.value(), sy.value(), gs.value(), gg.value(), gn.value());
+    let atom_sum = atom_sum.value();
     let fnorm = gg.sqrt();
     let snorm = ss.sqrt();
     EonFeat {
@@ -343,20 +346,21 @@ impl Solver {
     /// A rejection shrinks the radius. An accepted step may shrink or
     /// grow it. The radius never leaves `(1e-8, trust_max)`.
     fn trust_reject(&mut self, step: &Array1<f64>, fold: f64, fnew: f64, cap: f64) -> bool {
-        let mut gdot = 0.0;
+        let mut gdot = Acc::new();
         let mut atom_max = 0.0_f64;
         let mut i = 0;
         let n = step.len();
         while i < n {
             let end = (i + 3).min(n);
-            let mut a2 = 0.0;
+            let mut a2 = Acc::new();
             for k in i..end {
-                gdot += self.last_grad[k] * step[k];
-                a2 += step[k] * step[k];
+                gdot.add_prod(self.last_grad[k], step[k]);
+                a2.add_prod(step[k], step[k]);
             }
-            atom_max = atom_max.max(a2.sqrt());
+            atom_max = atom_max.max(a2.value().sqrt());
             i = end;
         }
+        let gdot = gdot.value();
         let pred = if gdot < 0.0 { -0.5 * gdot } else { 0.0 };
         let ared = fold - fnew;
         let rho = if pred > 1.0e-16 {
@@ -386,11 +390,7 @@ impl Solver {
         F: FnMut(ArrayView1<f64>, &mut Array1<f64>) -> f64,
     {
         let n = x.len();
-        let mut n2 = 0.0;
-        for v in self.last_grad.iter() {
-            n2 += *v * *v;
-        }
-        let norm = n2.sqrt();
+        let norm = crate::vecops::nrm2(self.last_grad.view());
         if !(norm.is_finite() && norm > 0.0) {
             return EonSeed::Scale(EON_INVERSE_CURVATURE);
         }
@@ -406,12 +406,12 @@ impl Solver {
         if !finite(probe_v, self.scratch.view()) {
             return EonSeed::Steepest;
         }
-        let mut dg_u = 0.0;
+        let mut dg_u = Acc::new();
         for i in 0..n {
             let u = -self.last_grad[i] / norm;
-            dg_u += (self.scratch[i] - self.last_grad[i]) * u;
+            dg_u.add_prod(self.scratch[i] - self.last_grad[i], u);
         }
-        let curvature = dg_u / EON_FINITE_DIFFERENCE;
+        let curvature = dg_u.value() / EON_FINITE_DIFFERENCE;
         if curvature.is_finite() && curvature > 0.0 {
             EonSeed::Scale(1.0 / curvature)
         } else {
@@ -652,7 +652,7 @@ fn scale_cap(trial: &mut [f64], origin: &[f64], cap: f64, per_atom: bool) {
             .zip(origin_atoms.iter().copied())
             .map(|([tx, ty, tz], [ox, oy, oz])| {
                 let (dx, dy, dz) = (tx - ox, ty - oy, tz - oz);
-                (dx * dx + dy * dy + dz * dz).sqrt()
+                crate::vecops::dot3(&[dx, dy, dz], &[dx, dy, dz]).sqrt()
             })
             .fold(0.0, f64::max)
             .max(distance(tail, origin_tail))
@@ -668,11 +668,7 @@ fn scale_cap(trial: &mut [f64], origin: &[f64], cap: f64, per_atom: bool) {
 }
 
 fn distance(a: &[f64], b: &[f64]) -> f64 {
-    a.iter()
-        .zip(b)
-        .map(|(a, b)| (a - b) * (a - b))
-        .sum::<f64>()
-        .sqrt()
+    crate::vecops::dot_iter(a.iter().zip(b).map(|(a, b)| (a - b, a - b))).sqrt()
 }
 
 #[cfg(test)]
@@ -699,18 +695,18 @@ mod tests {
                 let dx = trial[i] - origin[i];
                 let dy = trial[i + 1] - origin[i + 1];
                 let dz = trial[i + 2] - origin[i + 2];
-                max_a = max_a.max((dx * dx + dy * dy + dz * dz).sqrt());
+                max_a = max_a.max(crate::vecops::dot3(&[dx, dy, dz], &[dx, dy, dz]).sqrt());
                 i += 3;
             }
             if i < trial.len() {
-                let mut r2 = 0.0;
+                let mut r2 = crate::vecops::Acc::new();
                 let mut j = i;
                 while j < trial.len() {
                     let d = trial[j] - origin[j];
-                    r2 += d * d;
+                    r2.add_prod(d, d);
                     j += 1;
                 }
-                max_a = max_a.max(r2.sqrt());
+                max_a = max_a.max(r2.value().sqrt());
             }
             if max_a > cap && max_a > 0.0 {
                 let s = cap / max_a;
@@ -719,12 +715,12 @@ mod tests {
                 }
             }
         } else {
-            let mut n2 = 0.0;
+            let mut n2 = crate::vecops::Acc::new();
             for i in 0..trial.len() {
                 let d = trial[i] - origin[i];
-                n2 += d * d;
+                n2.add_prod(d, d);
             }
-            let nrm = n2.sqrt();
+            let nrm = n2.value().sqrt();
             if nrm > cap && nrm > 0.0 {
                 let s = cap / nrm;
                 for i in 0..trial.len() {

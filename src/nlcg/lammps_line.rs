@@ -328,7 +328,7 @@ where
             };
         }
         let direction: Vec<f64> = gradient.iter().map(|g| -g).collect();
-        let slope0 = gradient.iter().zip(&direction).map(|(g, d)| g * d).sum();
+        let slope0 = crate::vecops::dot_slice(&gradient, &direction);
         let outcome = search(style, &direction, value, slope0, dmax, |alpha| {
             let trial: Vec<f64> = x
                 .iter()
@@ -339,11 +339,7 @@ where
             if trial_gradient.len() != direction.len() || !trial_value.is_finite() {
                 return (f64::NAN, f64::NAN);
             }
-            let slope = trial_gradient
-                .iter()
-                .zip(&direction)
-                .map(|(g, d)| g * d)
-                .sum();
+            let slope = crate::vecops::dot_slice(&trial_gradient, &direction);
             (trial_value, slope)
         });
         evaluations += outcome.evaluations;

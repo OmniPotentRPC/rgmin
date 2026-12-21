@@ -491,18 +491,15 @@ impl Manifold for ProductManifold {
         if !self.fits(&[x, u, v]) {
             return f64::NAN;
         }
-        self.blocks
-            .iter()
-            .map(|b| {
-                let at = b.unscale(x);
-                let gv = b.apply_tangent(&at, b.part(v));
-                if gv.len() == b.len {
-                    b.metric * b.kind.inner(&at, &b.part(u), &gv)
-                } else {
-                    f64::NAN
-                }
-            })
-            .sum()
+        crate::vecops::sum_iter(self.blocks.iter().map(|b| {
+            let at = b.unscale(x);
+            let gv = b.apply_tangent(&at, b.part(v));
+            if gv.len() == b.len {
+                b.metric * b.kind.inner(&at, &b.part(u), &gv)
+            } else {
+                f64::NAN
+            }
+        }))
     }
 
     fn norm(&self, x: &Array1<f64>, v: &Array1<f64>) -> f64 {
@@ -553,12 +550,12 @@ impl Manifold for ProductManifold {
         if !self.fits(&[x, y]) || self.tangent_metric_factor().is_some() {
             return None;
         }
-        let mut sum = 0.0;
+        let mut sum = crate::vecops::Acc::new();
         for b in &self.blocks {
             let d = b.kind.dist(&b.unscale(x), &b.unscale(y))?;
-            sum += b.weight() * d * d;
+            sum.add_prod(b.weight() * d, d);
         }
-        Some(sum.sqrt())
+        Some(sum.value().sqrt())
     }
 
     fn parallel_transport_along(
@@ -600,14 +597,11 @@ impl Manifold for ProductManifold {
     /// \(\sqrt{\sum_i w_i\,\mathrm{typicaldist}_i^2}\); manopt's at unit
     /// weights. Tangent metrics do not enter it.
     fn typical_dist(&self, _n: usize) -> f64 {
-        self.blocks
-            .iter()
-            .map(|b| {
-                let t = b.kind.typical_dist(b.len);
-                b.weight() * t * t
-            })
-            .sum::<f64>()
-            .sqrt()
+        crate::vecops::dot_iter(self.blocks.iter().map(|b| {
+            let t = b.kind.typical_dist(b.len);
+            (b.weight() * t, t)
+        }))
+        .sqrt()
     }
 }
 

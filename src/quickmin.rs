@@ -103,23 +103,44 @@ impl QuickMinState {
     }
 }
 
-fn block_power(vel: &Array1<f64>, force: &Array1<f64>, start: usize, end: usize) -> f64 {
-    let mut power = 0.0;
-    for i in start..end {
-        power += vel[i] * force[i];
+/// eOn `Quickmin::step` is pinned to the plain sums of that client.
+/// [`QuickMinOptions::eon`] is that step: fixed `dt`, one projection,
+/// no clamp rescale, no curvature cap. Compensated dots move a force
+/// that sits on a stopping threshold by one iteration, which a recorded
+/// eOn contact does not absorb.
+pub(crate) fn eon_reference(options: &QuickMinOptions) -> bool {
+    !options.adapt_dt
+        && !options.rescale_on_clamp
+        && !options.per_atom
+        && options.curvature_cap.is_none()
+}
+
+fn range_dot(a: &Array1<f64>, b: &Array1<f64>, start: usize, end: usize, plain: bool) -> f64 {
+    if plain {
+        let mut sum = 0.0;
+        for i in start..end {
+            sum += a[i] * b[i];
+        }
+        return sum;
     }
-    power
+    let mut acc = crate::vecops::Acc::new();
+    for i in start..end {
+        acc.add_prod(a[i], b[i]);
+    }
+    acc.value()
 }
 
 /// Replace `vel[start..end]` by its projection on `force` when that
 /// projection is non-negative, and by zero otherwise.
-fn project_range(vel: &mut Array1<f64>, force: &Array1<f64>, start: usize, end: usize) {
-    let mut power = 0.0;
-    let mut fn2 = 0.0;
-    for i in start..end {
-        power += vel[i] * force[i];
-        fn2 += force[i] * force[i];
-    }
+fn project_range(
+    vel: &mut Array1<f64>,
+    force: &Array1<f64>,
+    start: usize,
+    end: usize,
+    plain: bool,
+) {
+    let power = range_dot(vel, force, start, end, plain);
+    let fn2 = range_dot(force, force, start, end, plain);
     if !matches!(
         power.partial_cmp(&0.0),
         Some(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal)
@@ -146,7 +167,7 @@ pub fn quickmin_project(velocity: &Array1<f64>, force: &Array1<f64>) -> Array1<f
     }
     let mut vel = velocity.clone();
     let n = vel.len();
-    project_range(&mut vel, force, 0, n);
+    project_range(&mut vel, force, 0, n, false);
     vel
 }
 
@@ -163,7 +184,7 @@ pub fn quickmin_baseline(
     if velocity.len() == force.len() {
         state.vel.assign(velocity);
     }
-    let dx = quickmin_displacement(&mut state, force);
+    let dx = displacement_blocks(&mut state, force, false, false);
     (state.vel, dx)
 }
 
@@ -174,7 +195,7 @@ pub fn quickmin_baseline(
 /// [`quickmin_rescale_velocity`] then puts the velocity on that
 /// shortened step.
 pub fn quickmin_displacement(state: &mut QuickMinState, force: &Array1<f64>) -> Array1<f64> {
-    displacement_blocks(state, force, false)
+    displacement_blocks(state, force, false, false)
 }
 
 /// [`quickmin_displacement`], with each xyz triple of the atomic block
@@ -183,6 +204,7 @@ fn displacement_blocks(
     state: &mut QuickMinState,
     force: &Array1<f64>,
     per_atom: bool,
+    plain: bool,
 ) -> Array1<f64> {
     let n = state.vel.len();
     if force.len() != n || !state.dt.is_finite() || state.dt <= 0.0 {
@@ -198,16 +220,16 @@ fn displacement_blocks(
         if start == end {
             continue;
         }
-        power += block_power(&state.vel, force, start, end);
+        power += range_dot(&state.vel, force, start, end, plain);
         if per_atom && k == 0 {
             let mut a = start;
             while a < end {
                 let b = (a + 3).min(end);
-                project_range(&mut state.vel, force, a, b);
+                project_range(&mut state.vel, force, a, b, plain);
                 a = b;
             }
         } else {
-            project_range(&mut state.vel, force, start, end);
+            project_range(&mut state.vel, force, start, end, plain);
         }
     }
     if state.adapt_dt {
@@ -395,7 +417,12 @@ pub(crate) fn quickmin_session_step(
             }
         }
     }
-    let dx = displacement_blocks(state, force, session.options.per_atom);
+    let dx = displacement_blocks(
+        state,
+        force,
+        session.options.per_atom,
+        eon_reference(&session.options),
+    );
     if session.options.curvature_cap.is_some() {
         session.last = Some((x.clone(), force.clone()));
     }
@@ -408,6 +435,13 @@ mod tests {
     use crate::{Control, Method, Oracle, Solver};
     use approx::assert_abs_diff_eq;
     use ndarray::{ArrayView1, array};
+
+    #[test]
+    fn eon_options_are_the_plain_reference_and_the_session_default_is_not() {
+        assert!(eon_reference(&QuickMinOptions::eon()));
+        assert!(!eon_reference(&QuickMinOptions::rgmin()));
+        assert!(!eon_reference(&QuickMinOptions::per_atom()));
+    }
 
     #[test]
     fn baseline_projects_then_kicks_and_zeros_an_opposing_velocity() {

@@ -6,6 +6,7 @@
 //! `optimize/restricted_step.py`. Trust-region \(\|s\|\le\delta\) for
 //! QN is [`crate::qn_irc::qn_restricted`]. Algebra is [`crate::vecops`].
 
+use crate::vecops::Dot2;
 use ndarray::{Array1, Array2};
 
 use crate::hvp::sym_eig_jacobi;
@@ -190,23 +191,23 @@ pub fn ts_bfgs_update(b: &mut Array2<f64>, s: &Array1<f64>, y: &Array1<f64>) {
         return;
     }
     let (lams, vecs) = sym_eig_jacobi(b.clone());
-    let bs = b.dot(s);
+    let bs = b.dot2(s);
     let j = y - &bs;
     let mut vts = Array1::zeros(n);
     for i in 0..n {
-        let mut acc = 0.0;
+        let mut acc = crate::vecops::Acc::new();
         for k in 0..n {
-            acc += vecs[(k, i)] * s[k];
+            acc.add_prod(vecs[(k, i)], s[k]);
         }
-        vts[i] = lams[i].abs() * acc;
+        vts[i] = lams[i].abs() * acc.value();
     }
     let mut absbs = Array1::zeros(n);
     for i in 0..n {
-        let mut acc = 0.0;
+        let mut acc = crate::vecops::Acc::new();
         for k in 0..n {
-            acc += vecs[(i, k)] * vts[k];
+            acc.add_prod(vecs[(i, k)], vts[k]);
         }
-        absbs[i] = acc;
+        absbs[i] = acc.value();
     }
     let sy = dot(s.view(), y.view());
     let sa = dot(s.view(), absbs.view());

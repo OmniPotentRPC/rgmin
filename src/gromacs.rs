@@ -29,6 +29,7 @@
 //! [cg_source]: https://github.com/gromacs/gromacs/blob/v2025.4/src/gromacs/mdrun/minimize.cpp#L1313
 //! [lbfgs_source]: https://github.com/gromacs/gromacs/blob/v2025.4/src/gromacs/mdrun/minimize.cpp#L2036
 
+use crate::vecops::Dot2;
 use std::collections::VecDeque;
 
 use ndarray::{Array1, ArrayView1};
@@ -238,29 +239,14 @@ fn max_atom_norm_stable(gradient: ArrayView1<'_, f64>) -> f64 {
     let mut i = 0;
     while i < gradient.len() {
         let end = (i + 3).min(gradient.len());
-        let mut scale = 0.0_f64;
-        let mut sum = 1.0_f64;
+        let mut atom = [0.0_f64; 3];
         for k in i..end {
-            let value = gradient[k].abs();
-            if !value.is_finite() {
+            if !gradient[k].is_finite() {
                 return f64::INFINITY;
             }
-            if value != 0.0 {
-                if scale < value {
-                    let ratio = scale / value;
-                    sum = 1.0 + sum * ratio * ratio;
-                    scale = value;
-                } else {
-                    let ratio = value / scale;
-                    sum += ratio * ratio;
-                }
-            }
+            atom[k - i] = gradient[k];
         }
-        let norm = if scale == 0.0 {
-            0.0
-        } else {
-            scale * sum.sqrt()
-        };
+        let norm = crate::vecops::nrm2_scaled(&atom[..end - i]);
         worst = worst.max(norm);
         i = end;
     }
@@ -584,8 +570,8 @@ impl GromacsLbfgs {
             });
         }
         let gradient_change = &old_force - &new_force;
-        let sy = displacement.dot(&gradient_change);
-        let yy = gradient_change.dot(&gradient_change);
+        let sy = displacement.dot2(&gradient_change);
+        let yy = gradient_change.dot2(&gradient_change);
         if !(sy.is_finite() && sy != 0.0 && yy.is_finite() && yy > 0.0) {
             return Err(Error::GromacsLbfgs {
                 what: "accepted step has zero or non-finite curvature",
@@ -632,7 +618,7 @@ impl GromacsLbfgs {
         }
         let mut alpha = Vec::with_capacity(self.pairs.len());
         for pair in self.pairs.iter().rev() {
-            let coefficient = pair.rho * pair.displacement.dot(&direction);
+            let coefficient = pair.rho * pair.displacement.dot2(&direction);
             alpha.push(coefficient);
             direction.scaled_add(-coefficient, &pair.gradient_change);
         }
@@ -645,7 +631,7 @@ impl GromacsLbfgs {
             })?;
         direction *= diagonal;
         for (pair, coefficient) in self.pairs.iter().zip(alpha.into_iter().rev()) {
-            let beta = pair.rho * pair.gradient_change.dot(&direction);
+            let beta = pair.rho * pair.gradient_change.dot2(&direction);
             direction.scaled_add(coefficient - beta, &pair.displacement);
         }
         if direction.iter().any(|component| !component.is_finite()) {
@@ -808,28 +794,12 @@ impl GromacsCg {
 }
 
 pub(crate) fn euclidean_norm_stable(vector: ArrayView1<'_, f64>) -> f64 {
-    let mut scale = 0.0_f64;
-    let mut sum = 1.0_f64;
-    for &raw in vector {
-        let value = raw.abs();
-        if !value.is_finite() {
-            return f64::INFINITY;
-        }
-        if value != 0.0 {
-            if scale < value {
-                let ratio = scale / value;
-                sum = 1.0 + sum * ratio * ratio;
-                scale = value;
-            } else {
-                let ratio = value / scale;
-                sum += ratio * ratio;
-            }
-        }
+    if vector.iter().any(|value| !value.is_finite()) {
+        return f64::INFINITY;
     }
-    if scale == 0.0 {
-        0.0
-    } else {
-        scale * sum.sqrt()
+    match vector.as_slice() {
+        Some(values) => crate::vecops::nrm2_scaled(values),
+        None => crate::vecops::nrm2_scaled(&vector.to_vec()),
     }
 }
 

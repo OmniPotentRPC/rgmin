@@ -15,15 +15,15 @@ use super::U;
 /// rotations reach.
 pub(super) fn extreme_eigenvalues(mut a: Vec<f64>, n: usize) -> (f64, f64) {
     let off = |a: &[f64]| {
-        let mut s = 0.0;
+        let mut s = crate::vecops::Acc::new();
         for p in 0..n {
             for q in p + 1..n {
-                s += 2.0 * a[p * n + q] * a[p * n + q];
+                s.add_prod(2.0 * a[p * n + q], a[p * n + q]);
             }
         }
-        s
+        s.value()
     };
-    let frob = a.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let frob = crate::vecops::nrm2_slice(&a);
     let target = (U * frob).powi(2);
     let pairs = (n * n.saturating_sub(1) / 2).max(1) as f64;
     let off0 = off(&a);
@@ -81,7 +81,7 @@ fn rotate(a: &mut [f64], n: usize, p: usize, q: usize) {
 pub(super) fn cholesky(a: &[f64], n: usize) -> Option<Vec<f64>> {
     let mut l = vec![0.0; n * n];
     for j in 0..n {
-        let s: f64 = (0..j).map(|k| l[j * n + k] * l[j * n + k]).sum();
+        let s = crate::vecops::dot_slice(&l[j * n..j * n + j], &l[j * n..j * n + j]);
         let pivot = a[j * n + j] - s;
         if pivot.is_nan() || pivot <= 0.0 {
             return None;
@@ -89,7 +89,7 @@ pub(super) fn cholesky(a: &[f64], n: usize) -> Option<Vec<f64>> {
         let d = pivot.sqrt();
         l[j * n + j] = d;
         for i in j + 1..n {
-            let s: f64 = (0..j).map(|k| l[i * n + k] * l[j * n + k]).sum();
+            let s = crate::vecops::dot_slice(&l[i * n..i * n + j], &l[j * n..j * n + j]);
             l[i * n + j] = (a[i * n + j] - s) / d;
         }
     }
@@ -99,11 +99,11 @@ pub(super) fn cholesky(a: &[f64], n: usize) -> Option<Vec<f64>> {
 /// Solve `L L^T x = b` in place.
 pub(super) fn cholesky_solve(l: &[f64], n: usize, b: &mut [f64]) {
     for i in 0..n {
-        let s: f64 = (0..i).map(|k| l[i * n + k] * b[k]).sum();
+        let s = crate::vecops::dot_slice(&l[i * n..i * n + i], &b[..i]);
         b[i] = (b[i] - s) / l[i * n + i];
     }
     for i in (0..n).rev() {
-        let s: f64 = (i + 1..n).map(|k| l[k * n + i] * b[k]).sum();
+        let s = crate::vecops::dot_iter((i + 1..n).map(|k| (l[k * n + i], b[k])));
         b[i] = (b[i] - s) / l[i * n + i];
     }
 }
@@ -123,7 +123,7 @@ pub(super) fn lu_solve(mut a: Vec<f64>, mut b: Vec<f64>) -> Option<Vec<f64>> {
         }
     }
     for k in (0..n).rev() {
-        let s: f64 = (k + 1..n).map(|c| a[k * n + c] * b[c]).sum();
+        let s = crate::vecops::dot_slice(&a[k * n + k + 1..(k + 1) * n], &b[k + 1..n]);
         b[k] = (b[k] - s) / a[k * n + k];
     }
     b.iter().all(|v| v.is_finite()).then_some(b)

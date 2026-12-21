@@ -73,15 +73,12 @@ fn qr_pos(a: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
             reason = "k picks a column of q, and the suggested q.iter() walks rows"
         )]
         for k in 0..j {
-            let mut dot = 0.0;
-            for i in 0..3 {
-                dot += q[i][k] * a[i][j];
-            }
+            let dot = crate::vecops::dot_iter((0..3).map(|i| (q[i][k], a[i][j])));
             for i in 0..3 {
                 v[i] -= dot * q[i][k];
             }
         }
-        let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        let n = crate::vecops::dot3(&v, &v).sqrt();
         if n > 1e-16 {
             for i in 0..3 {
                 q[i][j] = v[i] / n;
@@ -222,7 +219,7 @@ fn sym_of(s: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
 }
 
 fn frobenius(a: [[f64; 3]; 3]) -> f64 {
-    a.iter().flatten().map(|e| e * e).sum::<f64>().sqrt()
+    crate::vecops::dot_iter(a.iter().flatten().map(|&e| (e, e))).sqrt()
 }
 
 /// Axis-angle vector \(\omega\) of a skew matrix, \(\Omega u = \omega \times u\).

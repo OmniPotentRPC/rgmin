@@ -378,9 +378,9 @@ where
         let k = directions.len();
         let mut y = vec![0.0; k];
         for i in (0..k).rev() {
-            let mut s = g[i];
+            let mut s = crate::vecops::Acc::from_value(g[i]);
             for (l, yl) in y.iter().enumerate().skip(i + 1) {
-                s -= columns[l][i] * yl;
+                s.sub_prod(columns[l][i], *yl);
             }
             let diag = columns[i][i];
             if !diag.is_finite() || diag == 0.0 {
@@ -393,7 +393,7 @@ where
                     cycles,
                 ));
             }
-            let yi = s / diag;
+            let yi = s.value() / diag;
             if !yi.is_finite() {
                 return Ok(finish(
                     best.0,

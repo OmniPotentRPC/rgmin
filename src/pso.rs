@@ -203,7 +203,7 @@ fn average_velocity(swarm: &[Particle]) -> f64 {
     if swarm.is_empty() {
         return 0.0;
     }
-    swarm.iter().map(|p| l2(&p.velocity)).sum::<f64>() / swarm.len() as f64
+    crate::vecops::sum_iter(swarm.iter().map(|p| l2(&p.velocity))) / swarm.len() as f64
 }
 
 #[cfg(test)]

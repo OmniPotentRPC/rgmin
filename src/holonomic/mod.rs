@@ -238,7 +238,7 @@ pub(crate) fn bond(x: ArrayView1<f64>, (i, j): (usize, usize)) -> [f64; 3] {
 }
 
 pub(crate) fn dot3(a: &[f64; 3], b: &[f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    crate::vecops::dot3(a, b)
 }
 
 /// `|| |v_i| + |v_j| ||_2`. Storing `v` moves `v_i - v_j` along a unit
@@ -555,13 +555,13 @@ impl Plan {
     /// with the Frobenius norm as the computable bound of `||I + L||_2`.
     fn rho_gauss_seidel(&self) -> f64 {
         let b = self.scale.len();
-        let mut frob2 = b as f64;
+        let mut frob2 = crate::vecops::Acc::from_value(b as f64);
         for k in 0..b {
             for l in 0..k {
-                frob2 += self.s[k * b + l] * self.s[k * b + l];
+                frob2.add_prod(self.s[k * b + l], self.s[k * b + l]);
             }
         }
-        (1.0 - self.lambda_min / frob2).max(0.0).sqrt()
+        (1.0 - self.lambda_min / frob2.value()).max(0.0).sqrt()
     }
 }
 
@@ -597,15 +597,15 @@ impl<'a> Tangent<'a> {
     /// share, signed by the ends they share them at, times `b_k . b_l`.
     fn coupling(set: &DistanceConstraints, k: usize, l: usize) -> f64 {
         let (p, q) = (set.pairs[k], set.pairs[l]);
-        let mut w = 0.0;
+        let mut w = crate::vecops::Acc::new();
         for (a, sa) in [(p.0, 1.0), (p.1, -1.0)] {
             for (c, sc) in [(q.0, 1.0), (q.1, -1.0)] {
                 if a == c {
-                    w += sa * sc * set.inverse_mass(a);
+                    w.add_prod(sa * sc, set.inverse_mass(a));
                 }
             }
         }
-        w
+        w.value()
     }
 
     fn plan(set: &DistanceConstraints, bonds: &[[f64; 3]], block: &Block) -> Result<Plan> {

@@ -248,9 +248,9 @@ fn errors_leave_the_memory_unchanged() {
 
 #[test]
 fn default_minimize_matches_the_undamped_result() {
-    let f_bits = 0x3b8665b3e5680000_u64;
+    let f_bits = 0x3b86660073100000_u64;
     let x0_bits = 0x3feffffffffd413a_u64;
-    let x1_bits = 0x3feffffffffab372_u64;
+    let x1_bits = 0x3feffffffffab373_u64;
     let x0 = array![-1.2, 1.0];
     let mut opt = Lbfgs::default();
     let (f, x, evals) = opt.minimize(x0.view(), 100_000, |v| Some(rosenbrock(v)));

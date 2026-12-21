@@ -27,11 +27,7 @@ fn cpqr(a: &mut [f64], vstore: &mut [f64], q: &mut [f64], n: usize, m: usize) ->
         let mut piv = k;
         let mut best = -1.0;
         for j in k..m {
-            let mut s = 0.0;
-            for i in k..n {
-                let t = a[j * n + i];
-                s += t * t;
-            }
+            let s = crate::vecops::dot_slice(&a[j * n + k..j * n + n], &a[j * n + k..j * n + n]);
             if s > best {
                 best = s;
                 piv = j;
@@ -42,12 +38,7 @@ fn cpqr(a: &mut [f64], vstore: &mut [f64], q: &mut [f64], n: usize, m: usize) ->
                 a.swap(k * n + i, piv * n + i);
             }
         }
-        let mut nrm2 = 0.0;
-        for i in k..n {
-            let t = a[k * n + i];
-            nrm2 += t * t;
-        }
-        let nrm = nrm2.sqrt();
+        let nrm = crate::vecops::nrm2_slice(&a[k * n + k..k * n + n]);
         if k == 0 {
             r00 = nrm;
         }
@@ -58,21 +49,16 @@ fn cpqr(a: &mut [f64], vstore: &mut [f64], q: &mut [f64], n: usize, m: usize) ->
         let sign = if x0 >= 0.0 { 1.0 } else { -1.0 };
         let v0 = x0 + sign * nrm;
         vstore[k * n + k] = v0;
-        let mut vnorm2 = v0 * v0;
         for i in (k + 1)..n {
-            let xi = a[k * n + i];
-            vstore[k * n + i] = xi;
-            vnorm2 += xi * xi;
+            vstore[k * n + i] = a[k * n + i];
         }
-        let inv = 1.0 / vnorm2.sqrt();
+        let inv = 1.0 / crate::vecops::nrm2_slice(&vstore[k * n + k..k * n + n]);
         for i in k..n {
             vstore[k * n + i] *= inv;
         }
         for j in k..m {
-            let mut dot = 0.0;
-            for i in k..n {
-                dot += vstore[k * n + i] * a[j * n + i];
-            }
+            let dot =
+                crate::vecops::dot_slice(&vstore[k * n + k..k * n + n], &a[j * n + k..j * n + n]);
             let two = 2.0 * dot;
             for i in k..n {
                 a[j * n + i] -= two * vstore[k * n + i];
@@ -87,10 +73,8 @@ fn cpqr(a: &mut [f64], vstore: &mut [f64], q: &mut [f64], n: usize, m: usize) ->
     }
     for k in (0..rank).rev() {
         for j in 0..rank {
-            let mut dot = 0.0;
-            for i in k..n {
-                dot += vstore[k * n + i] * q[j * n + i];
-            }
+            let dot =
+                crate::vecops::dot_slice(&vstore[k * n + k..k * n + n], &q[j * n + k..j * n + n]);
             let two = 2.0 * dot;
             for i in k..n {
                 q[j * n + i] -= two * vstore[k * n + i];

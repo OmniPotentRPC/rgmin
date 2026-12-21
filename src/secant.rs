@@ -315,7 +315,8 @@ fn mul_div3(a: f64, b: f64, c: f64, d: f64) -> f64 {
 }
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
+    let n = a.len().min(b.len());
+    crate::vecops::dot_slice(&a[..n], &b[..n])
 }
 
 /// `2^k` for `k` in `[-1022, 1023]`, built from its bit pattern so it is exact.
@@ -382,12 +383,12 @@ fn unit_vector(x: &[f64]) -> Result<Option<Unit>, SecantError> {
     if !peak.is_finite() {
         return Err(SecantError::NonFinite);
     }
-    let mut sumsq = 0.0_f64;
+    let mut sumsq = crate::vecops::Acc::new();
     for v in x {
         let z = v / peak;
-        sumsq += z * z;
+        sumsq.add_prod(z, z);
     }
-    let local = sumsq.sqrt();
+    let local = sumsq.value().sqrt();
     if !local.is_finite() || local == 0.0 {
         return Err(SecantError::NonFinite);
     }

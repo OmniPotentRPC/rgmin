@@ -263,7 +263,7 @@ pub use riemannian::{ManifoldFactor, RiemannianManifold, SpdMetric, StiefelRetra
 #[cfg(feature = "descriptor")]
 pub(crate) mod descriptor;
 #[cfg(feature = "descriptor")]
-pub use descriptor::DescriptorManifold;
+pub use descriptor::{DescriptorManifold, horizontal_basis_cols};
 pub use rigid_quotient::RigidQuotient;
 pub use se3::Se3;
 pub use skewsymmetric::{
@@ -582,7 +582,7 @@ impl ManifoldKind {
     /// without allocating, with the arithmetic of `Sphere::project`.
     pub(crate) fn project_in_place(&self, x: &Array1<f64>, v: &mut Array1<f64>) {
         if *self == Self::Sphere {
-            let s: f64 = x.iter().zip(v.iter()).map(|(a, b)| a * b).sum();
+            let s = crate::vecops::dot_prefix(x.view(), v.view());
             v.zip_mut_with(x, |vi, &xi| *vi -= s * xi);
         } else {
             *v = self.project(x, v);

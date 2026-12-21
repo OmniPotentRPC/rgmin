@@ -23,17 +23,20 @@ pub fn align_rigid(
             1.0
         }
     };
-    let mut mtot = 0.0;
-    let mut cm = [0.0; 3];
-    let mut cr = [0.0; 3];
+    let mut mtot = crate::vecops::Acc::new();
+    let mut cm = [crate::vecops::Acc::new(); 3];
+    let mut cr = [crate::vecops::Acc::new(); 3];
     for i in 0..nat {
         let m = mi(i);
-        mtot += m;
+        mtot.add(m);
         for d in 0..3 {
-            cm[d] += m * mobile[3 * i + d];
-            cr[d] += m * reference[3 * i + d];
+            cm[d].add_prod(m, mobile[3 * i + d]);
+            cr[d].add_prod(m, reference[3 * i + d]);
         }
     }
+    let mtot = mtot.value();
+    let mut cm = cm.map(|acc| acc.value());
+    let mut cr = cr.map(|acc| acc.value());
     if mtot > 0.0 {
         for d in 0..3 {
             cm[d] /= mtot;
@@ -42,15 +45,19 @@ pub fn align_rigid(
     }
     let rotate = !(pbc[0] || pbc[1] || pbc[2]);
     let rot = if rotate {
-        let mut cov = [[0.0; 3]; 3];
+        let mut cov = [[crate::vecops::Acc::new(); 3]; 3];
         for i in 0..nat {
             let m = mi(i);
             for a in 0..3 {
                 for b in 0..3 {
-                    cov[a][b] += m * (mobile[3 * i + a] - cm[a]) * (reference[3 * i + b] - cr[b]);
+                    cov[a][b].add_prod(
+                        m * (mobile[3 * i + a] - cm[a]),
+                        reference[3 * i + b] - cr[b],
+                    );
                 }
             }
         }
+        let cov = cov.map(|row| row.map(|entry| entry.value()));
         let (eval, evec) = jacobi4(key_matrix(&cov));
         let mut best = 0;
         for i in 1..4 {
@@ -63,7 +70,7 @@ pub fn align_rigid(
     } else {
         [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
     };
-    let mut err = 0.0;
+    let mut err = crate::vecops::Acc::new();
     for i in 0..nat {
         let p = [
             mobile[3 * i] - cm[0],
@@ -72,16 +79,16 @@ pub fn align_rigid(
         ];
         let mut y = [0.0; 3];
         for a in 0..3 {
-            y[a] = rot[a][0] * p[0] + rot[a][1] * p[1] + rot[a][2] * p[2];
+            y[a] = crate::vecops::dot3(&rot[a], &p);
             mobile[3 * i + a] = y[a] + cr[a];
         }
         for a in 0..3 {
             let d = y[a] - (reference[3 * i + a] - cr[a]);
-            err += mi(i) * d * d;
+            err.add_prod(mi(i) * d, d);
         }
     }
     if mtot > 0.0 {
-        (err / mtot).max(0.0).sqrt()
+        (err.value() / mtot).max(0.0).sqrt()
     } else {
         0.0
     }

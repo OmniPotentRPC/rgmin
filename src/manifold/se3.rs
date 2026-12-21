@@ -3,6 +3,7 @@
 //! Dimension is exactly 12. A 3N cluster is
 //! [`super::RigidQuotient`], not a 12-vector prefix.
 
+use crate::vecops::Dot2;
 use ndarray::{Array1, s};
 
 use super::{Manifold, so3::So3};
@@ -84,7 +85,7 @@ impl Manifold for Se3 {
         }
         let dr = So3.dist(&rot(x), &rot(y))?;
         let dt = &trans(y) - &trans(x);
-        Some((dr * dr + dt.dot(&dt)).sqrt())
+        Some((dr * dr + dt.dot2(&dt)).sqrt())
     }
 
     fn parallel_transport_along(

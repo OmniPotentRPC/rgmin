@@ -6,6 +6,7 @@
 //! Optimization and Nonlinear Equations*,
 //! <https://doi.org/10.1137/1.9781611971200>.
 
+use crate::vecops::Dot2;
 use ndarray::{Array1, Array2};
 
 use crate::newton::shifted_newton;
@@ -25,9 +26,9 @@ pub fn dogleg_direction(hess: &Array2<f64>, grad: &Array1<f64>, delta: f64) -> A
     if nb <= radius {
         return p_b;
     }
-    let hg = hess.dot(grad);
-    let ghg = grad.dot(&hg);
-    let gg = grad.dot(grad);
+    let hg = hess.dot2(grad);
+    let ghg = grad.dot2(&hg);
+    let gg = grad.dot2(grad);
     if gg <= 0.0 {
         return Array1::zeros(grad.len());
     }
@@ -42,12 +43,12 @@ pub fn dogleg_direction(hess: &Array2<f64>, grad: &Array1<f64>, delta: f64) -> A
         return p_u.mapv(|v| v * (radius / nu));
     }
     let diff = &p_b - &p_u;
-    let a = diff.dot(&diff);
+    let a = diff.dot2(&diff);
     if a <= 1e-32 {
         return p_u;
     }
-    let b = 2.0 * p_u.dot(&diff);
-    let c = p_u.dot(&p_u) - radius * radius;
+    let b = 2.0 * p_u.dot2(&diff);
+    let c = p_u.dot2(&p_u) - radius * radius;
     // Kahan Citardauq positive root: avoids -b + sqrt(disc) cancellation when b >= 0 and |4ac| << b^2
     let disc = b.mul_add(b, -4.0 * a * c).max(0.0);
     let sd = disc.sqrt();
@@ -68,12 +69,12 @@ pub fn dogleg_direction(hess: &Array2<f64>, grad: &Array1<f64>, delta: f64) -> A
 /// `τ = min(1, ||g||³ / (Δ gᵀ B g))`. The step is `-τ Δ g / ||g||`.
 pub fn cauchy_point(hess: &Array2<f64>, grad: &Array1<f64>, delta: f64) -> Array1<f64> {
     let radius = delta.max(0.0);
-    let gg = grad.dot(grad);
+    let gg = grad.dot2(grad);
     if !(gg.is_finite() && gg > 0.0 && radius.is_finite() && radius > 0.0) {
         return Array1::zeros(grad.len());
     }
     let ng = gg.sqrt();
-    let ghg = grad.dot(&hess.dot(grad));
+    let ghg = grad.dot2(&hess.dot2(grad));
     let tau = if !ghg.is_finite() || ghg <= 0.0 {
         1.0
     } else {
@@ -84,8 +85,8 @@ pub fn cauchy_point(hess: &Array2<f64>, grad: &Array1<f64>, delta: f64) -> Array
 
 /// Predicted reduction `-g·p - 1/2 p·H p`.
 pub fn predicted_reduction(hess: &Array2<f64>, grad: &Array1<f64>, p: &Array1<f64>) -> f64 {
-    let hp = hess.dot(p);
-    -grad.dot(p) - 0.5 * p.dot(&hp)
+    let hp = hess.dot2(p);
+    -grad.dot2(p) - 0.5 * p.dot2(&hp)
 }
 
 /// Trust-region ratio `ared / pred`.

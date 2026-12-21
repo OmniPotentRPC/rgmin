@@ -72,12 +72,12 @@ impl IrcTrust {
         if n == 0 {
             return 0.0;
         }
-        let mut acc = 0.0;
+        let mut acc = crate::vecops::Acc::new();
         for i in 0..n {
             let t = (s[i] + self.d1[i]) * self.sqrtm[i];
-            acc += t * t;
+            acc.add_prod(t, t);
         }
-        acc.sqrt()
+        acc.value().sqrt()
     }
 
     /// Radial projection of `s` onto the MW sphere of radius `dx`.

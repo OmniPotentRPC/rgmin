@@ -138,14 +138,14 @@ fn morse_chain_iterates_stay_bit_identical() {
     ];
     for (name, hash) in got {
         let want = match name {
-            "lbfgs" => 0x8fa602d6fc6cce2d,
-            "lbfgs-wolfe" => 0x8fa602d6fc6cce2d,
+            "lbfgs" => 0x8fbbe5d6fc6bbc48,
+            "lbfgs-wolfe" => 0x8fbbe5d6fc6bbc48,
             "nlcg" => 0x0e21edbc2819e7a2,
-            "sd" => 0xe7a20697ff9ba6cc,
-            "adam" => 0xe1d2ab716e71c641,
-            "lbfgs-session" => 0x2fcc34118a8f8315,
-            "fire1" => 0x9125a47e9685b768,
-            "fire2" => 0xdbccc6bf90cca531,
+            "sd" => 0xe7a27d97ff9b9db3,
+            "adam" => 0xe1c425716e6bf3a5,
+            "lbfgs-session" => 0x2fccaa118a8e6357,
+            "fire1" => 0x9125ab7e9685b1c5,
+            "fire2" => 0xdbccc7bf90cc5a0a,
             _ => panic!("unknown {name}"),
         };
         assert_eq!(hash, want, "{name} trajectory hash {hash:#x} != {want:#x}");

@@ -1,5 +1,6 @@
 //! L-BFGS on the unit sphere with a great-circle line search.
 
+use crate::vecops::Dot2;
 use eindir_core::DifferentiableObjective;
 use ndarray::{Array1, array};
 
@@ -12,7 +13,7 @@ use crate::vecops::nrm2;
 /// Parallel transport rotates the component along the geodesic and
 /// preserves every component orthogonal to its plane.
 fn transport(direction: &Array1<f64>, velocity: &Array1<f64>, v: &Array1<f64>) -> Array1<f64> {
-    v + v.dot(direction) * (velocity - direction)
+    v + v.dot2(direction) * (velocity - direction)
 }
 
 /// The scalar line search follows exp(origin, alpha * direction). Its
@@ -49,7 +50,7 @@ where
     };
     let raw_direction = solver.search_direction(origin.view(), gradient.view())?;
     let mut direction = Sphere.project(origin, &raw_direction);
-    if direction.dot(gradient) >= 0.0 {
+    if direction.dot2(gradient) >= 0.0 {
         solver.forget();
         direction = -gradient;
     }
@@ -83,7 +84,7 @@ where
             |z| {
                 let alpha = z[0];
                 if alpha == 0.0 {
-                    return (value, array![gradient.dot(&direction)]);
+                    return (value, array![gradient.dot2(&direction)]);
                 }
                 let angle = alpha * speed;
                 // The exponential chart ends at the sphere's cut locus.
@@ -97,7 +98,7 @@ where
                 }
                 let (f, eg) = objective.value_and_gradient(point.view());
                 let rg = Sphere.project(&point, &eg);
-                let derivative = speed * rg.dot(&velocity);
+                let derivative = speed * rg.dot2(&velocity);
                 last = (alpha, point, f, rg);
                 (f, array![derivative])
             },

@@ -16,6 +16,7 @@
 //! sphere, totally geodesic in \(S^{n-1}\), so the exponential, logarithm,
 //! distance and parallel transport are the sphere's.
 
+use crate::vecops::Dot2;
 use ndarray::{Array1, Array2, Axis};
 
 use super::Manifold;
@@ -38,7 +39,7 @@ fn refuse(what: &'static str) -> Error {
 }
 
 fn dot(a: &Array1<f64>, b: &Array1<f64>) -> f64 {
-    a.iter().zip(b.iter()).map(|(u, v)| u * v).sum()
+    crate::vecops::dot_prefix(a.view(), b.view())
 }
 
 /// Modified Gram–Schmidt with one reorthogonalization pass. A row whose
@@ -54,14 +55,14 @@ fn orthonormal_rows(mut basis: Array2<f64>) -> Result<Array2<f64>> {
     for i in 0..basis.nrows() {
         let (done, mut rest) = basis.view_mut().split_at(Axis(0), i);
         let mut row = rest.row_mut(0);
-        let length = row.dot(&row).sqrt();
+        let length = row.dot2(&row).sqrt();
         for _ in 0..2 {
             for q in done.rows() {
-                let c = q.dot(&row);
+                let c = q.dot2(&row);
                 row.scaled_add(-c, &q);
             }
         }
-        let residual = row.dot(&row).sqrt();
+        let residual = row.dot2(&row).sqrt();
         if !(length > 0.0 && residual > f64::EPSILON.sqrt() * length) {
             return Err(refuse("the basis rows are linearly dependent"));
         }
@@ -134,7 +135,7 @@ impl SubspaceSphere {
         if v.len() != self.ambient_dim() {
             return v.clone();
         }
-        let along = self.basis.t().dot(&self.basis.dot(v));
+        let along = self.basis.t().dot2(&self.basis.dot2(v));
         if self.excludes { v - &along } else { along }
     }
 
