@@ -1,1 +1,0 @@
-`DescriptorPrecon` takes its unit-trace pullback metric from `rgdesc_core::PullbackMetric` instead of assembling the Gram matrix and the OAS coefficient itself. The preconditioner and `DescriptorManifold` now share one assembly.

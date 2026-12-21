@@ -1,1 +1,0 @@
-`LbfgsPairs::push_positive` stores a pair whose compensated curvature product is finite and positive, including a product below the relative gate of `push`. The stored `rho` is still `1 / (s · y)`, and `direction` runs the same two-loop.

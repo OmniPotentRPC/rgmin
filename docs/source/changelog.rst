@@ -6,6 +6,32 @@ Changelog
 Unreleased
 ~~~~~~~~~~
 
+1.6.0 (2026-12-20)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+- ``LbfgsPairs::push_positive`` stores a pair whose compensated curvature product is finite and positive, including a product below the relative gate of ``push``. The stored ``rho`` is still ``1 / (s · y)``, and ``direction`` runs the same two-loop.
+
+- ``manifold::horizontal_basis_cols`` is public. It returns the orthonormal basis of the horizontal tangent space that ``DescriptorManifold`` and the descriptor preconditioner use: the unfrozen coordinates when any coordinate is frozen, otherwise the coordinates with rigid translations (periodic cells) or rigid translations and rotations (isolated systems) projected out. Callers that assemble a pullback metric from their own Jacobian share this one construction.
+
+Changed
+^^^^^^^
+
+- Inner products, norms and accumulated sums in the solvers are compensated with the error-free transforms of ``rgsafemath-core``. ``vecops::dot``, ``sum``, ``nrm2`` and ``dot_ordered`` keep a second word of rounding errors, and ``vecops::Dot2``, ``Acc``, ``gemv`` and ``gemm`` carry the same arithmetic to matrix products and scalar loops, so regrouping a reduction moves its result by at most one rounding of the final word. Values can differ from earlier releases in the last bits, and iteration counts of ill-conditioned runs can shift. The eOn conjugate-gradient port and the AAA fit keep plain sums: the first is pinned to eOn's evaluation counts, and the Jacobi stop of the second is the rounding bound of a plain inner product.
+
+- ``DescriptorManifold`` and ``DescriptorPrecon`` take the free-cell OAS sample count from ``rgdesc_core::oas_sample_count`` through ``PullbackMetric``. The horizontal pullback does not count Jacobian rows itself. The ``descriptor`` feature now requires ``rgdesc-core`` 0.3.0.
+
+- ``DescriptorPrecon`` takes its unit-trace pullback metric from ``rgdesc_core::PullbackMetric`` instead of assembling the Gram matrix and the OAS coefficient itself. The preconditioner and ``DescriptorManifold`` now share one assembly.
+
+Fixed
+^^^^^
+
+- ``DescriptorManifold`` no longer offers its truncated geodesic step and first-order connection transport as ``Manifold::exp`` and ``Manifold::parallel_transport_along``. Riemannian L-BFGS preferred that pair over the isometric transport, so stored curvature pairs changed metric length between iterations and a capped step could move several times the cap. The two maps remain available as ``geodesic_step`` and ``connection_transport``; the driver now steps through ``retract`` and carries pairs through the isometric ``transport``.
+
+- ``QuickMinOptions::eon`` keeps the plain sums of the eOn quick-min step. The compensated kernels stay on the FIRE-style session. A force sitting on a stopping threshold was moving that pinned step by one iteration.
+
 1.5.0 (2026-12-19)
 ~~~~~~~~~~~~~~~~~~
 
