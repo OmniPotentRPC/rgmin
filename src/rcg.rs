@@ -500,8 +500,8 @@ where
 /// [`Error::InvalidControl`] from [`RcgOptions::validate`],
 /// [`Error::ManifoldDim`] for a start the manifold cannot hold,
 /// [`Error::Oracle`] for a non-finite value or gradient.
-/// A projection or retraction that records [`Failures`] is reported by
-/// [`rcg_step`]. This entry point passes [`Infallible`].
+/// The maps of a [`Manifold`] return vectors, not results, so a projection
+/// or retraction that fails inside `manifold` is not reported here.
 pub fn minimize_rcg<M, F>(
     manifold: &M,
     x0: Array1<f64>,

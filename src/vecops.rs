@@ -33,7 +33,7 @@
 //! accumulators from the first index upward. Element updates use the
 //! same chunk size. Thread count does not change a bit.
 //!
-//! [`Dot2`] gives arrays a `dot2` method with the shapes of ndarray's
+//! [`Dot2`](crate::vecops::Dot2) gives arrays a `dot2` method with the shapes of ndarray's
 //! `dot`: vector-vector, matrix-vector, vector-matrix and
 //! matrix-matrix products, each entry one compensated inner product.
 
