@@ -533,6 +533,22 @@ pub enum LdlError {
         /// Stage where overflow or NaN occurred.
         stage: &'static str,
     },
+    /// A solve was asked for with a zero pivot.
+    #[error("LDL^T pivot {index} is zero")]
+    Singular {
+        /// Row of the pivot in the permuted matrix.
+        index: usize,
+    },
+    /// A right-hand side does not have `n` rows of `columns` entries.
+    #[error("LDL^T right-hand side has {len} entries, expected {n} rows of {columns}")]
+    RightHandSide {
+        /// Supplied slice length.
+        len: usize,
+        /// Matrix order `n`.
+        n: usize,
+        /// Right-hand sides asked for.
+        columns: usize,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1274,6 +1290,122 @@ impl BunchKaufman {
         &self.l
     }
 
+    /// `log|det M|`, minus infinity when a pivot is zero.
+    ///
+    /// The pivot rule takes a `2x2` block only when
+    /// `|d00 d11| < \alpha^2 d01^2` with `\alpha^2 < 0.42`, so its determinant
+    /// `d01^2 ((d00 / d01) (d11 / d01) - 1)` has no cancellation.
+    pub fn log_abs_det(&self) -> f64 {
+        let mut total = crate::vecops::Acc::new();
+        for block in &self.blocks {
+            match *block {
+                PivotBlock::One { d, .. } => total.add(d.abs().ln()),
+                PivotBlock::Two { d00, d01, d11, .. } => {
+                    total.add(2.0 * d01.abs().ln());
+                    total.add(((d00 / d01) * (d11 / d01) - 1.0).abs().ln());
+                }
+            }
+        }
+        total.value()
+    }
+
+    /// Solve `M X = B` for `columns` right-hand sides. `rhs` is row-major with
+    /// `n` rows, holds `B` on entry and `X` on return.
+    pub fn solve_in_place(
+        &self,
+        rhs: &mut [f64],
+        columns: usize,
+    ) -> std::result::Result<(), LdlError> {
+        use crate::vecops::{axpy_slice, scale_slice};
+
+        let n = self.n;
+        if n.checked_mul(columns) != Some(rhs.len()) {
+            return Err(LdlError::RightHandSide {
+                len: rhs.len(),
+                n,
+                columns,
+            });
+        }
+        if columns == 0 {
+            return Ok(());
+        }
+        let mut x: Vec<f64> = self
+            .perm
+            .iter()
+            .flat_map(|&row| &rhs[row * columns..(row + 1) * columns])
+            .copied()
+            .collect();
+        for i in 1..n {
+            let (above, row) = x.split_at_mut(i * columns);
+            for (line, &l) in above
+                .chunks_exact(columns)
+                .zip(&self.l[i * n..i * n + i])
+                .filter(|(_, l)| **l != 0.0)
+            {
+                axpy_slice(-l, line, &mut row[..columns]);
+            }
+        }
+        for block in &self.blocks {
+            match *block {
+                PivotBlock::One { index, d } => {
+                    if d == 0.0 {
+                        return Err(LdlError::Singular { index });
+                    }
+                    scale_slice(d.recip(), &mut x[index * columns..(index + 1) * columns]);
+                }
+                PivotBlock::Two {
+                    index,
+                    d00,
+                    d01,
+                    d11,
+                } => {
+                    // Scaled by the off-diagonal entry, the largest of the
+                    // three, so that no product leaves the exponent range.
+                    let (a, b) = (d00 / d01, d11 / d01);
+                    let scale = (d01 * (a * b - 1.0)).recip();
+                    let (first, second) =
+                        x[index * columns..(index + 2) * columns].split_at_mut(columns);
+                    for (y0, y1) in first.iter_mut().zip(second) {
+                        let (b0, b1) = (*y0, *y1);
+                        *y0 = (b * b0 - b1) * scale;
+                        *y1 = (a * b1 - b0) * scale;
+                    }
+                }
+            }
+        }
+        for i in (0..n).rev() {
+            let (row, below) = x[i * columns..].split_at_mut(columns);
+            for (line, j) in below.chunks_exact(columns).zip(i + 1..n) {
+                let l = self.l[j * n + i];
+                if l != 0.0 {
+                    axpy_slice(-l, line, row);
+                }
+            }
+        }
+        for (line, &row) in x.chunks_exact(columns).zip(&self.perm) {
+            rhs[row * columns..(row + 1) * columns].copy_from_slice(line);
+        }
+        Ok(())
+    }
+
+    /// Row-major inverse of `M`, symmetrized.
+    pub fn inverse(&self) -> std::result::Result<Vec<f64>, LdlError> {
+        let n = self.n;
+        let mut inverse = vec![0.0; n * n];
+        for i in 0..n {
+            inverse[i * n + i] = 1.0;
+        }
+        self.solve_in_place(&mut inverse, n)?;
+        for i in 0..n {
+            for j in 0..i {
+                let mean = 0.5 * (inverse[i * n + j] + inverse[j * n + i]);
+                inverse[i * n + j] = mean;
+                inverse[j * n + i] = mean;
+            }
+        }
+        Ok(inverse)
+    }
+
     /// Compute the pivot inertia counts of `D`, standard-form factor norms,
     /// Higham (2002, Eq. 11.5) Schur-complement growth factor `\rho_n`, and
     /// explicit-constant backward-error bound.
@@ -1935,6 +2067,110 @@ mod tests {
         assert!((x[0] - 1.0).abs() < 1e-12);
         assert!((x[1] - 2.0).abs() < 1e-12);
         assert!((x[2] - 3.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn log_determinant_solve_and_inverse_agree_with_the_spectrum() {
+        let mut rng = XorShift64(0x9e37_79b9_7f4a_7c15);
+        for n in [1, 2, 3, 8, 25, 60] {
+            for zero_diagonal in [false, true] {
+                // A zero diagonal makes the first pivot a 2x2 block.
+                let mut a = Array2::<f64>::zeros((n, n));
+                for i in 0..n {
+                    for j in 0..=i {
+                        let value = if i == j && zero_diagonal && n > 1 {
+                            0.0
+                        } else {
+                            rng.next_f64()
+                        };
+                        a[(i, j)] = value;
+                        a[(j, i)] = value;
+                    }
+                }
+                let entries: Vec<f64> = a.iter().copied().collect();
+                let factor = BunchKaufman::factor(&entries, n).expect("factor");
+                let bound = factor.inertia_with_backward_bound().expect("inertia");
+                let (values, _) = crate::hvp::sym_eig_jacobi(a.clone());
+                let smallest = values.iter().map(|v| v.abs()).fold(f64::MAX, f64::min);
+                let largest = values.iter().map(|v| v.abs()).fold(0.0, f64::max);
+                // Each eigenvalue of the factored matrix lies within the
+                // backward error, and each Jacobi eigenvalue within
+                // n eps |A|, of the exact one.
+                let shift = bound.backward_error + n as f64 * f64::EPSILON * largest;
+                let bar = 2.0 * n as f64 * shift / smallest;
+                let exact: f64 = values.iter().map(|v| v.abs().ln()).sum();
+                assert!(
+                    (factor.log_abs_det() - exact).abs() <= bar,
+                    "n {n}: {} vs {exact}, bar {bar:e}",
+                    factor.log_abs_det()
+                );
+                assert_eq!(bound.negative, values.iter().filter(|v| **v < 0.0).count());
+                let columns = 3;
+                let x: Vec<f64> = (0..n * columns).map(|_| rng.next_f64()).collect();
+                let mut b = vec![0.0; n * columns];
+                for i in 0..n {
+                    for j in 0..n {
+                        for c in 0..columns {
+                            b[i * columns + c] += entries[i * n + j] * x[j * columns + c];
+                        }
+                    }
+                }
+                factor.solve_in_place(&mut b, columns).expect("solve");
+                for (found, want) in b.iter().zip(&x) {
+                    assert!(
+                        (found - want).abs() <= bar,
+                        "{found} vs {want}, bar {bar:e}"
+                    );
+                }
+                let inverse = factor.inverse().expect("inverse");
+                for i in 0..n {
+                    for j in 0..n {
+                        assert_eq!(inverse[i * n + j].to_bits(), inverse[j * n + i].to_bits());
+                        let product: f64 = (0..n)
+                            .map(|k| entries[i * n + k] * inverse[k * n + j])
+                            .sum();
+                        let unit = f64::from(u8::from(i == j));
+                        assert!((product - unit).abs() <= bar * largest.max(1.0));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn two_by_two_pivot_is_solved_across_the_exponent_range() {
+        for scale in [1e-200, 1.0, 1e200] {
+            // [0, 1; 1, 1/4] scaled: determinant -scale^2.
+            let a = [0.0, scale, scale, 0.25 * scale];
+            let factor = BunchKaufman::factor(&a, 2).expect("factor");
+            let exact = 2.0 * f64::ln(scale);
+            assert!((factor.log_abs_det() - exact).abs() <= 4.0 * f64::EPSILON * exact.abs());
+            let mut b = vec![scale, 2.0 * scale];
+            factor.solve_in_place(&mut b, 1).expect("solve");
+            // x1 = 1, x0 = 2 - 1/4.
+            assert!((b[1] - 1.0).abs() <= 4.0 * f64::EPSILON);
+            assert!((b[0] - 1.75).abs() <= 8.0 * f64::EPSILON);
+        }
+    }
+
+    #[test]
+    fn singular_matrix_has_no_log_determinant_and_no_solve() {
+        let factor = BunchKaufman::factor(&[1.0, 1.0, 1.0, 1.0], 2).expect("factor");
+        assert_eq!(factor.log_abs_det(), f64::NEG_INFINITY);
+        assert_eq!(
+            factor.solve_in_place(&mut [1.0, 0.0], 1),
+            Err(LdlError::Singular { index: 1 })
+        );
+        assert_eq!(factor.inverse(), Err(LdlError::Singular { index: 1 }));
+        assert_eq!(
+            factor.solve_in_place(&mut [1.0], 1),
+            Err(LdlError::RightHandSide {
+                len: 1,
+                n: 2,
+                columns: 1
+            })
+        );
+        assert_eq!(factor.solve_in_place(&mut [], 0), Ok(()));
     }
 
     struct XorShift64(u64);

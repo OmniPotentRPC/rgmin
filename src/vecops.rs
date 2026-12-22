@@ -892,6 +892,17 @@ pub fn nrm2_slice(x: &[f64]) -> f64 {
     dot_contiguous(x, x).sqrt()
 }
 
+/// `y += a x` for slices, the kernel of [`axpy`] on one thread.
+pub(crate) fn axpy_slice(a: f64, x: &[f64], y: &mut [f64]) {
+    assert_eq!(x.len(), y.len());
+    axpy_one(choice(), a, x, y);
+}
+
+/// `y *= a` for a slice, the kernel of [`scale`] on one thread.
+pub(crate) fn scale_slice(a: f64, y: &mut [f64]) {
+    scale_one(choice(), a, y);
+}
+
 /// `||x||_2` without overflow or underflow of the squares.
 ///
 /// The entries are divided by the power of two at or below the largest
