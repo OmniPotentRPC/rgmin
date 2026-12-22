@@ -18,7 +18,10 @@ fn main() {
     opt.record(s.clone(), y.clone());
     let gamma = s.dot(&y) / y.dot(&y);
     let from_handle = pairs.direction(g.view(), LbfgsH0::Scale(gamma)).unwrap();
-    assert_eq!(from_handle, opt.two_loop(g.view()));
+    // The optimizer forms the same scale with its own dot product, so the two
+    // directions agree to rounding and not to the last bit.
+    let gap = &from_handle - &opt.two_loop(g.view());
+    assert!(gap.iter().all(|d| d.abs() < 1e-14), "gap {gap}");
 
     let diag = array![0.5, 0.25, 2.0];
     let from_diag = pairs
