@@ -1,0 +1,1 @@
+`banded::BandedSymmetric` returns the log-determinant and the inertia of a symmetric matrix that is banded and positive definite except for a small block and a dense border. A Cholesky factorization inside the envelope removes the positive definite rows, and `BunchKaufman` factors the rest.

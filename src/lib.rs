@@ -46,6 +46,8 @@ pub mod laplace_quad;
 
 mod accept;
 mod adam;
+/// Log-determinant and inertia of a banded symmetric matrix.
+pub mod banded;
 mod bb;
 #[cfg(feature = "highs")]
 mod box_objective;
@@ -191,6 +193,7 @@ pub mod vecops;
 pub use aaa::{AaaParams, Barycentric, Pole, aaa, chebyshev_pade_poles};
 pub use accept::Accept;
 pub use adam::minimize_adam;
+pub use banded::{BandedError, BandedLogDet, BandedOptions, BandedSymmetric, LeadingElimination};
 pub use cell_filter::{CellCoordinates, CellFilter, CellFilterError, CellSample};
 pub use certificate::{
     AdjointFunctionalBar, CertificateError, KantorovichBall, LogDetChange, MorseGap,
