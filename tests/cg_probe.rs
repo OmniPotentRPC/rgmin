@@ -1045,13 +1045,37 @@ fn hyperboloid_far_from_the_origin_takes_the_pullback_newton_step() {
         );
     }
 
-    // At probe = 1e-3 the forward secant has O(probe) truncation bias
-    // (`h sinh(rho) / (sinh(rho) - sinh(rho - h))` -> x0 = 29922.104).
-    // Verify it hits that analytical forward-secant point accurately rather
-    // than jumping by +/-47 on 0.125-quantized Minkowski noise.
+    // At probe = 1e-3 the forward secant has O(probe) truncation bias: on
+    // the unit sheet it lands on x0 = 29922.10 instead of 29937.07. Verify
+    // that it hits the forward-secant point rather than jumping by +/-47 on
+    // 0.125-quantized Minkowski noise.
+    //
+    // `cosh(12)` and `sinh(12)` are rounded, and C libraries differ in the
+    // last digit of the second. The start therefore has the level
+    // `q = x0^2 - x1^2` with `|q - 1|` up to 5e-6, and the exact secant
+    // point of such a start moves by up to 0.3. The reference is the secant
+    // point of the start that is handed over, whose unit descent direction
+    // has the time component `-sqrt(x0^2 / q - 1)`.
     let h = 1.0e-3_f64;
-    let secant_len = h * rho.sinh() / (rho.sinh() - (rho - h).sinh());
-    let secant_target = (rho - secant_len).cosh();
+    let (start, tail) = (rho.cosh(), rho.sinh());
+    let level = (start - tail) * (start + tail);
+    let descent = (start * start / level - 1.0).sqrt();
+    let secant_len = h * descent / (start * h.sinh() - descent * (h.cosh() - 1.0));
+    let secant_target = start * secant_len.cosh() - descent * secant_len.sinh();
+    // One rounding of a tangent component, which has the size `x0^2`, moves
+    // the unit direction by `x0^2 eps / 2` and the landing point by this
+    // much. The step rounds the two components in two projections and one
+    // division, six times in all.
+    let rounding = 0.5
+        * f64::EPSILON
+        * start
+        * start
+        * (start * secant_len.sinh() + (rho - secant_len).sinh());
+    let tolerance = 6.0 * rounding;
+    assert!(
+        tolerance < 0.05 * (target - secant_target).abs(),
+        "the bound {tolerance} does not resolve the truncation bias"
+    );
     let mut solver = Solver::new(Method::polak_ribiere(), control().with_istep(1.0), 2);
     solver.set_manifold(ManifoldKind::Hyperbolic);
     clear_caps(&mut solver);
@@ -1059,8 +1083,8 @@ fn hyperboloid_far_from_the_origin_takes_the_pullback_newton_step() {
     let mut x = array![rho.cosh(), rho.sinh()];
     solver.step(&obj, &mut x).unwrap();
     assert!(
-        (x[0] - secant_target).abs() < 0.1,
-        "probe {h}: hyperboloid landed at {x}, want forward-secant x0={secant_target}"
+        (x[0] - secant_target).abs() < tolerance,
+        "probe {h}: hyperboloid landed at {x}, want forward-secant x0={secant_target} within {tolerance}"
     );
     // A second step reuses cached ambient gradient cleanly on the sheet.
     let x1 = x[0];
