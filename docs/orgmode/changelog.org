@@ -10,7 +10,7 @@
 # towncrier build writes them into CHANGELOG.md.
 # This heading stays empty so an entry is not listed twice.
 
-** 1.7.0 (2026-12-20)
+** 1.7.0 (2026-12-22)
 
 *** Changed
 

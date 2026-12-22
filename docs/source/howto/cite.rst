@@ -9,7 +9,7 @@ Get the entry
 ~~~~~~~~~~~~~
 
 ``CITATION.cff`` at the top of the repository is the citation record, in the Citation File Format (CFF).
-It names version 1.7.0, dated 20 December 2026.
+It names version 1.7.0, dated 22 December 2026.
 cffconvert turns it into BibTeX.
 Run it at the top of a checkout:
 
