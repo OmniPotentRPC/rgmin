@@ -56,6 +56,8 @@ pub mod cell_filter;
 /// A-posteriori Newton--Kantorovich, adjoint, Morse-gap and
 /// log-determinant bounds.
 pub mod certificate;
+/// Chord Newton: one factored Jacobian for several steps.
+pub mod chord;
 mod compact_tr;
 /// CON checkpoint of an accepted point. Compiled only with `readcon`.
 #[cfg(feature = "readcon")]
@@ -199,6 +201,10 @@ pub use certificate::{
     AdjointFunctionalBar, CertificateError, KantorovichBall, LogDetChange, MorseGap,
     adjoint_functional_bar, block_inverse_bounds, certify_morse_gap, kantorovich_ball,
     log_det_change, partitioned_inverse_bounds,
+};
+pub use chord::{
+    ChordError, ChordMeasure, ChordOptions, ChordProblem, ChordSolution, ChordStatus, ChordStep,
+    JacobianSource, chord_newton,
 };
 #[cfg(feature = "readcon")]
 pub use con_checkpoint::{read_checkpoint, write_checkpoint};
