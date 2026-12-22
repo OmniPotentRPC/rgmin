@@ -51,7 +51,8 @@ mod bb;
 mod box_objective;
 /// Opt-in cell and position objective in ASE cell-filter coordinates.
 pub mod cell_filter;
-/// A-posteriori Newton--Kantorovich, adjoint, and Morse-gap bounds.
+/// A-posteriori Newton--Kantorovich, adjoint, Morse-gap and
+/// log-determinant bounds.
 pub mod certificate;
 mod compact_tr;
 /// CON checkpoint of an accepted point. Compiled only with `readcon`.
@@ -192,8 +193,9 @@ pub use accept::Accept;
 pub use adam::minimize_adam;
 pub use cell_filter::{CellCoordinates, CellFilter, CellFilterError, CellSample};
 pub use certificate::{
-    AdjointFunctionalBar, CertificateError, KantorovichBall, MorseGap, adjoint_functional_bar,
-    certify_morse_gap, kantorovich_ball,
+    AdjointFunctionalBar, CertificateError, KantorovichBall, LogDetChange, MorseGap,
+    adjoint_functional_bar, block_inverse_bounds, certify_morse_gap, kantorovich_ball,
+    log_det_change, partitioned_inverse_bounds,
 };
 #[cfg(feature = "readcon")]
 pub use con_checkpoint::{read_checkpoint, write_checkpoint};
