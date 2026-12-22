@@ -157,8 +157,9 @@ pub trait ChordProblem {
         crate::vecops::dot_slice(correction, correction).sqrt()
     }
 
-    /// Whether `trial`, one damped step from `x`, is worth an evaluation. A
-    /// refused trial is damped further and costs nothing.
+    /// Whether `trial`, one damped step from `x`, may be taken. A refused
+    /// trial is damped further. It is not evaluated, unless the evaluator
+    /// [learns](Self::learns) from it.
     fn admissible(&mut self, x: &[f64], trial: &[f64]) -> bool {
         let _ = (x, trial);
         true
@@ -192,7 +193,9 @@ pub trait ChordProblem {
     /// Whether the evaluator learns from every evaluation, as a surrogate
     /// that is refitted does. The Jacobian of such a problem differs after a
     /// rejected step, so a rejection is retried with a new one, and a factor
-    /// without secant updates is not kept over an accepted step.
+    /// without secant updates is not kept over an accepted step. Refused
+    /// trials are evaluated too: with none evaluated, the next Jacobian would
+    /// be the one that failed.
     fn learns(&self) -> bool {
         false
     }
@@ -547,6 +550,7 @@ pub fn chord_newton<P: ChordProblem + ?Sized>(
             }
         }
 
+        let learns = problem.learns();
         let mut damping = 1.0;
         let mut after = measure;
         let mut accepted = None;
@@ -559,7 +563,8 @@ pub fn chord_newton<P: ChordProblem + ?Sized>(
                 .zip(&correction)
                 .map(|(x, dx)| x + damping * dx)
                 .collect();
-            if !problem.admissible(&x, &trial) {
+            let admissible = problem.admissible(&x, &trial);
+            if !(admissible || learns) {
                 continue;
             }
             let there = problem.evaluate(&trial).map_err(ChordError::Problem)?;
@@ -573,7 +578,7 @@ pub fn chord_newton<P: ChordProblem + ?Sized>(
             } else {
                 after = f64::INFINITY;
             }
-            if after < measure {
+            if admissible && after < measure {
                 accepted = Some((trial, there, next));
                 break;
             }
@@ -593,7 +598,6 @@ pub fn chord_newton<P: ChordProblem + ?Sized>(
             .map_err(ChordError::Problem)?;
         attempts += 1;
         let carried = held.source == JacobianSource::Carried;
-        let learns = problem.learns();
 
         let Some((trial, there, next)) = accepted else {
             if carried || ladder.can_raise() {
@@ -1119,5 +1123,85 @@ mod tests {
         // A factor without secant updates is measured at every step.
         assert_eq!(solved.factorizations, solved.attempts);
         assert!((solved.x[0] - 3.0 / (2.0 * 2.0_f64.sqrt())).abs() < 1e-9);
+    }
+
+    /// `x² = 2` on `x > 1.3`, with the slope through the two evaluated points
+    /// nearest to `x`. One point alone has the slope 1/10, which is far too
+    /// small.
+    struct Fitted {
+        learns: bool,
+        seen: Vec<(f64, f64)>,
+    }
+
+    impl ChordProblem for Fitted {
+        type Evaluation = f64;
+        type Factor = f64;
+        type Error = &'static str;
+
+        fn evaluate(&mut self, x: &[f64]) -> Result<f64, Self::Error> {
+            let residual = x[0] * x[0] - 2.0;
+            self.seen.push((x[0], residual));
+            Ok(residual)
+        }
+
+        fn residual_norm(&self, at: &f64) -> f64 {
+            at.abs()
+        }
+
+        fn factor(
+            &mut self,
+            x: &[f64],
+            _: &f64,
+            _: usize,
+        ) -> Result<Option<(f64, JacobianSource)>, Self::Error> {
+            let distance = |point: &(f64, f64)| (point.0 - x[0]).abs();
+            self.seen
+                .sort_by(|a, b| distance(a).total_cmp(&distance(b)));
+            let slope = match self.seen[..] {
+                [a, b, ..] => (b.1 - a.1) / (b.0 - a.0),
+                _ => 0.1,
+            };
+            Ok(Some((slope, JacobianSource::Measured)))
+        }
+
+        fn correction(&mut self, j: &f64, _: &[f64], at: &f64) -> Result<Vec<f64>, Self::Error> {
+            Ok(vec![-at / j])
+        }
+
+        fn admissible(&mut self, _: &[f64], trial: &[f64]) -> bool {
+            trial[0] > 1.3
+        }
+
+        fn learns(&self) -> bool {
+            self.learns
+        }
+    }
+
+    #[test]
+    fn a_learning_evaluator_sees_the_refused_trials() {
+        // The first correction from 1.5 is -2.5, and even an eighth of it
+        // leaves the domain.
+        let run = |learns| {
+            let mut problem = Fitted {
+                learns,
+                seen: Vec::new(),
+            };
+            let solved = chord_newton(&mut problem, vec![1.5], None, &ChordOptions::default());
+            (solved, problem.seen)
+        };
+        let (refusal, seen) = run(false);
+        assert_eq!(
+            refusal.err(),
+            Some(ChordError::Rejected {
+                measure: 0.25,
+                damping: 0.125
+            })
+        );
+        assert_eq!(seen.len(), 1);
+        let (solved, seen) = run(true);
+        let solved = solved.expect("the slope through the refused trials");
+        assert!((solved.x[0] - std::f64::consts::SQRT_2).abs() < 1e-10);
+        assert_eq!(solved.attempts, solved.steps + 1);
+        assert_eq!(seen.len(), 1 + 4 + solved.steps);
     }
 }
