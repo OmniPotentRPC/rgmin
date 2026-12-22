@@ -1,0 +1,1 @@
+`continuation::continue_natural` follows a solution branch over given parameter values. It halves the step after a failed corrector and loosens the corrector before the last value. `StepControl::Contraction` chooses the step from the contraction of the corrector.

@@ -65,6 +65,8 @@ pub mod con_checkpoint;
 /// `rgconf` Cap'n Proto patch overlay. Compiled with `conf`.
 #[cfg(feature = "conf")]
 pub mod conf;
+/// Natural-parameter continuation of a solution branch.
+pub mod continuation;
 mod control;
 mod diis;
 mod eon_cg;
@@ -208,6 +210,9 @@ pub use chord::{
 };
 #[cfg(feature = "readcon")]
 pub use con_checkpoint::{read_checkpoint, write_checkpoint};
+pub use continuation::{
+    ContinuationError, NaturalBranch, NaturalOptions, NaturalPath, StepControl, continue_natural,
+};
 pub use control::{Control, NoiseFloor, StopNorm};
 pub use dlaf_kind::DlaFutureParams;
 pub use eigenexa_kind::{EigenExaAlgo, EigenExaParams};
