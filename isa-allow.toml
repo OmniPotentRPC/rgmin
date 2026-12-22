@@ -16,3 +16,28 @@ reason = "multiversion x86_64+avx512f+fma clone and the direct avx512f shim"
 symbol = 'rgmin::vecops::.*sve_version.*'
 features = ["sve"]
 reason = "multiversion aarch64+sve clone and the direct sve shim"
+
+[[allow]]
+symbol = 'rgmin::vecops::(two_prod_fma3|dot_ordered_fma|dot3_fma|dot_iter_fma|dot_short_fma|diff_sq_short_fma).*'
+features = ["avx", "fma"]
+reason = "runtime-detected x86_64+fma scalar EFT helpers guarded by is_x86_feature_detected!(\"fma\")"
+
+[[allow]]
+symbol = 'rgsafemath_core::.*_avx512.*'
+features = ["avx", "avx2", "avx512f", "avx512dq", "fma"]
+reason = "runtime-detected rgsafemath-core AVX-512 kernel guarded by is_x86_feature_detected!"
+
+[[allow]]
+symbol = 'rgsafemath_core::.*_vnni.*'
+features = ["avx", "avx2", "avx512f", "avx512_vnni"]
+reason = "runtime-detected rgsafemath-core AVX-512 VNNI kernel guarded by is_x86_feature_detected!"
+
+[[allow]]
+symbol = 'rgsafemath_core::.*_avx2.*'
+features = ["avx", "avx2", "fma"]
+reason = "runtime-detected rgsafemath-core AVX2+FMA kernel guarded by is_x86_feature_detected!"
+
+[[allow]]
+symbol = 'rgsafemath_core::.*_fma.*'
+features = ["avx", "fma"]
+reason = "runtime-detected rgsafemath-core FMA scalar kernel guarded by is_x86_feature_detected!"

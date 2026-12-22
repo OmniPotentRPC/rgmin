@@ -8,12 +8,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- towncrier release notes start -->
 
+## [1.7.0] - 2026-12-22
+
+### Changed
+
+- Upgrade `rgsafemath-core` to `0.10.1` and delegate `vecops::nrm2_scaled` to `rgsafemath_core::blue_norm2`, adding runtime-detected x86_64 FMA scalar EFT helpers (`two_prod_fma3`, `dot_ordered_fma`, `dot3_fma`, `dot_iter_fma`, `dot_short_fma`, `diff_sq_short_fma`) gated on the `simd` feature, `RGMIN_SIMD`, and `force_simd_path("scalar")`, plus compensated reductions and numerical hardening across `minres`, `rcg`, `inverse_laplace`, `laplace_quad`, and hyperbolic/unitary manifolds.
+
+### Fixed
+
+- Allow the `simd`-gated x86_64 FMA scalar EFT helpers in `isa-allow.toml` so static ISA audit accepts VEX-encoded FMA instructions guarded by `is_x86_feature_detected!("fma")`.
+- Preserve the tangent-space invariant in `rcg::feasible_tangent` when Dykstra projection does not converge on a curved manifold.
+
 ## [1.6.2] - 2026-12-20
 
 ### Fixed
 
 - The golden frames of the Lennard-Jones and Pt7 runs in the Python test suite follow the compensated solver reductions of 1.6.0, so the wheel builds pass their tests.
-
 
 ## [1.6.1] - 2026-12-20
 

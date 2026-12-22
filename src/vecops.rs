@@ -33,7 +33,7 @@
 //! accumulators from the first index upward. Element updates use the
 //! same chunk size. Thread count does not change a bit.
 //!
-//! [`Dot2`] gives arrays a `dot2` method with the shapes of ndarray's
+//! [`Dot2`](crate::vecops::Dot2) gives arrays a `dot2` method with the shapes of ndarray's
 //! `dot`: vector-vector, matrix-vector, vector-matrix and
 //! matrix-matrix products, each entry one compensated inner product.
 
@@ -153,7 +153,11 @@ fn avx512_ready() -> bool {
 }
 
 fn neon_ready() -> bool {
-    cfg!(all(feature = "simd", target_feature = "neon"))
+    cfg!(all(
+        feature = "simd",
+        target_arch = "aarch64",
+        target_feature = "neon"
+    ))
 }
 
 fn sve_ready() -> bool {
@@ -230,9 +234,10 @@ fn two_prod_fused(a: f64, b: f64) -> (f64, f64) {
     (p, a.mul_add(b, -p))
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(feature = "simd", target_arch = "x86_64"))]
 #[target_feature(enable = "fma")]
-fn two_prod_fma3(a: f64, b: f64) -> (f64, f64) {
+#[inline(never)]
+unsafe fn two_prod_fma3(a: f64, b: f64) -> (f64, f64) {
     two_prod_fused(a, b)
 }
 
@@ -240,19 +245,54 @@ fn two_prod_fma3(a: f64, b: f64) -> (f64, f64) {
 /// the instruction, so a scalar loop never pays for a library call.
 #[inline]
 fn two_prod(a: f64, b: f64) -> (f64, f64) {
-    #[cfg(target_arch = "x86_64")]
-    if std::is_x86_feature_detected!("fma") {
+    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+    if !matches!(choice(), Choice::Forced(Path::Scalar)) && std::is_x86_feature_detected!("fma") {
         // SAFETY: the CPU reports FMA.
         return unsafe { two_prod_fma3(a, b) };
     }
     two_prod_fused(a, b)
 }
 
-/// Add `a * b` to `acc` with the product split exactly.
-#[inline]
-fn add_prod(acc: &mut Sum2, a: f64, b: f64) {
-    let (p, r) = two_prod(a, b);
-    acc.merge(Sum2::from_parts(p, r));
+#[cfg(all(feature = "simd", target_arch = "x86_64"))]
+#[target_feature(enable = "fma")]
+#[inline(never)]
+unsafe fn dot_ordered_fma(x: ArrayView1<f64>, y: ArrayView1<f64>) -> f64 {
+    let mut comp = Sum2::new();
+    let mut plain = 0.0;
+    for i in 0..x.len() {
+        let (p, r) = two_prod_fused(x[i], y[i]);
+        comp.merge(Sum2::from_parts(p, r));
+        plain += p;
+    }
+    settle(comp, || plain)
+}
+
+#[cfg(all(feature = "simd", target_arch = "x86_64"))]
+#[target_feature(enable = "fma")]
+#[inline(never)]
+unsafe fn dot3_fma(a: &[f64; 3], b: &[f64; 3]) -> f64 {
+    let mut comp = Sum2::new();
+    let (p0, r0) = two_prod_fused(a[0], b[0]);
+    comp.merge(Sum2::from_parts(p0, r0));
+    let (p1, r1) = two_prod_fused(a[1], b[1]);
+    comp.merge(Sum2::from_parts(p1, r1));
+    let (p2, r2) = two_prod_fused(a[2], b[2]);
+    comp.merge(Sum2::from_parts(p2, r2));
+    settle(comp, || (p0 + p1) + p2)
+}
+
+#[cfg(all(feature = "simd", target_arch = "x86_64"))]
+#[target_feature(enable = "fma")]
+#[inline(never)]
+unsafe fn dot_iter_fma(pairs: impl IntoIterator<Item = (f64, f64)>) -> f64 {
+    let mut comp = Sum2::new();
+    let mut plain = 0.0;
+    for (a, b) in pairs {
+        let (p, r) = two_prod_fused(a, b);
+        comp.merge(Sum2::from_parts(p, r));
+        plain += p;
+    }
+    settle(comp, || plain)
 }
 
 macro_rules! dot_w8 {
@@ -283,6 +323,42 @@ macro_rules! dot_w8 {
         while i < n {
             // SAFETY: `i < n`.
             let (p, r) = unsafe { two_prod_fused(*xs.get_unchecked(i), *ys.get_unchecked(i)) };
+            acc.merge(Sum2::from_parts(p, r));
+            i += 1;
+        }
+        acc
+    }};
+}
+
+macro_rules! diff_sq_w8 {
+    ($xs:expr, $ys:expr) => {{
+        let xs: &[f64] = $xs;
+        let ys: &[f64] = $ys;
+        let n = xs.len().min(ys.len());
+        let mut i = 0;
+        let mut hi = [0.0f64; W];
+        let mut lo = [0.0f64; W];
+        while i + W <= n {
+            for l in 0..W {
+                // SAFETY: `i + l < n` because `l < W` and `i + W <= n`.
+                let d = unsafe { *xs.get_unchecked(i + l) - *ys.get_unchecked(i + l) };
+                let (p, r) = two_prod_fused(d, d);
+                let (s, q) = two_sum(hi[l], p);
+                hi[l] = s;
+                lo[l] = lo[l] + (q + r);
+            }
+            i += W;
+        }
+        let mut acc = Sum2::new();
+        for l in 0..W / 2 {
+            let mut pair = Sum2::from_parts(hi[l], lo[l]);
+            pair.merge(Sum2::from_parts(hi[l + W / 2], lo[l + W / 2]));
+            acc.merge(pair);
+        }
+        while i < n {
+            // SAFETY: `i < n`.
+            let d = unsafe { *xs.get_unchecked(i) - *ys.get_unchecked(i) };
+            let (p, r) = two_prod_fused(d, d);
             acc.merge(Sum2::from_parts(p, r));
             i += 1;
         }
@@ -439,6 +515,14 @@ define_kernels!(
     dot_w8
 );
 define_kernels!(
+    fn diff_sq_mv(xs: &[f64], ys: &[f64]) -> Sum2,
+    avx2 diff_sq_avx2_version,
+    avx512 diff_sq_avx512_version,
+    neon diff_sq_neon_version,
+    sve diff_sq_sve_version,
+    diff_sq_w8
+);
+define_kernels!(
     fn sum_mv(xs: &[f64]) -> Sum2,
     avx2 sum_avx2_version,
     avx512 sum_avx512_version,
@@ -513,6 +597,40 @@ macro_rules! dispatch_dot {
     }};
 }
 
+macro_rules! dispatch_diff_sq {
+    ($choice:expr, $xs:expr, $ys:expr) => {{
+        match $choice {
+            Choice::Forced(Path::Scalar) => diff_sq_w8!($xs, $ys),
+            #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+            Choice::Forced(Path::Avx2) => unsafe { diff_sq_avx2_version($xs, $ys) },
+            #[cfg(not(all(feature = "simd", target_arch = "x86_64")))]
+            Choice::Forced(Path::Avx2) => diff_sq_w8!($xs, $ys),
+            #[cfg(all(feature = "simd", target_arch = "x86_64", rgmin_avx512))]
+            Choice::Forced(Path::Avx512) => unsafe { diff_sq_avx512_version($xs, $ys) },
+            #[cfg(not(all(feature = "simd", target_arch = "x86_64", rgmin_avx512)))]
+            Choice::Forced(Path::Avx512) => diff_sq_w8!($xs, $ys),
+            #[cfg(all(feature = "simd", target_arch = "aarch64"))]
+            Choice::Forced(Path::Neon) => unsafe { diff_sq_neon_version($xs, $ys) },
+            #[cfg(not(all(feature = "simd", target_arch = "aarch64")))]
+            Choice::Forced(Path::Neon) => diff_sq_w8!($xs, $ys),
+            #[cfg(all(feature = "simd", target_arch = "aarch64"))]
+            Choice::Forced(Path::Sve) => unsafe { diff_sq_sve_version($xs, $ys) },
+            #[cfg(not(all(feature = "simd", target_arch = "aarch64")))]
+            Choice::Forced(Path::Sve) => diff_sq_w8!($xs, $ys),
+            #[cfg(feature = "simd")]
+            Choice::Auto => {
+                if scalar_gate() {
+                    diff_sq_w8!($xs, $ys)
+                } else {
+                    diff_sq_mv($xs, $ys)
+                }
+            }
+            #[cfg(not(feature = "simd"))]
+            Choice::Auto => diff_sq_w8!($xs, $ys),
+        }
+    }};
+}
+
 /// The compensated value, or the plain IEEE reduction when a
 /// non-finite term or an overflow left the error word NaN.
 fn settle(acc: Sum2, plain: impl FnOnce() -> f64) -> f64 {
@@ -528,6 +646,40 @@ fn dot_plain(xs: &[f64], ys: &[f64]) -> f64 {
     acc
 }
 
+fn diff_sq_plain(xs: &[f64], ys: &[f64]) -> f64 {
+    let mut acc = 0.0;
+    for (&x, &y) in xs.iter().zip(ys) {
+        let d = x - y;
+        acc += d * d;
+    }
+    acc
+}
+
+#[cfg(all(feature = "simd", target_arch = "x86_64"))]
+#[target_feature(enable = "fma")]
+#[inline(never)]
+unsafe fn dot_short_fma(xs: &[f64], ys: &[f64]) -> Sum2 {
+    let mut acc = Sum2::new();
+    for (&x, &y) in xs.iter().zip(ys) {
+        let (p, r) = two_prod_fused(x, y);
+        acc.merge(Sum2::from_parts(p, r));
+    }
+    acc
+}
+
+#[cfg(all(feature = "simd", target_arch = "x86_64"))]
+#[target_feature(enable = "fma")]
+#[inline(never)]
+unsafe fn diff_sq_short_fma(xs: &[f64], ys: &[f64]) -> Sum2 {
+    let mut acc = Sum2::new();
+    for (&x, &y) in xs.iter().zip(ys) {
+        let d = x - y;
+        let (p, r) = two_prod_fused(d, d);
+        acc.merge(Sum2::from_parts(p, r));
+    }
+    acc
+}
+
 fn sum_plain(xs: &[f64]) -> f64 {
     let mut acc = 0.0;
     for x in xs {
@@ -537,20 +689,51 @@ fn sum_plain(xs: &[f64]) -> f64 {
 }
 
 fn dot_contiguous(xs: &[f64], ys: &[f64]) -> f64 {
+    let picked = choice();
     if xs.len() < W {
         // Shorter than one block: the kernel is its tail loop alone.
+        #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+        if !matches!(picked, Choice::Forced(Path::Scalar)) && std::is_x86_feature_detected!("fma") {
+            // SAFETY: runtime check confirmed hardware FMA.
+            let acc = unsafe { dot_short_fma(xs, ys) };
+            return settle(acc, || dot_plain(xs, ys));
+        }
         let mut acc = Sum2::new();
-        for (x, y) in xs.iter().zip(ys) {
-            add_prod(&mut acc, *x, *y);
+        for (&x, &y) in xs.iter().zip(ys) {
+            let (p, r) = two_prod_fused(x, y);
+            acc.merge(Sum2::from_parts(p, r));
         }
         return settle(acc, || dot_plain(xs, ys));
     }
-    let picked = choice();
     #[cfg(feature = "par")]
     if matches!(picked, Choice::Auto) && xs.len() >= PAR_MIN_LEN {
         return settle(dot_parallel(picked, xs, ys), || dot_plain(xs, ys));
     }
     settle(dispatch_dot!(picked, xs, ys), || dot_plain(xs, ys))
+}
+
+fn diff_sq_contiguous(xs: &[f64], ys: &[f64]) -> f64 {
+    let picked = choice();
+    if xs.len() < W {
+        #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+        if !matches!(picked, Choice::Forced(Path::Scalar)) && std::is_x86_feature_detected!("fma") {
+            // SAFETY: runtime check confirmed hardware FMA.
+            let acc = unsafe { diff_sq_short_fma(xs, ys) };
+            return settle(acc, || diff_sq_plain(xs, ys));
+        }
+        let mut acc = Sum2::new();
+        for (&x, &y) in xs.iter().zip(ys) {
+            let d = x - y;
+            let (p, r) = two_prod_fused(d, d);
+            acc.merge(Sum2::from_parts(p, r));
+        }
+        return settle(acc, || diff_sq_plain(xs, ys));
+    }
+    #[cfg(feature = "par")]
+    if matches!(picked, Choice::Auto) && xs.len() >= PAR_MIN_LEN {
+        return settle(diff_sq_parallel(picked, xs, ys), || diff_sq_plain(xs, ys));
+    }
+    settle(dispatch_diff_sq!(picked, xs, ys), || diff_sq_plain(xs, ys))
 }
 
 macro_rules! dispatch_sum {
@@ -620,6 +803,17 @@ fn dot_parallel(picked: Choice, xs: &[f64], ys: &[f64]) -> Sum2 {
         .par_chunks(PAR_CHUNK)
         .zip(ys.par_chunks(PAR_CHUNK))
         .map(move |(cx, cy)| dispatch_dot!(picked, cx, cy))
+        .collect();
+    merge_in_index_order(parts)
+}
+
+#[cfg(feature = "par")]
+fn diff_sq_parallel(picked: Choice, xs: &[f64], ys: &[f64]) -> Sum2 {
+    use rayon::prelude::*;
+    let parts: Vec<Sum2> = xs
+        .par_chunks(PAR_CHUNK)
+        .zip(ys.par_chunks(PAR_CHUNK))
+        .map(move |(cx, cy)| dispatch_diff_sq!(picked, cx, cy))
         .collect();
     merge_in_index_order(parts)
 }
@@ -847,6 +1041,11 @@ impl Acc {
 /// projections.
 pub fn dot_ordered(x: ArrayView1<f64>, y: ArrayView1<f64>) -> f64 {
     debug_assert_eq!(x.len(), y.len());
+    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+    if !matches!(choice(), Choice::Forced(Path::Scalar)) && std::is_x86_feature_detected!("fma") {
+        // SAFETY: runtime check confirmed hardware FMA.
+        return unsafe { dot_ordered_fma(x, y) };
+    }
     let mut acc = Acc::new();
     for i in 0..x.len() {
         acc.add_prod(x[i], y[i]);
@@ -905,36 +1104,21 @@ pub(crate) fn scale_slice(a: f64, y: &mut [f64]) {
 
 /// `||x||_2` without overflow or underflow of the squares.
 ///
-/// The entries are divided by the power of two at or below the largest
-/// magnitude, which is exact, and the squares are summed compensated.
+/// Delegates to `rgsafemath_core::blue_norm2`, which runs a single-pass
+/// SIMD compensated reduction in the safe exponent band and falls back to
+/// exact power-of-two Blue scaling for subnormal or huge entries.
 /// NaN gives NaN and an infinite entry gives infinity.
 pub fn nrm2_scaled(x: &[f64]) -> f64 {
-    let mut largest = 0.0_f64;
-    for &v in x {
-        if v.is_nan() {
-            return f64::NAN;
-        }
-        largest = largest.max(v.abs());
-    }
-    if largest == 0.0 || largest.is_infinite() {
-        return largest;
-    }
-    let exponent = (largest.to_bits() >> 52) & 0x7ff;
-    let unit = if exponent == 0 {
-        f64::MIN_POSITIVE
-    } else {
-        f64::from_bits(exponent << 52)
-    };
-    let mut acc = Acc::new();
-    for &v in x {
-        let scaled = v / unit;
-        acc.add_prod(scaled, scaled);
-    }
-    unit * acc.value().sqrt()
+    rgsafemath_core::blue_norm2(x)
 }
 
 /// `a . b` for two 3-vectors, one accumulator in component order.
 pub fn dot3(a: &[f64; 3], b: &[f64; 3]) -> f64 {
+    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+    if !matches!(choice(), Choice::Forced(Path::Scalar)) && std::is_x86_feature_detected!("fma") {
+        // SAFETY: runtime check confirmed hardware FMA.
+        return unsafe { dot3_fma(a, b) };
+    }
     let mut acc = Acc::new();
     acc.add_prod(a[0], b[0]);
     acc.add_prod(a[1], b[1]);
@@ -954,6 +1138,11 @@ pub fn sum_iter(values: impl IntoIterator<Item = f64>) -> f64 {
 /// `sum_i a_i b_i` over any iterator of pairs, one accumulator in
 /// iteration order.
 pub fn dot_iter(pairs: impl IntoIterator<Item = (f64, f64)>) -> f64 {
+    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+    if !matches!(choice(), Choice::Forced(Path::Scalar)) && std::is_x86_feature_detected!("fma") {
+        // SAFETY: runtime check confirmed hardware FMA.
+        return unsafe { dot_iter_fma(pairs) };
+    }
     let mut acc = Acc::new();
     for (a, b) in pairs {
         acc.add_prod(a, b);
@@ -1091,7 +1280,10 @@ pub fn nrm2(x: ArrayView1<f64>) -> f64 {
 /// `d · d` folds, so the two lengths agree.
 pub fn nrm2_diff(x: ArrayView1<f64>, y: ArrayView1<f64>) -> f64 {
     assert_eq!(x.len(), y.len());
-    nrm2((&x.to_owned() - &y).view())
+    match (x.as_slice(), y.as_slice()) {
+        (Some(xs), Some(ys)) => diff_sq_contiguous(xs, ys).sqrt(),
+        _ => nrm2((&x.to_owned() - &y).view()),
+    }
 }
 
 /// `y *= a`.

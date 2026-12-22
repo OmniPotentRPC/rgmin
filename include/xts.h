@@ -339,8 +339,6 @@ typedef rgmin_rtr_tcg_result_t xts_rtr_tcg_result_t;
 #define xts_eigen_params_default rgmin_eigen_params_default
 #define xts_eigen_options_default rgmin_eigen_options_default
 
-#endif /* XTS_OPTIMIZE_H */
-
 /* Symbols joined from the 0.5.2 header. */
 typedef rgmin_eigen_options_t xts_eigen_options_t;
 typedef rgmin_precon_kind_t xts_precon_kind_t;
@@ -418,3 +416,5 @@ typedef rgmin_stop_t xts_stop_t;
 typedef rgmin_quickmin_variant_t xts_quickmin_variant_t;
 typedef rgmin_rigid_mode_t xts_rigid_mode_t;
 typedef rgmin_rigid_workspace_t xts_rigid_workspace_t;
+
+#endif /* XTS_OPTIMIZE_H */
