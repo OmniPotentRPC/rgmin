@@ -215,24 +215,50 @@ impl Unitary {
     /// Thin QR with real-positive diagonal (Gram-Schmidt + column phase).
     fn qr_unique(&self, y: &mut [f64]) {
         let n = self.n;
-        let orig = y.to_vec();
         for j in 0..n {
             let mut v = self.col(y, j);
-            let original_norm = v.iter().fold(0.0_f64, |norm, value| norm.hypot(*value));
+            if !v.iter().all(|x| x.is_finite()) {
+                self.write_col(y, j, &v);
+                continue;
+            }
+            let max_abs = v.iter().fold(0.0_f64, |m, &x| m.max(x.abs()));
+            let mut aj_scaled = v.clone();
+            if max_abs > 0.0 {
+                // Pre-scale by an exact power of two so blue_norm2, herm_dot,
+                // and caxpy stay in the normal exponent band for both
+                // subnormal and huge finite columns.
+                if max_abs < f64::from_bits(123u64 << 52) {
+                    let up = f64::from_bits(2045u64 << 52); // 2^1022
+                    for t in v.iter_mut() {
+                        *t *= up;
+                    }
+                } else if max_abs > f64::from_bits(1923u64 << 52) {
+                    let down = f64::from_bits(1u64 << 52); // 2^-1022
+                    for t in v.iter_mut() {
+                        *t *= down;
+                    }
+                }
+                let pre_norm = vecops::nrm2_scaled(&v);
+                if pre_norm > 0.0 && pre_norm.is_finite() {
+                    for t in v.iter_mut() {
+                        *t /= pre_norm;
+                    }
+                    aj_scaled.clone_from(&v);
+                }
+            }
+            let original_norm = vecops::nrm2_scaled(&v);
             self.orthogonalize(y, j, &mut v);
-            let mut nrm = v.iter().fold(0.0_f64, |norm, value| norm.hypot(*value));
+            let mut nrm = vecops::nrm2_scaled(&v);
             // A bounded ambient trial can have dependent columns. Complete
             // its QR with the best resolved coordinate direction instead
             // of normalizing the roundoff left by cancellation.
-            if nrm <= f64::EPSILON * (n as f64) * original_norm {
+            if !nrm.is_finite() || nrm <= f64::EPSILON * (n as f64) * original_norm {
                 let mut best_norm = 0.0;
                 for axis in 0..n {
                     let mut candidate = vec![0.0; 2 * n];
                     candidate[2 * axis] = 1.0;
                     self.orthogonalize(y, j, &mut candidate);
-                    let norm = candidate
-                        .iter()
-                        .fold(0.0_f64, |acc, value| acc.hypot(*value));
+                    let norm = vecops::nrm2_scaled(&candidate);
                     if norm > best_norm {
                         best_norm = norm;
                         v = candidate;
@@ -240,17 +266,24 @@ impl Unitary {
                 }
                 nrm = best_norm;
             }
-            if nrm > 0.0 {
+            if nrm > 0.0 && nrm.is_finite() {
                 for t in v.iter_mut() {
                     *t /= nrm;
                 }
             }
             // Column phase so R_jj = q_j^* a_j is real and non-negative.
-            let aj = self.col(&orig, j);
-            let rjj = herm_dot(&v, &aj);
+            // Unit-scaled aj_scaled keeps |rjj| in [0, 1], avoiding both
+            // 1/abs subnormal underflow and scale-dependent threshold drift.
+            let rjj = herm_dot(&v, &aj_scaled);
             let abs = rjj.abs();
-            if abs > 1e-16 {
-                cmul_inplace(rjj.scale(1.0 / abs), &mut v);
+            if abs > f64::EPSILON * (n as f64) && abs.is_finite() {
+                cmul_inplace(
+                    C64 {
+                        re: rjj.re / abs,
+                        im: rjj.im / abs,
+                    },
+                    &mut v,
+                );
             }
             self.write_col(y, j, &v);
         }

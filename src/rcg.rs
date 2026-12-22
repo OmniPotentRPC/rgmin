@@ -337,6 +337,14 @@ where
     /// `None` for a set without masses.
     fn by_mass(&self, v: &Array1<f64>, power: i32) -> Option<Array1<f64>> {
         let masses = self.constraints.masses()?;
+        if masses.len().checked_mul(3) != Some(v.len())
+            || masses.iter().any(|m| !(m.is_finite() && *m > 0.0))
+        {
+            self.fail(crate::holonomic::unsupported(
+                "masses must be finite, positive, and match the coordinate length",
+            ));
+            return Some(Array1::from_shape_fn(v.len(), |_| f64::NAN));
+        }
         Some(Array1::from_shape_fn(v.len(), |k| {
             v[k] * masses[k / 3].powi(power)
         }))
@@ -491,8 +499,9 @@ where
 ///
 /// [`Error::InvalidControl`] from [`RcgOptions::validate`],
 /// [`Error::ManifoldDim`] for a start the manifold cannot hold,
-/// [`Error::Oracle`] for a non-finite value or gradient, and the typed
-/// failure of a projection or retraction that could not be carried out.
+/// [`Error::Oracle`] for a non-finite value or gradient.
+/// A projection or retraction that records [`Failures`] is reported by
+/// [`rcg_step`]. This entry point passes [`Infallible`].
 pub fn minimize_rcg<M, F>(
     manifold: &M,
     x0: Array1<f64>,
@@ -610,6 +619,9 @@ where
             dir = feasible_tangent(manifold, bounds, x, &dir);
         }
         let speed = manifold.norm(x, &dir);
+        if !speed.is_finite() {
+            return Err(crate::step::non_finite());
+        }
         let alpha0 = opening_step(speed, memory.initial_step, previous, previous_speed)
             .min(caps.alpha(dir.view()));
         if !alpha0.is_finite() || alpha0 <= 0.0 {
@@ -625,21 +637,26 @@ where
             clip_stays,
             failure: None,
             slope_failure: None,
+            slope_ok: false,
             placed: false,
         };
         let (x_new, _f_new, alpha) = linesearch.search_path(&mut counted, &mut path, alpha0);
-        if let Some(failure) = path.slope_failure.take() {
-            return Err(failure);
-        }
         if alpha > 0.0 {
             let (value_new, egrad_new) = counted(x_new.view());
             if !value_new.is_finite()
+                || x_new.iter().any(|c| !c.is_finite())
                 || egrad_new.len() != x_new.len()
                 || egrad_new.iter().any(|g| !g.is_finite())
             {
                 return Err(crate::step::non_finite());
             }
             let rgrad_new = manifold.egrad2rgrad(&x_new, &egrad_new);
+            if let Some(failure) = failures.take() {
+                return Err(failure);
+            }
+            if rgrad_new.len() != x_new.len() || rgrad_new.iter().any(|g| !g.is_finite()) {
+                return Err(crate::step::non_finite());
+            }
             let (next, restarted) = next_direction(
                 manifold,
                 memory.beta,
@@ -653,6 +670,9 @@ where
             );
             if let Some(failure) = failures.take() {
                 return Err(failure);
+            }
+            if next.len() != x_new.len() || next.iter().any(|c| !c.is_finite()) {
+                return Err(crate::step::non_finite());
             }
             if restarted {
                 memory.restarts += 1;
@@ -668,6 +688,11 @@ where
                 evals: calls,
                 alpha,
             });
+        }
+        if !path.slope_ok
+            && let Some(failure) = path.slope_failure.take()
+        {
+            return Err(failure);
         }
         if !path.placed
             && let Some(failure) = path.failure.take()
@@ -709,6 +734,9 @@ fn search_direction(
             return dir;
         }
         memory.restarts += 1;
+        memory.ready = false;
+        memory.prev_alpha = 0.0;
+        memory.prev_speed = 0.0;
     }
     negated(rgrad)
 }
@@ -737,6 +765,13 @@ where
 {
     let g_carried = scaled_transport(manifold, x_from, x_to, g_from, transport);
     let d_carried = scaled_transport(manifold, x_from, x_to, d_from, transport);
+    if g_carried.len() != g_to.len()
+        || d_carried.len() != g_to.len()
+        || g_carried.iter().any(|c| !c.is_finite())
+        || d_carried.iter().any(|c| !c.is_finite())
+    {
+        return (manifold.to_tangent(x_to, &negated(g_to)), true);
+    }
     let beta = coefficient(
         manifold, beta_kind, x_from, x_to, g_from, g_to, d_from, &g_carried, &d_carried,
     );
@@ -925,7 +960,7 @@ where
     let mut v = dir.clone();
     let mut p = Array1::zeros(dir.len());
     let mut q = Array1::zeros(dir.len());
-    for _ in 0..16 {
+    for _ in 0..MAX_SWEEPS {
         let mut y = &v + &p;
         for k in 0..y.len() {
             let outward =
@@ -945,7 +980,10 @@ where
         }
         v = next;
     }
-    v
+    // Dykstra did not converge: zeroing individual ambient coordinates can
+    // leave T_x M on a curved manifold, so return the zero tangent (always in
+    // T_x M and never outward across an active box face).
+    Array1::zeros(dir.len())
 }
 
 /// Retract `x` onto the manifold and, when that point lies outside the
@@ -998,6 +1036,7 @@ struct RetractPath<'a, M: ?Sized> {
     clip_stays: bool,
     failure: Option<Error>,
     slope_failure: Option<Error>,
+    slope_ok: bool,
     placed: bool,
 }
 
@@ -1076,27 +1115,33 @@ where
         ) {
             Ok(vel) => vel,
             Err(error) => {
-                self.slope_failure.get_or_insert(error);
+                if !self.slope_ok {
+                    self.slope_failure.get_or_insert(error);
+                }
                 return f64::NAN;
             }
         };
         if self.failed() || vel.len() != g.len() {
             return f64::NAN;
         }
-        crate::vecops::dot(g, vel.view())
+        let slope = crate::vecops::dot(g, vel.view());
+        if slope.is_finite() {
+            self.slope_ok = true;
+            self.slope_failure = None;
+        }
+        slope
     }
 }
 
 /// Velocity of the curve at its foot.
 ///
 /// Without a box, and on a manifold a coordinate clip would leave, this is
-/// `dir`: the curve is the retraction and its derivative at the foot is the
-/// tangent step. Against a box on a manifold the clip stays on, a coordinate
-/// pushed into a wall does not move along the clipped curve, so the velocity
-/// is a forward difference of that curve over a displacement short of the
-/// box scale.
+/// `dir`: the derivative of a retraction at 0 is the tangent step. Against a
+/// box on a manifold the clip stays on, a coordinate already on a wall does
+/// not move outward. A probe of length `eps^(1/3)` is not that derivative:
+/// it also clips a coordinate that is still strictly inside the box.
 fn foot_velocity<M>(
-    manifold: &M,
+    _manifold: &M,
     bounds: Option<&eindir_core::Bounds<f64>>,
     clip_stays: bool,
     origin: &Array1<f64>,
@@ -1105,32 +1150,25 @@ fn foot_velocity<M>(
 where
     M: Manifold + ?Sized,
 {
-    // Off a clip-stable manifold the curve is the retraction, whose
-    // derivative at the foot is the tangent step itself.
     if !clip_stays {
         return dir.clone();
     }
     let Some(bounds) = bounds else {
         return dir.clone();
     };
-    let reach = dir.iter().fold(0.0f64, |m, c| m.max(c.abs()));
-    if !(reach.is_finite() && reach > 0.0) {
+    if origin.len() != dir.len() || bounds.low.len() != dir.len() || bounds.high.len() != dir.len()
+    {
         return dir.clone();
     }
-    let h = f64::EPSILON.cbrt() / reach;
-    let free = manifold.retract(origin, &dir.mapv(|c| c * h));
-    let ahead = crate::step::clip_owned(bounds, free.clone());
-    if ahead == free {
-        return dir.clone();
+    let mut vel = dir.clone();
+    for k in 0..vel.len() {
+        let outward = (origin[k] <= bounds.low[k] && vel[k] < 0.0)
+            || (origin[k] >= bounds.high[k] && vel[k] > 0.0);
+        if outward {
+            vel[k] = 0.0;
+        }
     }
-    let mut diff = ahead;
-    crate::vecops::axpy(-1.0, origin.view(), &mut diff);
-    let vel = diff.mapv(|c| c / h);
-    if vel.iter().all(|v| v.is_finite()) {
-        manifold.to_tangent(origin, &vel)
-    } else {
-        dir.clone()
-    }
+    vel
 }
 
 /// Velocity of `t |-> retract(origin, t dir)`.
@@ -1305,6 +1343,7 @@ mod tests {
             clip_stays: false,
             failure: None,
             slope_failure: None,
+            slope_ok: false,
             placed: false,
         };
         let h = 1e-4;
@@ -1360,6 +1399,7 @@ mod tests {
             clip_stays: false,
             failure: None,
             slope_failure: None,
+            slope_ok: false,
             placed: false,
         };
         let mut linear = |x: ArrayView1<'_, f64>| (-x[0], array![-1.0]);
@@ -2165,5 +2205,35 @@ mod tests {
         let scaled = ball.project(&y, &want);
         let gap = crate::vecops::nrm2_diff(carried.view(), scaled.view());
         assert!(gap > 1e-6, "transport divided by lambda squared: {carried}");
+    }
+
+    #[test]
+    fn foot_velocity_on_a_wall_drops_only_the_outward_component() {
+        let origin = array![0.0, 0.2];
+        let dir = array![-0.3, 0.4];
+        let bounds = eindir_core::Bounds::new(array![0.0, -0.5], array![0.8, 0.8], 0.0);
+        let vel = foot_velocity(
+            &crate::manifold::Euclidean,
+            Some(&bounds),
+            true,
+            &origin,
+            &dir,
+        );
+        assert_eq!(vel, array![0.0, 0.4]);
+    }
+
+    #[test]
+    fn foot_velocity_keeps_a_coordinate_that_is_still_inside() {
+        let origin = array![1e-8, 0.0];
+        let dir = array![-1.0, 0.2];
+        let bounds = eindir_core::Bounds::new(array![0.0, -1.0], array![1.0, 1.0], 0.0);
+        let vel = foot_velocity(
+            &crate::manifold::Euclidean,
+            Some(&bounds),
+            true,
+            &origin,
+            &dir,
+        );
+        assert_eq!(vel, dir);
     }
 }
