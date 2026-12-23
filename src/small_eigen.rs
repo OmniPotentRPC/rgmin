@@ -100,9 +100,10 @@ pub struct TridiagonalEig {
 
 /// A step from the secular equation `(B + λ I) s = -g` inside a Euclidean ball.
 ///
-/// `shift` is `λ`. In the hard case `other` is the second boundary step,
-/// the opposite sign of the component in the leftmost invariant subspace.
-/// Both steps meet the radius and the same shifted equation.
+/// `shift` is `λ`. In the hard case the gradient has no component in the
+/// leftmost invariant subspace beyond the rounding of its projection, and
+/// `other` is the second boundary step, the opposite sign of the component in
+/// that subspace. Both steps meet the radius and the same shifted equation.
 ///
 /// A kernel of dimension greater than one has a sphere of boundary steps.
 /// The two steps returned use the first eigenvector of that cluster.
@@ -849,104 +850,120 @@ fn secular_step(
     radius: f64,
 ) -> Result<TrustStep, SmallEigenError> {
     let n = values.len();
-    let gamma_coeff = eigen_gradient(vectors, gradient, n);
+    let components = eigen_gradient(vectors, gradient, n);
     let lambda_min = values.iter().copied().fold(values[0], f64::min);
-    let cluster = leftmost_cluster(values, lambda_min);
-    let parallel = cluster_components(&gamma_coeff, &cluster);
-    let g_parallel = blue_norm2(&parallel);
 
     if lambda_min > 0.0
-        && let Some(coeff) = secular_coefficients(values, &gamma_coeff, 0.0)
-        && coefficient_norm(&coeff) <= radius
+        && let Some(coeff) = secular_coefficients(values, &components, 0.0)
+        && blue_norm2(&coeff) <= radius
     {
-        return Ok(TrustStep {
-            step: apply_vectors(vectors, &coeff, n),
-            other: None,
-            shift: 0.0,
-            hard_case: false,
-        });
+        return Ok(interior_step(vectors, &coeff, n));
     }
 
-    let pole = -lambda_min;
-    if g_parallel == 0.0
-        && pole > 0.0
-        && let Some(coeff) = secular_coefficients(values, &gamma_coeff, pole)
-        && coefficient_norm(&coeff) <= radius
+    // Eigenvalues measured from the pole of the secular function. The
+    // distance of the shift from the pole is the unknown, so it keeps its
+    // digits when it is much smaller than the pole.
+    let origin = lambda_min.min(0.0);
+    let gaps: Vec<f64> = values.iter().map(|value| value - origin).collect();
+    if lambda_min <= 0.0
+        && let Some((index, coeff)) = null_space_step(values, &gaps, &components, gradient)
+        && blue_norm2(&coeff) <= radius
     {
-        let Some(index) = cluster.iter().position(|flag| *flag) else {
-            return Err(SmallEigenError::Secular);
-        };
-        return Ok(hard_case_steps(vectors, &coeff, index, pole, radius, n));
-    }
-    if g_parallel == 0.0
-        && pole == 0.0
-        && let Some(coeff) = secular_coefficients(values, &gamma_coeff, 0.0)
-        && coefficient_norm(&coeff) <= radius
-    {
-        return Ok(TrustStep {
-            step: apply_vectors(vectors, &coeff, n),
-            other: None,
-            shift: 0.0,
-            hard_case: false,
-        });
+        if lambda_min == 0.0 {
+            return Ok(interior_step(vectors, &coeff, n));
+        }
+        return Ok(hard_case_steps(
+            vectors,
+            &coeff,
+            index,
+            -lambda_min,
+            radius,
+            n,
+        ));
     }
 
-    boundary_step(values, vectors, &gamma_coeff, gradient, lambda_min, radius)
+    let distance = boundary_distance(&gaps, &components, blue_norm2(gradient), radius)?;
+    let coeff =
+        secular_coefficients(&gaps, &components, distance).ok_or(SmallEigenError::Secular)?;
+    Ok(TrustStep {
+        step: apply_vectors(vectors, &coeff, n),
+        other: None,
+        shift: distance - origin,
+        hard_case: false,
+    })
+}
+
+fn interior_step(vectors: &[f64], coeff: &[f64], n: usize) -> TrustStep {
+    TrustStep {
+        step: apply_vectors(vectors, coeff, n),
+        other: None,
+        shift: 0.0,
+        hard_case: false,
+    }
 }
 
 fn eigen_gradient(vectors: &[f64], gradient: &[f64], n: usize) -> Vec<f64> {
     let mut column = vec![0.0; n];
-    let mut gamma_coeff = vec![0.0; n];
+    let mut components = vec![0.0; n];
     for col in 0..n {
         for row in 0..n {
             column[row] = vectors[row * n + col];
         }
-        gamma_coeff[col] = dot2_seq(&column, gradient);
+        components[col] = dot2_seq(&column, gradient);
     }
-    gamma_coeff
+    components
 }
 
-fn leftmost_cluster(values: &[f64], lambda_min: f64) -> Vec<bool> {
-    let gap = unit_roundoff() * (1.0 + lambda_min.abs());
-    values
+/// Step at the pole when the gradient has no component in the leftmost
+/// invariant subspace, and the first eigenvector of that subspace.
+///
+/// The subspace holds the eigenvalues that the rounding of the largest one
+/// does not separate from the lowest. A projection of the gradient within its
+/// own rounding counts as zero.
+fn null_space_step(
+    values: &[f64],
+    gaps: &[f64],
+    components: &[f64],
+    gradient: &[f64],
+) -> Option<(usize, Vec<f64>)> {
+    let n = values.len();
+    let largest = values
         .iter()
-        .map(|value| *value <= lambda_min + gap)
-        .collect()
-}
-
-fn cluster_components(gamma_coeff: &[f64], cluster: &[bool]) -> Vec<f64> {
-    gamma_coeff
+        .fold(0.0_f64, |top, value| top.max(value.abs()));
+    let width = gamma(n) * largest;
+    let inside: Vec<f64> = components
         .iter()
-        .zip(cluster)
-        .filter_map(|(component, flag)| flag.then_some(*component))
-        .collect()
+        .zip(gaps)
+        .filter_map(|(&component, &gap)| (gap <= width).then_some(component))
+        .collect();
+    if blue_norm2(&inside) > gamma(n) * blue_norm2(gradient) {
+        return None;
+    }
+    let outside: Vec<f64> = components
+        .iter()
+        .zip(gaps)
+        .map(|(&component, &gap)| if gap <= width { 0.0 } else { component })
+        .collect();
+    let index = gaps.iter().position(|&gap| gap <= width)?;
+    Some((index, secular_coefficients(gaps, &outside, 0.0)?))
 }
 
-fn secular_coefficients(values: &[f64], gamma_coeff: &[f64], lambda: f64) -> Option<Vec<f64>> {
-    let mut coeff = Vec::with_capacity(values.len());
-    for (&value, &component) in values.iter().zip(gamma_coeff) {
-        let denom = value + lambda;
-        if denom == 0.0 {
-            if component == 0.0 {
-                coeff.push(0.0);
-                continue;
-            }
-            return None;
+/// Coefficients `-g_i / (d_i + shift)` of the step in the eigenbasis, when
+/// every one is finite and no denominator is negative.
+fn secular_coefficients(diagonal: &[f64], components: &[f64], shift: f64) -> Option<Vec<f64>> {
+    let mut coeff = Vec::with_capacity(diagonal.len());
+    for (&value, &component) in diagonal.iter().zip(components) {
+        if component == 0.0 {
+            coeff.push(0.0);
+            continue;
         }
-        if denom < 0.0 {
+        let denom = value + shift;
+        if denom <= 0.0 {
             return None;
         }
         coeff.push(-component / denom);
     }
-    if coeff.iter().any(|value| !value.is_finite()) {
-        None
-    } else {
-        Some(coeff)
-    }
-}
-
-fn coefficient_norm(coeff: &[f64]) -> f64 {
-    blue_norm2(coeff)
+    coeff.iter().all(|value| value.is_finite()).then_some(coeff)
 }
 
 fn apply_vectors(vectors: &[f64], coeff: &[f64], n: usize) -> Vec<f64> {
@@ -980,15 +997,18 @@ fn hard_case_steps(
             *value /= norm;
         }
     }
-    let overlap = column_dot(&particular, &direction);
+    let overlap = dot2_seq(&particular, &direction);
     if overlap != 0.0 {
         for (slot, &component) in particular.iter_mut().zip(&direction) {
             *slot -= overlap * component;
         }
     }
-    let sp = blue_norm2(&particular);
-    let gap = radius * radius - sp * sp;
-    let tau = if gap > 0.0 { gap.sqrt() } else { 0.0 };
+    let share = blue_norm2(&particular) / radius;
+    let tau = if share < 1.0 {
+        radius * ((1.0 - share) * (1.0 + share)).sqrt()
+    } else {
+        0.0
+    };
     let mut plus = particular.clone();
     let mut minus = particular;
     for i in 0..n {
@@ -1004,162 +1024,108 @@ fn hard_case_steps(
     }
 }
 
-fn column_dot(left: &[f64], right: &[f64]) -> f64 {
-    let mut overlap = Sum2::new();
-    for (&a, &b) in left.iter().zip(right) {
-        overlap.add_prod(a, b);
-    }
-    overlap.value()
-}
-
-fn boundary_step(
-    values: &[f64],
-    vectors: &[f64],
-    gamma_coeff: &[f64],
-    gradient: &[f64],
-    lambda_min: f64,
+/// Distance of the shift from the pole at which the step has length `radius`.
+///
+/// Newton's iteration on `1 / radius - 1 / |s|` of Moré and Sorensen, kept
+/// inside a bracket. The upper end of the bracket always gives a step inside
+/// the ball, and it is the answer.
+fn boundary_distance(
+    gaps: &[f64],
+    components: &[f64],
+    gradient_norm: f64,
     radius: f64,
-) -> Result<TrustStep, SmallEigenError> {
-    let n = values.len();
-    let gnorm = blue_norm2(gradient);
-    let pole = if lambda_min < 0.0 { -lambda_min } else { 0.0 };
-    let mut hi = gnorm / radius - lambda_min;
-    if !hi.is_finite() {
+) -> Result<f64, SmallEigenError> {
+    let lowest = gaps.iter().copied().fold(f64::INFINITY, f64::min);
+    let start = gradient_norm / radius - lowest;
+    if !start.is_finite() {
         return Err(SmallEigenError::Secular);
     }
-    if hi < pole {
-        hi = pole;
+    let mut lo = 0.0;
+    let mut hi = feasible_upper(gaps, components, start.max(0.0), radius)?;
+    let mut distance = hi;
+    let mut shortfall = f64::INFINITY;
+    for _ in 0..BRACKET_HALVINGS {
+        // A step without a finite length is longer than every radius.
+        let mut newton = lo;
+        match secular_model(gaps, components, distance, radius) {
+            Some((excess, decay)) => {
+                if excess > 0.0 {
+                    lo = distance;
+                } else {
+                    hi = distance;
+                    shortfall = -excess;
+                }
+                if decay > 0.0 {
+                    newton = distance + excess / decay;
+                }
+            }
+            None => lo = distance,
+        }
+        if shortfall <= unit_roundoff() {
+            break;
+        }
+        distance = if newton > lo && newton < hi {
+            newton
+        } else {
+            bracket_mid(lo, hi)
+        };
+        if !(distance > lo && distance < hi) {
+            break;
+        }
     }
-    hi = feasible_upper(values, gamma_coeff, hi, radius)?;
-    let lambda = safeguarded_newton(values, gamma_coeff, pole, hi, radius)?;
-    let coeff =
-        secular_coefficients(values, gamma_coeff, lambda).ok_or(SmallEigenError::Secular)?;
-    Ok(TrustStep {
-        step: apply_vectors(vectors, &coeff, n),
-        other: None,
-        shift: lambda,
-        hard_case: false,
-    })
+    // A closed bracket leaves the length of the step with its own rounding.
+    const LENGTH_ROUNDINGS: usize = 16;
+    if shortfall <= gamma(LENGTH_ROUNDINGS) {
+        Ok(hi)
+    } else {
+        Err(SmallEigenError::Secular)
+    }
 }
 
-fn iteration_span() -> usize {
-    (f64::MAX_EXP - f64::MIN_EXP).unsigned_abs() as usize
-}
+/// Halvings that take the largest finite number below the smallest one.
+const BRACKET_HALVINGS: usize =
+    (f64::MAX_EXP - f64::MIN_EXP) as usize + f64::MANTISSA_DIGITS as usize;
 
 fn feasible_upper(
-    values: &[f64],
-    gamma_coeff: &[f64],
+    gaps: &[f64],
+    components: &[f64],
     mut hi: f64,
     radius: f64,
 ) -> Result<f64, SmallEigenError> {
-    for _ in 0..=iteration_span() {
-        match secular_coefficients(values, gamma_coeff, hi) {
-            Some(coeff) if coefficient_norm(&coeff) <= radius => return Ok(hi),
-            Some(_) => hi = grow_shift(hi)?,
-            None => {
-                let next = if hi == 0.0 {
-                    f64::MIN_POSITIVE
-                } else {
-                    hi.next_up()
-                };
-                if !next.is_finite() {
-                    return Err(SmallEigenError::Secular);
-                }
-                hi = next;
-            }
+    for _ in 0..BRACKET_HALVINGS {
+        if let Some(coeff) = secular_coefficients(gaps, components, hi)
+            && blue_norm2(&coeff) <= radius
+        {
+            return Ok(hi);
+        }
+        hi = if hi == 0.0 {
+            f64::MIN_POSITIVE
+        } else {
+            hi + hi
+        };
+        if !hi.is_finite() {
+            break;
         }
     }
     Err(SmallEigenError::Secular)
 }
 
-fn grow_shift(hi: f64) -> Result<f64, SmallEigenError> {
-    let next = if hi == 0.0 {
-        f64::MIN_POSITIVE
-    } else {
-        ldexp_f64(hi, 1)
-    };
-    if next > hi && next.is_finite() {
-        Ok(next)
-    } else {
-        Err(SmallEigenError::Secular)
+/// Relative excess `|s| / radius - 1` of the step at `shift`, and the decay
+/// `-d ln|s| / d shift` of its length, when that length is finite.
+fn secular_model(gaps: &[f64], components: &[f64], shift: f64, radius: f64) -> Option<(f64, f64)> {
+    let coeff = secular_coefficients(gaps, components, shift)?;
+    let length = blue_norm2(&coeff);
+    if !length.is_finite() {
+        return None;
     }
-}
-
-fn safeguarded_newton(
-    values: &[f64],
-    gamma_coeff: &[f64],
-    pole: f64,
-    mut hi: f64,
-    radius: f64,
-) -> Result<f64, SmallEigenError> {
-    let mut lo = pole;
-    let mut lambda = hi;
-    let mut best = hi;
-    let mut best_gap = f64::MAX;
-    for _ in 0..iteration_span() {
-        let Some((sigma, slope)) = secular_model(values, gamma_coeff, lambda) else {
-            return Err(SmallEigenError::Secular);
-        };
-        if sigma <= radius {
-            let gap = radius - sigma;
-            if gap < best_gap {
-                best = lambda;
-                best_gap = gap;
-            }
-            if gap <= unit_roundoff() * radius {
-                return Ok(lambda);
-            }
-            hi = lambda;
-        } else {
-            lo = lambda;
+    let mut decay = Sum2::new();
+    for (&value, &gap) in coeff.iter().zip(gaps) {
+        if value != 0.0 {
+            let share = value / length;
+            decay.add_prod(share, share / (gap + shift));
         }
-        let newton = if slope > 0.0 && sigma.is_finite() {
-            lambda + (sigma - radius) * sigma / slope
-        } else {
-            f64::NAN
-        };
-        let next = if newton > lo && newton < hi && newton.is_finite() {
-            newton
-        } else {
-            bracket_mid(lo, hi)
-        };
-        if !(next > lo && next < hi) || next == lambda {
-            break;
-        }
-        lambda = next;
     }
-    if best_gap == f64::MAX {
-        Err(SmallEigenError::Secular)
-    } else {
-        Ok(best)
-    }
-}
-
-fn secular_model(values: &[f64], gamma_coeff: &[f64], lambda: f64) -> Option<(f64, f64)> {
-    let mut squares = Sum2::new();
-    let mut cubes = Sum2::new();
-    for (&value, &component) in values.iter().zip(gamma_coeff) {
-        let denom = value + lambda;
-        if denom == 0.0 {
-            if component == 0.0 {
-                continue;
-            }
-            return None;
-        }
-        if denom < 0.0 {
-            return None;
-        }
-        let quot = component / denom;
-        squares.add_prod(quot, quot);
-        cubes.add_prod(quot, quot / denom);
-    }
-    let sum_sq = squares.value();
-    let sum_cu = cubes.value();
-    if !sum_sq.is_finite() || !sum_cu.is_finite() || sum_sq < 0.0 {
-        None
-    } else {
-        Some((sum_sq.sqrt(), sum_cu))
-    }
+    Some((length / radius - 1.0, decay.value()))
 }
 
 fn bracket_mid(lo: f64, hi: f64) -> f64 {
@@ -1169,14 +1135,15 @@ fn bracket_mid(lo: f64, hi: f64) -> f64 {
             return geometric;
         }
     }
-    0.5 * (lo + hi)
+    f64::midpoint(lo, hi)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rand::{Rng, SeedableRng, rngs::StdRng};
     use rgsafemath_core::{
-        blue_norm2, gamma, ldexp_f64, solve_quadratic_real, sym_gev_exact_residual,
+        blue_norm2, exact_dot_f64, gamma, ldexp_f64, solve_quadratic_real, sym_gev_exact_residual,
     };
 
     fn slack(ops: usize, scale: f64) -> f64 {
@@ -1214,6 +1181,52 @@ mod tests {
         )
         .unwrap();
         blue_norm2(&residual)
+    }
+
+    fn random_symmetric(rng: &mut StdRng, n: usize) -> Vec<f64> {
+        let mut a = vec![0.0; n * n];
+        for i in 0..n {
+            for j in i..n {
+                let value = rng.random_range(-1.0..1.0);
+                a[i * n + j] = value;
+                a[j * n + i] = value;
+            }
+        }
+        a
+    }
+
+    /// The conditions of a minimizer of the model in the ball, each within
+    /// the rounding of its own scale.
+    fn assert_minimizes(b: &[f64], values: &[f64], g: &[f64], radius: f64, found: &TrustStep) {
+        let n = g.len();
+        let largest = values
+            .iter()
+            .fold(0.0_f64, |top, value| top.max(value.abs()));
+        for step in std::iter::once(&found.step).chain(&found.other) {
+            let length = blue_norm2(step);
+            let mut left = Vec::with_capacity(n);
+            for i in 0..n {
+                let mut row = b[i * n..(i + 1) * n].to_vec();
+                let mut with = step.clone();
+                row.extend([found.shift, 1.0]);
+                with.extend([step[i], g[i]]);
+                left.push(exact_dot_f64(&row, &with));
+            }
+            let scale = (largest + found.shift) * length + blue_norm2(g);
+            assert!(
+                blue_norm2(&left) <= slack(64 * n, scale),
+                "equation {:e} at scale {scale:e}: {found:?}",
+                blue_norm2(&left)
+            );
+            assert!(length <= radius + slack(32 * n, radius), "{found:?}");
+            if found.shift > 0.0 {
+                assert!(
+                    (length - radius).abs() <= slack(32 * n, radius),
+                    "length {length:e} of radius {radius:e}: {found:?}"
+                );
+            }
+        }
+        assert!(found.shift >= 0.0 && found.shift >= -values[0], "{found:?}");
     }
 
     #[test]
@@ -1423,6 +1436,79 @@ mod tests {
         assert!(exchanged.hard_case);
         assert_eq!(exchanged.step[0].to_bits(), step.step[0].to_bits());
         assert_eq!(exchanged.step[1].to_bits(), step.step[1].to_bits());
+    }
+
+    #[test]
+    fn a_component_along_the_lowest_mode_meets_the_radius_at_every_size() {
+        let b = [-1.0, 0.0, 0.0, 2.0];
+        let unit = [1.0, 0.0, 0.0, 1.0];
+        for decade in 0..=320 {
+            let gradient = [10f64.powi(-decade), 1.0];
+            let found = trust_region_step(&[-1.0, 2.0], &unit, &gradient, 2.0).unwrap();
+            assert_minimizes(&b, &[-1.0, 2.0], &gradient, 2.0, &found);
+            assert_eq!(found.hard_case, decade >= 16, "1e-{decade}");
+            assert_eq!(found.other.is_some(), found.hard_case);
+            if !found.hard_case {
+                assert!(found.step[0] < 0.0, "the step goes down the slope");
+            }
+        }
+    }
+
+    #[test]
+    fn a_projection_within_its_rounding_is_the_hard_case() {
+        let mut rng = StdRng::seed_from_u64(3);
+        let mut rounded = 0;
+        for n in 2..=8 {
+            for _ in 0..40 {
+                let a = random_symmetric(&mut rng, n);
+                let eig = jacobi_symmetric(&a, n).unwrap();
+                if eig.values[0] >= 0.0 {
+                    continue;
+                }
+                // A gradient in the span of every mode but the lowest.
+                let mut coeff: Vec<f64> = (0..n).map(|_| rng.random_range(-1.0..1.0)).collect();
+                coeff[0] = 0.0;
+                let gradient = apply_vectors(&eig.vectors, &coeff, n);
+                rounded += usize::from(eigen_gradient(&eig.vectors, &gradient, n)[0] != 0.0);
+                let radius = 1.0e3;
+                let found =
+                    trust_region_step(&eig.values, &eig.vectors, &gradient, radius).unwrap();
+                assert_minimizes(&a, &eig.values, &gradient, radius, &found);
+                assert!(found.hard_case && found.other.is_some(), "{found:?}");
+            }
+        }
+        assert!(rounded > 100, "{rounded} projections are not zero");
+    }
+
+    #[test]
+    fn random_models_are_minimized_in_the_ball() {
+        let mut rng = StdRng::seed_from_u64(11);
+        for n in 1..=8 {
+            for _ in 0..100 {
+                let a = random_symmetric(&mut rng, n);
+                let eig = jacobi_symmetric(&a, n).unwrap();
+                let gradient: Vec<f64> = (0..n).map(|_| rng.random_range(-1.0..1.0)).collect();
+                let radius = 10f64.powf(rng.random_range(-6.0..6.0));
+                let found =
+                    trust_region_step(&eig.values, &eig.vectors, &gradient, radius).unwrap();
+                assert_minimizes(&a, &eig.values, &gradient, radius, &found);
+            }
+        }
+    }
+
+    #[test]
+    fn the_hard_case_does_not_depend_on_the_scale_of_the_model() {
+        let unit = [1.0, 0.0, 0.0, 1.0];
+        let base = trust_region_step(&[-1.0, 2.0], &unit, &[0.0, 1.0], 2.0).unwrap();
+        for exponent in [-300, -60, 60, 300] {
+            let scale = ldexp_f64(1.0, exponent);
+            let found =
+                trust_region_step(&[-scale, 2.0 * scale], &unit, &[0.0, scale], 2.0).unwrap();
+            assert!(found.hard_case, "2^{exponent}");
+            assert_eq!(found.shift, base.shift * scale);
+            assert_eq!(found.step, base.step);
+            assert_eq!(found.other, base.other);
+        }
     }
 
     #[test]
