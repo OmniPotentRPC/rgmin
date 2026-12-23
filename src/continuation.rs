@@ -46,7 +46,8 @@
 //!
 //! A point before the last station only carries the next predictor. Its
 //! corrector error adds to a predictor error that is larger by orders of
-//! magnitude, so [`Leg::tolerance_scale`] loosens the corrector there.
+//! magnitude, so [`Leg::tolerance_scale`](crate::continuation::Leg::tolerance_scale)
+//! loosens the corrector there.
 //!
 //! References:
 //! - P. Deuflhard, *Newton Methods for Nonlinear Problems*, Springer, 2011,

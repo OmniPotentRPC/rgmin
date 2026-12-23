@@ -29,11 +29,12 @@
 //!
 //! With `n` rows of half-bandwidth `b` the elimination costs about `n b²`
 //! operations against `n³ / 3` for a dense factorization.
-//! [`elimination_flops`] counts them for a given envelope. Columns are
-//! eliminated in panels of [`BandedOptions::panel`], and each panel updates
-//! the rows behind it by matrix products. The panel width changes the result
-//! by rounding only. The matrix products come from `matrixmultiply`, whose
-//! kernel depends on the processor, so the last bits do too.
+//! [`elimination_flops`](crate::banded::elimination_flops) counts them for a
+//! given envelope. Columns are eliminated in panels of
+//! [`BandedOptions::panel`], and each panel updates the rows behind it by
+//! matrix products. The panel width changes the result by rounding only. The
+//! matrix products come from `matrixmultiply`, whose kernel depends on the
+//! processor, so the last bits do too.
 //!
 //! # Choice of method
 //!
