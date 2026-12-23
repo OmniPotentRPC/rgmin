@@ -1355,7 +1355,8 @@ mod tests {
         }
         // The first rotation tilts the unit eigenvector by -1e-160,
         // against a first-order tilt of -8/7 * 1e-160.
-        let tilt = eig.vectors[1 * 3] / eig.vectors[0];
+        let order = 3;
+        let tilt = eig.vectors[order] / eig.vectors[0];
         assert!(tilt < -5e-161 && tilt > -2e-160, "tilt = {tilt:e}");
     }
 
