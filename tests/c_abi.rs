@@ -6826,7 +6826,7 @@ fn sr1_hessian_update_rejects_an_n_whose_matrix_does_not_fit() {
 #[test]
 fn c_set_masses_rejects_a_short_table() {
     use rgmin::ffi::{rgmin_manifold_t, rgmin_solver_set_manifold, rgmin_solver_set_masses};
-    let ctrl = rgmin_control_default();
+    let ctrl = stop_ctrl();
     let session = unsafe { rgmin_solver_create(rgmin_method_t::RGMIN_STEEPEST, &ctrl, 9) };
     assert!(!session.is_null());
     let good = [12.0_f64, 1.0, 1.0];
