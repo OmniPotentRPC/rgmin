@@ -3,7 +3,7 @@
 
 Reads lines `n solver lambda nanos repeats` on stdin. Prints each line
 again with the relative error of `lambda` against an eigendecomposition
-in 256-bit precision.
+whose precision is at least 256 bits.
 """
 
 import sys
