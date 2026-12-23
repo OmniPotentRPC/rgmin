@@ -36,11 +36,12 @@
 //!
 //! so `e >= g(Θ₀)` with `g(Θ) = √(1 + 4Θ) - 1`. A predictor of order `p` has
 //! `e = ω η |Δλ|ᵖ`, which makes `(g(Θ̄) / g(Θ₀))^(1/p)` the factor from a step
-//! with the contraction `Θ₀` to one with the contraction `Θ̄`. The corrector
-//! converges for `Θ₀ <= 1/4`, the default target. The order is 1 for the
-//! previous point as the prediction and 2 for a tangent or a secant. A factor
-//! that is itself inexact puts a floor under `Θ₀` that no step length
-//! removes; use [`StepControl::Stations`] with it.
+//! with the contraction `Θ₀` to one with the contraction `Θ̄`. The iteration
+//! converges for `ω ‖Δ₀‖ <= 1/2`, which implies `Θ₀ <= 1/4` and makes 1/4 the
+//! usual target. The order is 1 for the previous point as the prediction and 2
+//! for a tangent or a secant. A factor that is itself inexact puts a floor
+//! under `Θ₀` that no step length removes; use [`StepControl::Stations`] with
+//! it.
 //!
 //! # Accuracy on the way
 //!
@@ -115,8 +116,8 @@ pub enum Advance<T, E> {
         /// The solution at [`Leg::to`].
         point: T,
         /// First contraction `Θ₀` of the corrector, for
-        /// [`StepControl::Contraction`]. `None` when it took one correction
-        /// or does not measure it.
+        /// [`StepControl::Contraction`]. `None` when it took no step or does
+        /// not measure it, which lets the next step grow the most.
         contraction: Option<f64>,
     },
     /// The corrector failed in a way that a shorter step can cure.
@@ -469,14 +470,12 @@ fn check_stations<E>(at: f64, stations: &[f64]) -> Result<(), ContinuationError<
         });
     }
     let mut previous = at;
-    let mut direction = 0.0;
+    let (mut up, mut down) = (false, false);
     for (index, &station) in stations.iter().enumerate() {
-        let step = station - previous;
-        if !station.is_finite() || step * direction < 0.0 {
+        up |= station > previous;
+        down |= station < previous;
+        if !station.is_finite() || (up && down) {
             return Err(ContinuationError::Stations { index });
-        }
-        if step != 0.0 {
-            direction = step;
         }
         previous = station;
     }
@@ -631,6 +630,7 @@ mod tests {
         for (stations, index) in [
             (&[1.0, 0.5][..], 1),
             (&[-1.0, 0.5][..], 1),
+            (&[1e-200, 0.0][..], 1),
             (&[f64::NAN][..], 0),
             (&[1.0, f64::INFINITY][..], 1),
         ] {
