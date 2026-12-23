@@ -10,9 +10,17 @@
 //! SIAM J. Sci. Stat. Comput. 4 (1983), <https://doi.org/10.1137/0904038>,
 //! including the hard case and both signs of its null-space component.
 //!
-//! `symmetric_eigh` selects Jacobi or tridiagonalization. The order where
-//! tridiagonalization takes over is recorded with the graded-matrix
-//! comparison.
+//! `symmetric_eigh` uses cyclic Jacobi at every order. On the graded family
+//! in `examples/graded_cutoff.rs`, a release run of
+//! `cargo +1.89.0 run --locked --release --example graded_cutoff` piped to
+//! `python3 examples/graded_reference.py` keeps the Jacobi error of the
+//! smallest eigenvalue at `1.5224245e-16` or smaller through order 60.
+//! Householder tridiagonalization from the same run is `2.8474693e-8`
+//! relative at order 3 and has lost that eigenvalue by order 6. The
+//! reference precision is at least 256 bits and is the `prec` column of
+//! that run. The timings do not make tridiagonalization the better choice
+//! inside those orders, so the measured range has no crossover.
+//! [`symmetric_tridiagonalized`] remains available.
 
 use rgsafemath_core::{
     Sum2, blue_norm2, dot2_seq, gamma, ldexp_f64, safe_givens, sym_gev_exact_residual,
@@ -211,8 +219,9 @@ pub fn symmetric_tridiagonalized(a: &[f64], n: usize) -> Result<SymmetricEig, Sm
 
 /// Eigenvalues and eigenvectors of a symmetric matrix.
 ///
-/// Every order uses cyclic Jacobi until the graded comparison records the
-/// order where tridiagonalization takes over.
+/// Every order uses cyclic Jacobi. The graded comparison named in the
+/// module documentation finds no order through 60 where tridiagonalization
+/// is the more accurate choice for the smallest eigenvalue.
 ///
 /// # Errors
 ///
