@@ -39,22 +39,21 @@ const CHECKPOINT_CON_VERSION: u32 = 3;
 /// that same order. An empty `fixed` mask leaves every atom free.
 /// Otherwise it has one `[x, y, z]` mask per atom. `header` is line 1
 /// and must not contain a newline. The rows of `cell` are the lattice
-/// vectors, and three zero rows stand for no cell: the frame then has a
-/// box of zero lengths and angles.
+/// vectors. A zero row stands for an axis without one, as a slab, a wire
+/// or a molecule has it: its box length is zero, and the angles at it are
+/// 90 degrees.
 ///
 /// A finite [`Report::value`] is stored with `set_energy`. A non-finite
 /// value omits the energy key, because `set_energy` of that value is
 /// `NonFiniteValue` on the way back in. Two masses for one symbol are
-/// `MassMismatch` from the builder. Any other cell needs three finite
-/// edges of nonzero length, because the angles between them are stored.
-/// The frame is built before the path is created, so neither refusal
-/// truncates an existing file.
+/// `MassMismatch` from the builder, and a NaN or an infinity in `cell` is
+/// `NonFiniteValue`. The frame is built before the path is created, so
+/// neither refusal truncates an existing file.
 ///
 /// # Errors
 ///
-/// Length mismatches, a header that spans lines, a cell with a zero or
-/// non-finite edge beside a nonzero one, and any error the writer or the
-/// filesystem returns.
+/// Length mismatches, a header that spans lines, a non-finite cell, and
+/// any error the writer or the filesystem returns.
 pub fn write_checkpoint<S>(
     path: impl AsRef<Path>,
     report: &Report,
@@ -92,12 +91,7 @@ where
         ));
     }
 
-    // Zero vectors have no angle between them.
-    let (lengths, angles) = if cell == [[0.0; 3]; 3] {
-        ([0.0; 3], [0.0; 3])
-    } else {
-        lengths_and_angles(cell)
-    };
+    let (lengths, angles) = lengths_and_angles(cell);
     let mut builder = ConFrameBuilder::new(lengths, angles);
     // Before `set_units`, which spells the units the way this version does.
     builder.spec_version(CHECKPOINT_CON_VERSION);
