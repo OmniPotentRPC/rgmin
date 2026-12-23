@@ -56,9 +56,9 @@ readcon-core = { version = "0.27.3", optional = true }
 rgdesc-core = { version = "0.4.0", optional = true }
 rug = { version = "1.30.0", default-features = false, features = ["complex", "float"], optional = true }
 capnp = { version = "0.20", optional = true }
-# The three schemas that `conf` reads have the same fields in 0.6 and 0.7, so
+# The three schemas that `conf` reads have the same fields from 0.6 to 0.8, so
 # a host keeps the version its other crates ask for.
-rgconf = { version = ">=0.6.0, <0.8.0", optional = true, features = ["capnp-wire"] }
+rgconf = { version = ">=0.6.0, <0.9.0", optional = true, features = ["capnp-wire"] }
 
 [dev-dependencies]
 approx = "0.5"
