@@ -187,9 +187,9 @@ impl Solver {
     /// Eckart projection of the rigid factors of `product`, with the
     /// session masses and periodic flag, written over `out`. MwRigid
     /// blocks read [`Self::set_masses`] as one molecule reused on every
-    /// block or as the concatenation over the MwRigid blocks. A table
-    /// [`Self::set_masses`] refused never reaches this path; a mismatch
-    /// still leaves the factor projection in place.
+    /// block or as the concatenation over the MwRigid blocks. No table is
+    /// unit mass. A step refuses any other table before it projects; here
+    /// such a block keeps the factor projection.
     pub(super) fn project_rigid_blocks(
         &self,
         product: &ProductManifold,
@@ -211,16 +211,16 @@ impl Solver {
                     let start = seen;
                     seen += atoms;
                     match stored {
+                        None => None,
                         Some(m) if m.len() == atoms => Some(m),
                         Some(m) if m.len() == weighted_atoms => Some(&m[start..start + atoms]),
-                        _ => None,
+                        Some(_) => continue,
                     }
                 }
                 ManifoldKind::RigidQuotient => None,
                 _ => continue,
             };
             let mut block = v.slice(ndarray::s![range.clone()]).to_owned();
-            // A refused table leaves the factor projection in place.
             if crate::rigid::project_horizontal(
                 &mut block,
                 at.slice(ndarray::s![range.clone()]),

@@ -249,10 +249,14 @@ fn unit_mass_matches_the_rigid_quotient() {
 fn a_short_mass_table_does_not_project_as_unit_mass() {
     let x = Array1::from(vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
     let v = Array1::from(vec![1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
-    let projected = MwRigid::with_masses(&[12.0, 1.0]).project(&x, &v);
+    let short = MwRigid::with_masses(&[12.0, 1.0]);
+    let projected = short.project(&x, &v);
     for (a, b) in projected.iter().zip(v.iter()) {
         assert_eq!(*a, *b, "a short table still projected the vector");
     }
+    assert_eq!(short.required_dim(9), Err(9));
+    assert_eq!(short.required_dim(6), Ok(()));
+    assert_eq!(MwRigid::new().required_dim(9), Ok(()));
 }
 
 #[test]

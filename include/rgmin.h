@@ -1157,7 +1157,9 @@ int32_t rgmin_solver_set_power(rgmin_solver_t *solver, int32_t factor, size_t bl
  *  restores unit mass and returns RGMIN_SUCCESS. A table that is not
  *  one mass per atom returns RGMIN_INVALID_PARAMETER and leaves the
  *  stored table unchanged. A null session returns
- *  RGMIN_INVALID_PARAMETER. ABI minor 79. */
+ *  RGMIN_INVALID_PARAMETER. Set the manifold first: a step returns
+ *  RGMIN_INVALID_PARAMETER while the stored table does not fit the
+ *  manifold. ABI minor 79. */
 rgmin_status_t rgmin_solver_set_masses(rgmin_solver_t *solver,
                                        const double *masses, size_t n_atoms);
 /** Periodic cell. Nonzero drops rotation (Sella proj_rot): R^{3N}/T(3). */

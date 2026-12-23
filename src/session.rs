@@ -2152,6 +2152,10 @@ impl Solver {
     /// table is [`Error::MassCount`] and the stored table stays as it was.
     /// A session with no `MwRigid` factor accepts one mass per atom of the
     /// whole vector.
+    ///
+    /// The count belongs to the manifold, so set the manifold first. When a
+    /// later manifold needs another count, a step returns
+    /// [`Error::MassCount`] until a fitting or an empty table is set.
     pub fn set_masses(&mut self, masses: Array1<f64>) -> Result<()> {
         if masses.is_empty() {
             self.masses = None;
@@ -2664,6 +2668,15 @@ impl Solver {
             return Err(Error::ManifoldDim {
                 kind: self.manifold.as_str(),
                 got: n,
+            });
+        }
+        // The manifold can have changed since the table was stored.
+        if let Some(masses) = &self.masses
+            && !self.masses_fit(masses.len())
+        {
+            return Err(Error::MassCount {
+                got: masses.len(),
+                dim: self.dim,
             });
         }
         self.refuse_tangent_metric()

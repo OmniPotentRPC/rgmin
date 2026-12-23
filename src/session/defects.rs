@@ -213,6 +213,30 @@ fn a_product_refuses_a_table_that_matches_only_some_blocks() {
     assert!(matches!(err, crate::Error::MassCount { got: 4, dim: 20 }));
 }
 
+#[test]
+fn a_table_that_fits_no_longer_stops_the_step() {
+    use crate::manifold::ProductFactor;
+    let oracle = Oracle::unbounded(12, |x: ArrayView1<f64>| (x.dot(&x), x.mapv(|v| 2.0 * v)));
+    let mut x = Array1::from_iter((0..12).map(|i| ((i * 5) % 7) as f64));
+    let before = x.clone();
+    let mut solver = Solver::new(Method::Steepest, Control::default(), 12);
+    solver
+        .set_masses(Array1::from(vec![1.0, 2.0, 3.0, 4.0]))
+        .unwrap();
+    solver
+        .set_product([
+            ProductFactor::new(ManifoldKind::MwRigid, 6),
+            ProductFactor::new(ManifoldKind::Euclidean, 6),
+        ])
+        .unwrap();
+    let err = solver.step(&oracle, &mut x).unwrap_err();
+    assert!(matches!(err, crate::Error::MassCount { got: 4, dim: 12 }));
+    assert_eq!(x, before, "the refused step moved the iterate");
+    solver.set_masses(Array1::from(vec![1.0, 2.0])).unwrap();
+    solver.step(&oracle, &mut x).unwrap();
+    assert_ne!(x, before, "the step with a fitting table did not move");
+}
+
 fn array_atoms() -> Array1<f64> {
     Array1::from(vec![0.0, 0.0, 0.0, 1.2, 0.0, 0.0, 0.2, 1.1, 0.0])
 }

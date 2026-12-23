@@ -21,7 +21,8 @@ use super::Manifold;
 /// The mass table and the periodic flag are stored here. An empty
 /// table is unit mass. `project` removes translations `sqrt(m_i) d`
 /// and, unless the cell is periodic, rotations `w × q_i`. A table
-/// whose length is not the atom count leaves the vector unchanged.
+/// whose length is not the atom count leaves the vector unchanged, and
+/// [`Manifold::required_dim`] refuses that length.
 #[derive(Clone, Debug)]
 pub struct MwRigid {
     masses: Option<Arc<[f64]>>,
@@ -82,11 +83,11 @@ fn table(masses: &[f64]) -> Option<Arc<[f64]>> {
 
 impl Manifold for MwRigid {
     fn required_dim(&self, n: usize) -> Result<(), usize> {
-        if n >= 3 && n.is_multiple_of(3) {
-            Ok(())
-        } else {
-            Err(n)
-        }
+        let fits = match &self.masses {
+            Some(masses) => masses.len().checked_mul(3) == Some(n),
+            None => n >= 3 && n.is_multiple_of(3),
+        };
+        if fits { Ok(()) } else { Err(n) }
     }
 
     fn project(&self, x: &Array1<f64>, v: &Array1<f64>) -> Array1<f64> {

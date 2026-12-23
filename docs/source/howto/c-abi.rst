@@ -624,6 +624,8 @@ row-major ``2 n^2``; ``rgmin_solver_set_unitary``).
 No token is reserved. See
 :doc:`retract onto an embedded manifold <manifolds>`.
 ``rgmin_solver_set_masses`` supplies N atomic masses for ``MW_RIGID``.
+It returns ``RGMIN_INVALID_PARAMETER`` and keeps the stored table when the count is not one mass per atom (``abi_minor`` 79).
+Set the manifold first: a step returns the same status while the stored table does not fit the manifold.
 
 ``rgmin_solver_set_power(s, factor, block, count)`` (``abi_minor`` 44) selects ``count`` unit-weight copies of a token without shape parameters, each of packed length ``block``, as manopt's ``powermanifold`` does.
 It returns 1 and keeps the manifold for a null session, a token with shape parameters, a block the token cannot hold, or a count of zero.

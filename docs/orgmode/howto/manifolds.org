@@ -116,7 +116,9 @@ Flat kinds keep the old order of retraction, cap and box clip.
 #+begin_src c
 rgmin_solver_set_manifold(s, RGMIN_MANIFOLD_RIGID_QUOTIENT);
 rgmin_solver_set_manifold(s, RGMIN_MANIFOLD_MW_RIGID);
-rgmin_solver_set_masses(s, masses, n_atoms);
+if (rgmin_solver_set_masses(s, masses, n_atoms) != RGMIN_SUCCESS) {
+    /* n_atoms is not one mass per atom: the stored table is unchanged. */
+}
 rgmin_solver_set_manifold(s, RGMIN_MANIFOLD_SPHERE);
 rgmin_solver_set_manifold(s, RGMIN_MANIFOLD_SO3);
 rgmin_solver_set_manifold(s, RGMIN_MANIFOLD_STIEFEL);
