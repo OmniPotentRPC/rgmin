@@ -95,7 +95,7 @@ typedef struct rgmin_abi_stamp_t {
 } rgmin_abi_stamp_t;
 
 #define RGMIN_ABI_VERSION_MAJOR 1
-#define RGMIN_ABI_VERSION_MINOR 78
+#define RGMIN_ABI_VERSION_MINOR 79
 /* 37 linesearch, 38 lbfgs_direction, 39 rgmin_lowest_eigenpairs.
  * 40 is the 0.6.0 union with the 0.5.2 C surface.
  * 41 rgmin_manifold_handle_t, 42 rgmin_lowest_eigenpairs_ex,
@@ -163,7 +163,12 @@ typedef struct rgmin_abi_stamp_t {
  *    code 8. No struct changes, so the layout revision stays 7.
  * 78 rgmin_solver_set_exp_mu_floor. A finite exponential energy-scale
  *    estimate below 1 becomes 1 when the floor is on. The default is
- *    off. No struct changes, so the layout revision stays 7. */
+ *    off. No struct changes, so the layout revision stays 7.
+ * 79 rgmin_solver_set_masses returns rgmin_status_t. A mass table that
+ *    is not one mass per atom returns RGMIN_INVALID_PARAMETER and leaves
+ *    the stored table unchanged. An empty table or a null pointer still
+ *    clears to unit mass. A null session returns RGMIN_INVALID_PARAMETER.
+ *    No struct changes, so the layout revision stays 7. */
 #define RGMIN_ABI_LAYOUT_REVISION 7
 /* Layout revision 7. rgmin_control_t is maxiter, gtol, istep, memory,
  * maxmove, noise_eps, noise_c, require_convergence, noise_eps_f.
@@ -1149,9 +1154,12 @@ void rgmin_solver_set_unitary(rgmin_solver_t *solver, size_t n);
 int32_t rgmin_solver_set_power(rgmin_solver_t *solver, int32_t factor, size_t block,
                                size_t count);
 /** Per-atom masses for MW_RIGID. n_atoms == 0 or masses == NULL
- *  restores unit mass. */
-void rgmin_solver_set_masses(rgmin_solver_t *solver, const double *masses,
-                           size_t n_atoms);
+ *  restores unit mass and returns RGMIN_SUCCESS. A table that is not
+ *  one mass per atom returns RGMIN_INVALID_PARAMETER and leaves the
+ *  stored table unchanged. A null session returns
+ *  RGMIN_INVALID_PARAMETER. ABI minor 79. */
+rgmin_status_t rgmin_solver_set_masses(rgmin_solver_t *solver,
+                                       const double *masses, size_t n_atoms);
 /** Periodic cell. Nonzero drops rotation (Sella proj_rot): R^{3N}/T(3). */
 void rgmin_solver_set_periodic(rgmin_solver_t *solver, int32_t enabled);
 

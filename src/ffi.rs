@@ -117,7 +117,7 @@ pub struct rgmin_abi_stamp_t {
 }
 
 pub const RGMIN_ABI_VERSION_MAJOR: u16 = 1;
-pub const RGMIN_ABI_VERSION_MINOR: u16 = 78;
+pub const RGMIN_ABI_VERSION_MINOR: u16 = 79;
 pub const RGMIN_ABI_LAYOUT_REVISION: u16 = 7;
 
 /// Method tag. Keep this a closed C enum; Rust [`Method`] is the source.
@@ -3870,7 +3870,9 @@ pub unsafe extern "C" fn rgmin_solver_set_power(
 }
 
 /// Per-atom masses for `RGMIN_MANIFOLD_MW_RIGID`. `n_atoms == 0` or a
-/// null pointer clears them (unit mass).
+/// null pointer clears them (unit mass). A table that is not one mass
+/// per atom returns [`rgmin_status_t::RGMIN_INVALID_PARAMETER`] and
+/// leaves the stored table unchanged.
 ///
 /// # Safety
 /// `solver` is null or a live session from [`rgmin_solver_create`].
@@ -3880,16 +3882,24 @@ pub unsafe extern "C" fn rgmin_solver_set_masses(
     solver: *mut rgmin_solver_t,
     masses: *const f64,
     n_atoms: usize,
-) {
+) -> rgmin_status_t {
     if solver.is_null() {
-        return;
+        set_last_error("rgmin_solver_set_masses: null solver");
+        return rgmin_status_t::RGMIN_INVALID_PARAMETER;
     }
-    if masses.is_null() || n_atoms == 0 {
-        unsafe { (*solver).solver.set_masses(Array1::zeros(0)) };
-        return;
+    let table = if masses.is_null() || n_atoms == 0 {
+        Array1::zeros(0)
+    } else {
+        let slice = unsafe { slice::from_raw_parts(masses, n_atoms) };
+        Array1::from(slice.to_vec())
+    };
+    match unsafe { (*solver).solver.set_masses(table) } {
+        Ok(()) => rgmin_status_t::RGMIN_SUCCESS,
+        Err(err) => {
+            set_last_error(&err.to_string());
+            rgmin_status_t::RGMIN_INVALID_PARAMETER
+        }
     }
-    let slice = unsafe { slice::from_raw_parts(masses, n_atoms) };
-    unsafe { (*solver).solver.set_masses(Array1::from(slice.to_vec())) };
 }
 
 /// Periodic cell. Nonzero: Sella `proj_rot = false`, quotient is \(R^{3N}/T(3)\).
@@ -8407,8 +8417,13 @@ pub unsafe extern "C" fn rgmin_rigid_project(
         broken_translation: [broken_tx != 0, broken_ty != 0, broken_tz != 0],
         broken_rotation: [broken_rx != 0, broken_ry != 0, broken_rz != 0],
     };
-    unsafe { (*ws).inner.project(v, &req) };
-    rgmin_status_t::RGMIN_SUCCESS
+    match unsafe { (*ws).inner.project(v, &req) } {
+        Ok(()) => rgmin_status_t::RGMIN_SUCCESS,
+        Err(err) => {
+            set_last_error(&err.to_string());
+            rgmin_status_t::RGMIN_INVALID_PARAMETER
+        }
+    }
 }
 
 /// Replace row-major `H` (`n * n`) with `P H P`.
@@ -8466,8 +8481,13 @@ pub unsafe extern "C" fn rgmin_rigid_project_hessian(
         broken_translation: [broken_tx != 0, broken_ty != 0, broken_tz != 0],
         broken_rotation: [broken_rx != 0, broken_ry != 0, broken_rz != 0],
     };
-    unsafe { (*ws).inner.project_hessian(h, &req) };
-    rgmin_status_t::RGMIN_SUCCESS
+    match unsafe { (*ws).inner.project_hessian(h, &req) } {
+        Ok(()) => rgmin_status_t::RGMIN_SUCCESS,
+        Err(err) => {
+            set_last_error(&err.to_string());
+            rgmin_status_t::RGMIN_INVALID_PARAMETER
+        }
+    }
 }
 
 /// Horn / Coutsias alignment. Any periodic axis skips the rotation.

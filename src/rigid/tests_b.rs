@@ -5,10 +5,10 @@
         req.pbc = [true, true, false];
         let mut ws = RigidWorkspace::new();
         let mut tz = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0];
-        ws.project(&mut tz, &req);
+        ws.project(&mut tz, &req).unwrap();
         assert!(nrm(&tz) > 0.5, "open axis removed {tz:?}");
         let mut tx = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-        ws.project(&mut tx, &req);
+        ws.project(&mut tx, &req).unwrap();
         assert!(nrm(&tx) < 1e-10, "periodic translation survived {tx:?}");
         assert_eq!(ws.rank(), 2);
     }
@@ -20,7 +20,7 @@
         req.pbc = [true, true, true];
         let mut ws = RigidWorkspace::new();
         let mut v = [0.0; 9];
-        ws.project(&mut v, &req);
+        ws.project(&mut v, &req).unwrap();
         assert_eq!(ws.rank(), 6, "cell rank {}", ws.rank());
     }
 
@@ -31,10 +31,10 @@
         req.broken_translation = [false, false, true];
         let mut ws = RigidWorkspace::new();
         let mut tz = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0];
-        ws.project(&mut tz, &req);
+        ws.project(&mut tz, &req).unwrap();
         assert!(nrm(&tz) > 0.5, "broken tz was removed {tz:?}");
         let mut tx = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-        ws.project(&mut tx, &req);
+        ws.project(&mut tx, &req).unwrap();
         assert!(nrm(&tx) < 1e-8, "tx survived {tx:?}");
     }
 
@@ -50,18 +50,18 @@
         req.frozen = Some(&frozen);
         let mut ws = RigidWorkspace::new();
         let mut v = [0.0; 12];
-        ws.project(&mut v, &req);
+        ws.project(&mut v, &req).unwrap();
         assert_eq!(ws.rank(), 3, "pin rank {}", ws.rank());
         // Rotation about the pin (the origin) along x: ω × r.
         let mut spin = [0.0; 12];
         spin[7] = 0.0;
         spin[8] = 1.0; // atom (0,1,0) -> (0,0,1)
         spin[10] = -1.0; // atom (0,0,1) -> (0,-1,0)
-        ws.project(&mut spin, &req);
+        ws.project(&mut spin, &req).unwrap();
         assert!(nrm(&spin) < 1e-8, "spin about the pin survived {spin:?}");
         let mut stretch = [0.0; 12];
         stretch[3] = 1.0;
-        ws.project(&mut stretch, &req);
+        ws.project(&mut stretch, &req).unwrap();
         assert!(
             nrm(&stretch) > 1e-3,
             "radial stretch was removed {stretch:?}"
@@ -76,12 +76,12 @@
         two.frozen = Some(&mask2);
         let mut ws = RigidWorkspace::new();
         let mut v = [0.0; 12];
-        ws.project(&mut v, &two);
+        ws.project(&mut v, &two).unwrap();
         assert_eq!(ws.rank(), 1, "two-pin rank {}", ws.rank());
         let mut three = two;
         let mask3 = [1u8, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0];
         three.frozen = Some(&mask3);
-        ws.project(&mut v, &three);
+        ws.project(&mut v, &three).unwrap();
         assert_eq!(ws.rank(), 0, "three-pin rank {}", ws.rank());
     }
 
@@ -99,7 +99,7 @@
         }
         let mut ws = RigidWorkspace::new();
         let req = RigidRequest::cartesian(&pos, RigidMode::Auto);
-        ws.project_hessian(&mut h, &req);
+        ws.project_hessian(&mut h, &req).unwrap();
         let e = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
         let mut he = vec![0.0; n];
         for i in 0..n {
@@ -167,7 +167,7 @@
         }
         let mut g = lj_grad(&pos);
         let mut ws = RigidWorkspace::new();
-        ws.project(&mut g, &RigidRequest::cartesian(&pos, RigidMode::Auto));
+        ws.project(&mut g, &RigidRequest::cartesian(&pos, RigidMode::Auto)).unwrap();
         let mut com = [0.0; 3];
         let mut torque = [0.0; 3];
         let mut cpos = [0.0; 3];

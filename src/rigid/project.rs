@@ -25,12 +25,14 @@ impl RigidWorkspace {
     }
 
     /// `P v` at `req.pos`. Rebuilds the basis.
-    pub fn project(&mut self, v: &mut [f64], req: &RigidRequest<'_>) {
+    ///
+    /// [`crate::Error::MassCount`] leaves `v` unchanged.
+    pub fn project(&mut self, v: &mut [f64], req: &RigidRequest<'_>) -> Result<(), crate::Error> {
         if v.len() != req.pos.len() || !req.pos.len().is_multiple_of(3) {
             self.rank = 0;
-            return;
+            return Ok(());
         }
-        self.rebuild(req);
+        self.rebuild(req)?;
         let n = self.n;
         for k in 0..self.rank {
             let e = &self.basis[k * n..(k + 1) * n];
@@ -39,6 +41,7 @@ impl RigidWorkspace {
                 v[i] -= d * e[i];
             }
         }
+        Ok(())
     }
 
     /// Project `v` at the stored anchor.
@@ -54,10 +57,10 @@ impl RigidWorkspace {
         pbc: [bool; 3],
         broken_translation: [bool; 3],
         broken_rotation: [bool; 3],
-    ) {
+    ) -> Result<(), crate::Error> {
         let n = self.anchor_n;
         let anchor = std::mem::take(&mut self.anchor);
-        if n > 0 && anchor.len() >= n && v.len() == n {
+        let result = if n > 0 && anchor.len() >= n && v.len() == n {
             let req = RigidRequest {
                 pos: &anchor[..n],
                 masses,
@@ -69,9 +72,12 @@ impl RigidWorkspace {
                 broken_translation,
                 broken_rotation,
             };
-            self.project(v, &req);
-        }
+            self.project(v, &req)
+        } else {
+            Ok(())
+        };
         self.anchor = anchor;
+        result
     }
 
     /// `P H P` at the stored anchor. Row-major `n x n`.
@@ -87,10 +93,10 @@ impl RigidWorkspace {
         pbc: [bool; 3],
         broken_translation: [bool; 3],
         broken_rotation: [bool; 3],
-    ) {
+    ) -> Result<(), crate::Error> {
         let n = self.anchor_n;
         let anchor = std::mem::take(&mut self.anchor);
-        if n > 0 && anchor.len() >= n && h.len() == n * n {
+        let result = if n > 0 && anchor.len() >= n && h.len() == n * n {
             let req = RigidRequest {
                 pos: &anchor[..n],
                 masses,
@@ -102,21 +108,30 @@ impl RigidWorkspace {
                 broken_translation,
                 broken_rotation,
             };
-            self.project_hessian(h, &req);
-        }
+            self.project_hessian(h, &req)
+        } else {
+            Ok(())
+        };
         self.anchor = anchor;
+        result
     }
 
     /// Replace row-major `H` with `P H P` in the active metric.
-    pub fn project_hessian(&mut self, h: &mut [f64], req: &RigidRequest<'_>) {
+    ///
+    /// [`crate::Error::MassCount`] leaves `h` unchanged.
+    pub fn project_hessian(
+        &mut self,
+        h: &mut [f64],
+        req: &RigidRequest<'_>,
+    ) -> Result<(), crate::Error> {
         let n = req.pos.len();
         if n == 0 || h.len() != n * n {
-            return;
+            return Ok(());
         }
-        self.rebuild(req);
+        self.rebuild(req)?;
         let rank = self.rank;
         if rank == 0 {
-            return;
+            return Ok(());
         }
         if self.hess.len() < n * n {
             self.hess.resize(n * n, 0.0);
@@ -171,5 +186,6 @@ impl RigidWorkspace {
                 h[i * n + j] = acc.value();
             }
         }
+        Ok(())
     }
 }

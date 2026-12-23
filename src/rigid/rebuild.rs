@@ -16,29 +16,30 @@ impl RigidWorkspace {
         self.n = n;
     }
 
-    fn rebuild(&mut self, req: &RigidRequest<'_>) {
+    fn rebuild(&mut self, req: &RigidRequest<'_>) -> Result<(), crate::Error> {
         let n = req.pos.len();
         self.rank = 0;
         if req.mode == RigidMode::Off || n < 3 || !n.is_multiple_of(3) {
             self.n = n;
-            return;
+            return Ok(());
+        }
+        if let Some(masses) = req.masses {
+            let atoms = n / 3;
+            if masses.len() != atoms {
+                self.n = n;
+                return Err(crate::Error::MassCount {
+                    got: masses.len(),
+                    dim: n,
+                });
+            }
         }
         self.ensure(n);
         let nat = n / 3;
-        let masses_ok = req.masses.is_some_and(|m| m.len() == nat);
-        let req = if masses_ok {
-            *req
-        } else {
-            RigidRequest {
-                masses: None,
-                ..*req
-            }
-        };
         let weighted = req.mass_weighted_coords;
         let metric = req.mass_metric && !weighted;
         let req = RigidRequest {
             mass_metric: metric,
-            ..req
+            ..*req
         };
         let (trans, rot) = axes_of(&req);
         let com = scaled_center(&req, nat);
@@ -93,11 +94,11 @@ impl RigidWorkspace {
             m += 1;
         }
         if m == 0 {
-            return;
+            return Ok(());
         }
         m = self.freeze_nullspace(&req, m);
         if m == 0 {
-            return;
+            return Ok(());
         }
         if metric {
             scale_cols(&mut self.cand, n, m, &req, true);
@@ -119,6 +120,7 @@ impl RigidWorkspace {
             }
         }
         self.rank = rank;
+        Ok(())
     }
 
     /// Combinations of the `m` columns that already vanish on frozen

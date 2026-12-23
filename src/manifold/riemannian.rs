@@ -156,7 +156,7 @@ impl ManifoldFactor {
             Self::Spd { p, .. } => out.copy_from_slice(&sym(p, v)),
             Self::RigidQuotient { periodic, .. } => {
                 let mut w = Array1::from_vec(v.to_vec());
-                crate::rigid::project_horizontal(
+                let _ = crate::rigid::project_horizontal(
                     &mut w,
                     ndarray::ArrayView1::from(x),
                     None,

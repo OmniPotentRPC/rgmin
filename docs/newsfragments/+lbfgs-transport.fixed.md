@@ -1,0 +1,1 @@
+Stored L-BFGS pairs on a manifold that is not flat are transported to the present point before a direction is built and before a new pair is stored. A flat manifold does not transport them. The sphere and Stiefel line-search path transports with the manifold of the session.

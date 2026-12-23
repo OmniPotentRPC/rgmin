@@ -316,7 +316,7 @@ Factors with their own metric (~Positive~, the doubly stochastic multinomials) a
 Settings that read raw coordinates as atoms or boxes cannot be rescaled behind the caller's back, and a weighted product refuses them with ~Error::ProductChart~.
 They are the exponential preconditioner, the Lindh model Hessian, rigid-motion projection of the whole vector, and the HiGHS box and equalities.
 Rigid factors (~MwRigid~, ~RigidQuotient~) inside a product are projected block by block with the session's masses and periodic flag.
-~MwRigid~ blocks read the masses as one molecule reused on every block, or as the concatenation over the ~MwRigid~ blocks.
+~MwRigid~ blocks read the masses as one molecule reused on every block, or as the concatenation over the ~MwRigid~ blocks. Any other non-empty length is ~Error::MassCount~.
 
 /Unit invariance./
 Change the unit of a factor, \(x_i' = c\, x_i\), and its weight with it, \(w_i' = w_i / c^2\).

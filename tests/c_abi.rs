@@ -1312,7 +1312,7 @@ fn lowest_eigenpair_elpa_is_unavailable() {
 fn abi_stamp_identifies_this_optimizer_layout() {
     let stamp = rgmin_abi_stamp();
     assert_eq!(stamp.abi_major, 1);
-    assert_eq!(stamp.abi_minor, 78);
+    assert_eq!(stamp.abi_minor, 79);
     assert_eq!(stamp.layout_revision, 7);
     assert_eq!(rgmin_stop_t::RGMIN_STOP_LINE_SEARCH_ROUNDING as i32, 9);
     assert_eq!(unsafe { rgmin_abi_compatible(&stamp) }, 1);
@@ -6821,4 +6821,35 @@ fn sr1_hessian_update_rejects_an_n_whose_matrix_does_not_fit() {
     );
     assert_eq!(last_error_text(), want);
     assert_eq!(h, saved);
+}
+
+#[test]
+fn c_set_masses_rejects_a_short_table() {
+    use rgmin::ffi::{rgmin_manifold_t, rgmin_solver_set_manifold, rgmin_solver_set_masses};
+    let ctrl = stop_ctrl();
+    let session = unsafe { rgmin_solver_create(rgmin_method_t::RGMIN_STEEPEST, &ctrl, 9) };
+    assert!(!session.is_null());
+    let good = [12.0_f64, 1.0, 1.0];
+    let bad = [12.0_f64, 1.0];
+    unsafe {
+        rgmin_solver_set_manifold(session, rgmin_manifold_t::RGMIN_MANIFOLD_MW_RIGID);
+        assert_eq!(
+            rgmin_solver_set_masses(session, good.as_ptr(), good.len()),
+            rgmin_status_t::RGMIN_SUCCESS
+        );
+        assert_eq!(
+            rgmin_solver_set_masses(session, bad.as_ptr(), bad.len()),
+            rgmin_status_t::RGMIN_INVALID_PARAMETER
+        );
+        assert!(last_error_text().contains("mass table"));
+        assert_eq!(
+            rgmin_solver_set_masses(session, std::ptr::null(), 0),
+            rgmin_status_t::RGMIN_SUCCESS
+        );
+        assert_eq!(
+            rgmin_solver_set_masses(std::ptr::null_mut(), bad.as_ptr(), bad.len()),
+            rgmin_status_t::RGMIN_INVALID_PARAMETER
+        );
+        rgmin_solver_free(session);
+    }
 }

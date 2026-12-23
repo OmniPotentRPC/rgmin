@@ -559,13 +559,13 @@ fn rigid_cases(d: &mut Dump) {
                     solver.set_rigid_mode(mode);
                     solver.set_accept(Accept::Energy);
                     match variant {
-                        "masses" => solver.set_masses(masses.clone()),
+                        "masses" => solver.set_masses(masses.clone()).expect("mass table"),
                         "mass-metric" => {
-                            solver.set_masses(masses.clone());
+                            solver.set_masses(masses.clone()).expect("mass table");
                             solver.set_rigid_mass_metric(true);
                         }
                         "mass-weighted" => {
-                            solver.set_masses(masses.clone());
+                            solver.set_masses(masses.clone()).expect("mass table");
                             solver.set_rigid_mass_weighted(true);
                         }
                         "frozen" => solver.set_frozen(&frozen),

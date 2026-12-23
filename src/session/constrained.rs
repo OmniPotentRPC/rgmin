@@ -144,7 +144,7 @@ impl<'a> Space<'a> {
         let mut v = self.by_root_w(u);
         self.tangent.vector(&mut v)?;
         if self.rigid {
-            project_horizontal(&mut v, self.point().view(), self.masses, true);
+            project_horizontal(&mut v, self.point().view(), self.masses, true)?;
         }
         *u = self.by_root_m(&v);
         Ok(())
@@ -158,7 +158,7 @@ impl<'a> Space<'a> {
         let mut q = self.by_root_w(&h);
         if self.rigid {
             let mut v = self.by_root_w(&q);
-            project_horizontal(&mut v, self.point().view(), self.masses, true);
+            project_horizontal(&mut v, self.point().view(), self.masses, true)?;
             q = self.by_root_m(&v);
             h = self.by_root_m(&q);
         }

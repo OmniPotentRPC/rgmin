@@ -269,7 +269,7 @@ A step on such a product fails with ``Error::ProductChart { what }`` while one o
 - with the ``highs`` feature, the HiGHS box and equalities.
 
 ``MwRigid`` and ``RigidQuotient`` factors are projected block by block with the session's periodic flag.
-``Solver::set_masses`` is read by the ``MwRigid`` blocks as one molecule reused on every block when its length is the atom count of one block, or as every block's masses in order when its length is the atom count of all ``MwRigid`` blocks; any other length means unit masses.
+``Solver::set_masses`` returns ``Result`` and is read by the ``MwRigid`` blocks as one molecule reused on every block when its length is the atom count of one block, or as every block's masses in order when its length is the atom count of all ``MwRigid`` blocks. Any other non-empty length is ``Error::MassCount`` and the stored table stays as it was. An empty table clears to unit mass.
 
 A step on a product with a tangent metric fails with ``Error::ProductTangentMetric { index }``, ``index`` being the first such factor after flattening; ``search_direction`` fails the same way and ``push_pair`` returns ``false``.
 

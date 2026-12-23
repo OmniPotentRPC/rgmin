@@ -1224,6 +1224,30 @@ impl Lbfgs {
         Ok(())
     }
 
+    /// Copies of the stored pairs, oldest first. The session transports
+    /// them to a new point and puts the images back with
+    /// [`Self::replace_pairs`].
+    pub(crate) fn copied_pairs(&self) -> Vec<(Array1<f64>, Array1<f64>)> {
+        self.memory
+            .iter()
+            .map(|pair| (pair.s.clone(), pair.y.clone()))
+            .collect()
+    }
+
+    /// Replace the memory with pairs already transported to the present
+    /// point. A pair whose curvature the update refuses is dropped, the
+    /// same rule as [`Self::transport`]. `rho` is refreshed because it is
+    /// `1/(s·y)` of the image.
+    pub(crate) fn replace_pairs(&mut self, pairs: Vec<(Array1<f64>, Array1<f64>)>) {
+        let stored = self.stored;
+        self.memory.clear();
+        let mut kept = false;
+        for (s, y) in pairs {
+            kept = self.push_pair(s, y, None);
+        }
+        self.stored = stored && kept;
+    }
+
     /// Stored pairs, oldest first.
     #[cfg(test)]
     pub(crate) fn pairs(&self) -> impl Iterator<Item = (&Array1<f64>, &Array1<f64>)> {

@@ -2,6 +2,8 @@
 
 mod chart;
 mod constrained;
+#[cfg(test)]
+mod defects;
 pub(crate) mod drive;
 pub(crate) mod field;
 
@@ -166,7 +168,8 @@ fn eckart(
     let Some(vs) = v.as_slice_mut() else {
         return;
     };
-    ws.project_at_anchor(
+    // A refused mass table leaves `v` unchanged. Unit mass is not a fallback.
+    let _ = ws.project_at_anchor(
         vs,
         masses,
         frozen,
@@ -2045,7 +2048,7 @@ impl Solver {
     /// unit weights. manopt `powermanifold`. Returns `false`, keeping the
     /// manifold, when `factor` does not fit `block`. MwRigid copies read
     /// [`Self::set_masses`] as one molecule reused on every copy or as
-    /// every copy's masses in order.
+    /// every copy's masses in order. Any other non-empty table is an error.
     pub fn set_power(&mut self, factor: ManifoldKind, block: usize, count: usize) -> bool {
         match ManifoldKind::power(factor, block, count) {
             Ok(kind) => {
@@ -2142,13 +2145,44 @@ impl Solver {
     }
 
     /// Per-atom masses for [`ManifoldKind::MwRigid`] (Page–McIver / Eckart).
-    /// Empty clears them (unit mass). A product reads them per MwRigid
-    /// factor, as in [`Self::set_power`].
-    pub fn set_masses(&mut self, masses: Array1<f64>) {
+    ///
+    /// Empty clears them (unit mass). A product of [`ManifoldKind::MwRigid`]
+    /// factors accepts one molecule reused on every factor of that atom
+    /// count, or the masses of every factor in order. Any other non-empty
+    /// table is [`Error::MassCount`] and the stored table stays as it was.
+    /// A session with no `MwRigid` factor accepts one mass per atom of the
+    /// whole vector.
+    pub fn set_masses(&mut self, masses: Array1<f64>) -> Result<()> {
         if masses.is_empty() {
             self.masses = None;
-        } else {
-            self.masses = Some(masses);
+            return Ok(());
+        }
+        if !self.masses_fit(masses.len()) {
+            return Err(Error::MassCount {
+                got: masses.len(),
+                dim: self.dim,
+            });
+        }
+        self.masses = Some(masses);
+        Ok(())
+    }
+
+    /// `true` when `n_mass` is one mass per atom for this session.
+    fn masses_fit(&self, n_mass: usize) -> bool {
+        match &self.manifold {
+            ManifoldKind::Product(product) => {
+                let atoms: Vec<usize> = product
+                    .kinds()
+                    .filter(|(kind, _)| matches!(kind, ManifoldKind::MwRigid))
+                    .map(|(_, range)| range.len() / 3)
+                    .collect();
+                if atoms.is_empty() {
+                    return n_mass.checked_mul(3) == Some(self.dim);
+                }
+                let total = atoms.iter().sum::<usize>();
+                n_mass == total || atoms.iter().all(|count| *count == n_mass)
+            }
+            _ => n_mass.checked_mul(3) == Some(self.dim),
         }
     }
 
@@ -2602,7 +2636,8 @@ impl Solver {
         ws.set_anchor(x);
         let masses = self.masses.as_ref().and_then(|m| m.as_slice());
         let frozen = self.frozen.as_deref();
-        ws.project_at_anchor(
+        // A refused mass table leaves `v` unchanged. Unit mass is not a fallback.
+        let _ = ws.project_at_anchor(
             v, masses, frozen, weighted, metric, mode, pbc, broken_t, broken_r,
         );
     }
@@ -2977,6 +3012,37 @@ impl Solver {
                 w
             }
             other => other.transport(x_from, x_to, v),
+        }
+    }
+
+    /// Move every stored L-BFGS pair from `from` to `to`. A flat manifold
+    /// has the identity transport, so the copy is skipped. A point that
+    /// did not move leaves the pairs where they are.
+    fn transport_stored_pairs(&mut self, from: &Array1<f64>, to: &Array1<f64>) {
+        if self.manifold.is_flat() || from.len() != to.len() {
+            return;
+        }
+        if from.iter().zip(to.iter()).all(|(a, b)| a == b) {
+            return;
+        }
+        let pairs = match &self.inner {
+            Inner::Lbfgs(solver) => solver.copied_pairs(),
+            _ => return,
+        };
+        if pairs.is_empty() {
+            return;
+        }
+        let moved = pairs
+            .into_iter()
+            .map(|(s, y)| {
+                (
+                    self.transport_vec(from, to, &s),
+                    self.transport_vec(from, to, &y),
+                )
+            })
+            .collect();
+        if let Inner::Lbfgs(solver) = &mut self.inner {
+            solver.replace_pairs(moved);
         }
     }
 
@@ -5011,6 +5077,12 @@ impl Solver {
             obj.value_and_gradient(x.view())
         };
         grad = self.horizontal_grad(x, &grad);
+        if !cached
+            && !self.manifold.is_flat()
+            && let Some(previous) = self.last_pos.clone()
+        {
+            self.transport_stored_pairs(&previous, x);
+        }
         let gnorm = self.stationarity_norm(x, &grad);
         if self
             .control
@@ -5093,6 +5165,9 @@ impl Solver {
                 }
                 grad = self.horizontal_grad(x, &grad);
                 self.remember(x, value, &grad);
+                if !self.manifold.is_flat() {
+                    self.transport_stored_pairs(&old, x);
+                }
                 let pair = if x.iter().zip(old.iter()).any(|(a, b)| a != b) {
                     let (s, y) = self.lbfgs_sy(&old, x, &gold, &grad);
                     Some((s, y, l2(&grad)))
@@ -5140,6 +5215,9 @@ impl Solver {
         }
         grad = self.horizontal_grad(x, &grad);
         self.remember(x, value, &grad);
+        if !self.manifold.is_flat() {
+            self.transport_stored_pairs(&old, x);
+        }
         let pair = if x.iter().zip(old.iter()).any(|(a, b)| a != b) {
             let (s, y) = self.lbfgs_sy(&old, x, &gold, &grad);
             Some((s, y, l2(&grad)))
@@ -6160,8 +6238,9 @@ impl Solver {
             if !cached && let Some(previous) = self.last_pos.clone() {
                 let last_grad = self.last_grad.clone();
                 let (s, y) = self.lbfgs_sy(&previous, x, &last_grad, &grad);
+                let manifold = self.manifold.clone();
                 if let Inner::Lbfgs(solver) = &mut self.inner {
-                    solver.transport(|v| crate::manifold::Sphere.transport(&previous, x, v));
+                    solver.transport(|v| manifold.transport(&previous, x, v));
                     solver.push_pair(s, y, Some(l2(&grad)));
                 }
             }
@@ -6192,6 +6271,13 @@ impl Solver {
                     self.free_len(obj.bounds()),
                 ),
             ));
+        }
+
+        if !cached
+            && !self.manifold.is_flat()
+            && let Some(previous) = self.last_pos.clone()
+        {
+            self.transport_stored_pairs(&previous, x);
         }
 
         let raw_gradient = match self.inner {
@@ -6365,6 +6451,12 @@ impl Solver {
         // taken out of the session for the step so that the closure and
         // the stepper borrow disjoint fields, and returns when the hold
         // drops.
+        // On a curved manifold the spectral pair is the transported
+        // displacement and the transported gradient difference. It is
+        // formed after the tangent gradient, because the raw oracle
+        // gradient is not yet horizontal. A flat manifold keeps the
+        // ambient difference and does not pay for a transport.
+        let mut bb_from: Option<(Array1<f64>, Array1<f64>)> = None;
         if !matches!(self.overlay, Overlay::None) {
             self.overlay_apply(
                 obj,
@@ -7030,8 +7122,12 @@ impl Solver {
                     value = nval;
                     grad = ngrad;
                     if moved {
-                        *prev_s = Some(&*x - &old);
-                        *prev_y = Some(&grad - &gold);
+                        if self.manifold.is_flat() {
+                            *prev_s = Some(&*x - &old);
+                            *prev_y = Some(&grad - &gold);
+                        } else {
+                            bb_from = Some((old, gold));
+                        }
                     } else if self.accept != Accept::None {
                         // The refused spectral length would be retried from
                         // the same point on every later call.
@@ -7102,6 +7198,13 @@ impl Solver {
         self.retract_level_set_here(obj, x, &mut value, &mut grad)?;
         let level_grad = grad.clone();
         grad = self.tangent_grad(x, &grad)?;
+        if let Some((old, gold_bb)) = bb_from {
+            let (s, y_pair) = self.lbfgs_sy(&old, x, &gold_bb, &grad);
+            if let Inner::Bb { prev_s, prev_y } = &mut self.inner {
+                *prev_s = Some(s);
+                *prev_y = Some(y_pair);
+            }
+        }
         if self.level_set.is_some()
             && let Inner::Fire(state) = &mut self.inner
         {
@@ -7121,6 +7224,9 @@ impl Solver {
             }
         }
 
+        if !self.manifold.is_flat() {
+            self.transport_stored_pairs(&start, x);
+        }
         let pair = if matches!(self.inner, Inner::Lbfgs(_))
             && x.iter().zip(start.iter()).any(|(a, b)| a != b)
         {

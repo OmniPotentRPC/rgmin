@@ -878,8 +878,8 @@ public:
     int set_highs_trust(double radius) { return rgmin_solver_set_highs_trust(ptr_, radius); }
     void set_factor_shape(std::size_t n, std::size_t p) { rgmin_solver_set_factor_shape(ptr_, n, p); }
     void set_unitary(std::size_t n) { rgmin_solver_set_unitary(ptr_, n); }
-    void set_masses(double const* masses, std::size_t n_atoms) {
-        rgmin_solver_set_masses(ptr_, masses, n_atoms);
+    rgmin_status_t set_masses(double const* masses, std::size_t n_atoms) {
+        return rgmin_solver_set_masses(ptr_, masses, n_atoms);
     }
     void set_periodic(bool periodic) { rgmin_solver_set_periodic(ptr_, periodic ? 1 : 0); }
     /// Stop norm for gtol and Report::grad_norm. Returns 0, or 1 on an unknown norm.

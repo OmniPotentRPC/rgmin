@@ -38,7 +38,8 @@ pub struct RigidRequest<'a> {
     /// Length `3 N`. Cartesian, or `q_i = sqrt(m_i) x_i` when
     /// [`Self::mass_weighted_coords`] is set.
     pub pos: &'a [f64],
-    /// Per-atom masses, length `N`. `None` or a wrong length is unit mass.
+    /// Per-atom masses, length `N`. `None` is unit mass. A table of any
+    /// other length is [`crate::Error::MassCount`] and the vector is unchanged.
     pub masses: Option<&'a [f64]>,
     /// `pos` stores `q_i = sqrt(m_i) x_i`. The product is Euclidean.
     /// This wins when [`Self::mass_metric`] is also set: the two are not both on.
