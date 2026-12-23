@@ -1005,3 +1005,57 @@ impl SpdPoint {
         self.conj_by(a, k, |v, g| v / g)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parity_gap(left: &[f64], right: &[f64]) -> f64 {
+        let mut a = left.to_vec();
+        let mut b = right.to_vec();
+        a.sort_by(|x, y| x.total_cmp(y));
+        b.sort_by(|x, y| x.total_cmp(y));
+        a.iter()
+            .zip(&b)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0, f64::max)
+    }
+
+    #[test]
+    fn parity_diff_sym_eig() {
+        let matrices: Vec<(usize, Vec<f64>)> = vec![
+            (1, vec![4.0]),
+            (2, vec![0.0, 1.0, 1.0, 0.0]),
+            (2, vec![1.0, 2f64.powi(-20), 2f64.powi(-20), 1.0]),
+            (3, vec![1.0, 1e-160, 0.0, 1e-160, 2.0, 0.5, 0.0, 0.5, 3.0]),
+            (
+                3,
+                vec![
+                    1.0,
+                    2f64.powi(-8),
+                    0.0,
+                    2f64.powi(-8),
+                    2f64.powi(-10),
+                    2f64.powi(-16),
+                    0.0,
+                    2f64.powi(-16),
+                    2f64.powi(-20),
+                ],
+            ),
+            (
+                4,
+                vec![
+                    4.0, 1.0, 0.0, 0.0, 1.0, 3.0, 1.0, 0.0, 0.0, 1.0, 2.0, 1.0, 0.0, 0.0, 1.0, 1.0,
+                ],
+            ),
+        ];
+        let mut worst = 0.0_f64;
+        for (n, matrix) in matrices {
+            let (old, _) = sym_eig(n, &matrix);
+            let new = crate::jacobi_symmetric(&matrix, n).expect("symmetric solve");
+            assert!(old.iter().all(|value| value.is_finite()));
+            worst = worst.max(parity_gap(&old, &new.values));
+        }
+        eprintln!("parity-diff riemann_sym_eig {worst:?}");
+    }
+}

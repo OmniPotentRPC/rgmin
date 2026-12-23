@@ -2915,6 +2915,63 @@ where
 mod tests {
     use super::*;
 
+    fn parity_gap(left: &[f64], right: &[f64]) -> f64 {
+        let mut a = left.to_vec();
+        let mut b = right.to_vec();
+        a.sort_by(|x, y| x.total_cmp(y));
+        b.sort_by(|x, y| x.total_cmp(y));
+        a.iter()
+            .zip(&b)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0, f64::max)
+    }
+
+    #[test]
+    fn parity_diff_tridiag_and_sym_eigh() {
+        let diag = vec![2.0; 8];
+        let off = vec![-1.0; 7];
+        let old = tridiag_eigh(&diag, &off).expect("ql");
+        let new = crate::tridiagonal_eig(&diag, &off, crate::TridiagVectors::All).expect("ql");
+        let tri = parity_gap(&old.values, &new.values);
+        assert_eq!(old.values, new.values, "tridiagonal gap {tri:?}");
+
+        let mut dense = vec![0.0; 64];
+        for i in 0..8 {
+            dense[i * 8 + i] = 2.0;
+            if i + 1 < 8 {
+                dense[i * 8 + i + 1] = -1.0;
+                dense[(i + 1) * 8 + i] = -1.0;
+            }
+        }
+        let graded = vec![
+            1.0,
+            2f64.powi(-8),
+            0.0,
+            0.0,
+            2f64.powi(-8),
+            2f64.powi(-10),
+            2f64.powi(-16),
+            0.0,
+            0.0,
+            2f64.powi(-16),
+            2f64.powi(-20),
+            2f64.powi(-24),
+            0.0,
+            0.0,
+            2f64.powi(-24),
+            2f64.powi(-30),
+        ];
+        let mut worst = tri;
+        for (n, matrix) in [(8usize, dense), (4usize, graded)] {
+            let old = sym_eigh(&matrix, n).expect("householder");
+            let new = crate::symmetric_tridiagonalized(&matrix, n).expect("householder");
+            let gap = parity_gap(&old.values, &new.values);
+            assert_eq!(old.values, new.values, "dense gap {gap:?}");
+            worst = worst.max(gap);
+        }
+        eprintln!("parity-diff tridiag_sym_eigh {worst:?}");
+    }
+
     fn dense_apply(a: &[f64], n: usize, x: &[f64], y: &mut [f64]) -> Result<()> {
         for i in 0..n {
             let mut s = 0.0;

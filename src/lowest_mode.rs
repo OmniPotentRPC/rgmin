@@ -2236,6 +2236,53 @@ mod tests {
     use crate::hvp::HvpOracle;
     use ndarray::{Array2, array};
 
+    fn parity_gap(left: &[f64], right: &[f64]) -> f64 {
+        let mut a = left.to_vec();
+        let mut b = right.to_vec();
+        a.sort_by(|x, y| x.total_cmp(y));
+        b.sort_by(|x, y| x.total_cmp(y));
+        a.iter()
+            .zip(&b)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0, f64::max)
+    }
+
+    #[test]
+    fn parity_diff_jacobi_eigen() {
+        let matrices = [
+            vec![vec![4.0]],
+            vec![vec![0.0, 1.0], vec![1.0, 0.0]],
+            vec![vec![1.0, 2f64.powi(-20)], vec![2f64.powi(-20), 1.0]],
+            vec![
+                vec![1.0, 1e-160, 0.0],
+                vec![1e-160, 2.0, 0.5],
+                vec![0.0, 0.5, 3.0],
+            ],
+            vec![
+                vec![1.0, 2f64.powi(-8), 0.0],
+                vec![2f64.powi(-8), 2f64.powi(-10), 2f64.powi(-16)],
+                vec![0.0, 2f64.powi(-16), 2f64.powi(-20)],
+            ],
+            vec![
+                vec![4.0, 1.0, 0.0, 0.0],
+                vec![1.0, 3.0, 1.0, 0.0],
+                vec![0.0, 1.0, 2.0, 1.0],
+                vec![0.0, 0.0, 1.0, 1.0],
+            ],
+        ];
+        let mut worst = 0.0_f64;
+        for matrix in matrices {
+            let n = matrix.len();
+            let flat: Vec<f64> = matrix.iter().flatten().copied().collect();
+            let mut old_matrix = matrix;
+            let (old, _) = jacobi_eigen(&mut old_matrix);
+            let new = crate::jacobi_symmetric(&flat, n).expect("symmetric solve");
+            assert!(old.iter().all(|value| value.is_finite()));
+            worst = worst.max(parity_gap(&old, &new.values));
+        }
+        eprintln!("parity-diff jacobi_eigen {worst:?}");
+    }
+
     #[cfg(rgmin_has_slepc)]
     struct SlepcTestHost;
 

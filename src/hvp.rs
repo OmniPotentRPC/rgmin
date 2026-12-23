@@ -1354,6 +1354,49 @@ mod tests {
         sign / (theta.abs() + (theta * theta + 1.0).sqrt())
     }
 
+    fn parity_gap(left: &[f64], right: &[f64]) -> f64 {
+        let mut a = left.to_vec();
+        let mut b = right.to_vec();
+        a.sort_by(|x, y| x.total_cmp(y));
+        b.sort_by(|x, y| x.total_cmp(y));
+        a.iter()
+            .zip(&b)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0, f64::max)
+    }
+
+    #[test]
+    fn parity_diff_sym_eig_jacobi() {
+        let tiny = 2f64.powi(-20);
+        let cases = [
+            array![[4.0]],
+            array![[0.0, 1.0], [1.0, 0.0]],
+            array![[1.0, tiny], [tiny, 1.0]],
+            array![[1.0, 1e-160, 0.0], [1e-160, 2.0, 0.5], [0.0, 0.5, 3.0]],
+            array![
+                [1.0, 2f64.powi(-8), 0.0],
+                [2f64.powi(-8), 2f64.powi(-10), 2f64.powi(-16)],
+                [0.0, 2f64.powi(-16), 2f64.powi(-20)]
+            ],
+            array![
+                [4.0, 1.0, 0.0, 0.0],
+                [1.0, 3.0, 1.0, 0.0],
+                [0.0, 1.0, 2.0, 1.0],
+                [0.0, 0.0, 1.0, 1.0]
+            ],
+        ];
+        let mut worst = 0.0_f64;
+        for matrix in cases {
+            let n = matrix.nrows();
+            let (old, _) = sym_eig_jacobi(matrix.clone());
+            let flat: Vec<f64> = matrix.iter().copied().collect();
+            let new = crate::jacobi_symmetric(&flat, n).expect("symmetric solve");
+            assert!(old.iter().all(|value| value.is_finite()));
+            worst = worst.max(parity_gap(old.as_slice().unwrap(), &new.values));
+        }
+        eprintln!("parity-diff sym_eig_jacobi {worst:?}");
+    }
+
     #[test]
     fn jacobi_tangent_matches_the_full_formula_above_the_threshold() {
         let mut rng = StdRng::seed_from_u64(11);
