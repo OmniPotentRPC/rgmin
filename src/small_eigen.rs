@@ -23,8 +23,8 @@
 //! [`symmetric_tridiagonalized`] remains available.
 
 use rgsafemath_core::{
-    Sum2, blue_norm2, dot2_seq, gamma, ldexp_f64, safe_givens, sym_gev_exact_residual,
-    unit_roundoff,
+    Sum2, blue_norm2, dot2_seq, gamma, gemm_exact_residual, ldexp_f64, safe_givens,
+    sym_gev_exact_residual, unit_roundoff,
 };
 use thiserror::Error;
 
@@ -73,6 +73,8 @@ pub enum TridiagVectors {
 /// `vectors` is row-major. Column `j` is the eigenvector of `values[j]`.
 /// `residual_bound` is an upper bound on `||A V - V diag(values)||_F`.
 /// `orthogonality_bound` is an upper bound on `||V^T V - I||_F`.
+/// Both hold for the stored values and vectors as long as no entry of the
+/// two differences underflows. Zero says that the difference is exactly zero.
 #[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct SymmetricEig {
@@ -173,13 +175,7 @@ pub fn jacobi_symmetric_limited(
         return Err(SmallEigenError::NotFinite);
     }
     let (values, vectors) = sort_dense(&diag, &vectors, n);
-    let (residual_bound, orthogonality_bound) = certificates(&sym, &values, &vectors, n)?;
-    Ok(SymmetricEig {
-        values,
-        vectors,
-        residual_bound,
-        orthogonality_bound,
-    })
+    with_bounds(&sym, values, vectors, n)
 }
 
 /// Eigenvalues and eigenvectors by Householder tridiagonalization and implicit QL.
@@ -209,13 +205,7 @@ pub fn symmetric_tridiagonalized(a: &[f64], n: usize) -> Result<SymmetricEig, Sm
     if vectors.iter().any(|value| !value.is_finite()) {
         return Err(SmallEigenError::NotFinite);
     }
-    let (residual_bound, orthogonality_bound) = certificates(&sym, &tri.values, &vectors, n)?;
-    Ok(SymmetricEig {
-        values: tri.values,
-        vectors,
-        residual_bound,
-        orthogonality_bound,
-    })
+    with_bounds(&sym, tri.values, vectors, n)
 }
 
 /// Eigenvalues and eigenvectors of a symmetric matrix.
@@ -254,7 +244,10 @@ pub fn tridiagonal_eig(
         }
         return Ok(TridiagonalEig {
             values: Vec::new(),
-            first: None,
+            first: match which {
+                TridiagVectors::First => Some(Vec::new()),
+                _ => None,
+            },
             vectors: match which {
                 TridiagVectors::All => Some(Vec::new()),
                 _ => None,
@@ -336,7 +329,7 @@ fn load_symmetric(a: &[f64], n: usize) -> Result<Vec<f64>, SmallEigenError> {
     for i in 0..n {
         sym[i * n + i] = a[i * n + i];
         for j in (i + 1)..n {
-            let mean = 0.5 * (a[i * n + j] + a[j * n + i]);
+            let mean = f64::midpoint(a[i * n + j], a[j * n + i]);
             sym[i * n + j] = mean;
             sym[j * n + i] = mean;
         }
@@ -524,49 +517,48 @@ fn sort_dense(diag: &[f64], vectors: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
     (values, sorted)
 }
 
-fn certificates(
+/// The pairs together with their bounds.
+fn with_bounds(
     sym: &[f64],
-    values: &[f64],
-    vectors: &[f64],
+    values: Vec<f64>,
+    vectors: Vec<f64>,
     n: usize,
-) -> Result<(f64, f64), SmallEigenError> {
-    let mut identity = vec![0.0; n * n];
-    for i in 0..n {
-        identity[i * n + i] = 1.0;
-    }
-    let mut residual = vec![0.0; n * n];
-    if sym_gev_exact_residual(sym, &identity, vectors, values, n, n, &mut residual).is_err() {
+) -> Result<SymmetricEig, SmallEigenError> {
+    let unit = identity(n);
+    let mut difference = vec![0.0; n * n];
+    if sym_gev_exact_residual(sym, &unit, &vectors, &values, n, n, &mut difference).is_err() {
         return Err(SmallEigenError::NotFinite);
     }
-    let residual_norm = blue_norm2(&residual);
-    let ortho = orthogonality_frobenius(vectors, n);
-    if !residual_norm.is_finite() || !ortho.is_finite() {
+    let residual_bound = norm_bound(&difference);
+    let mut columns = vec![0.0; n * n];
+    for row in 0..n {
+        for col in 0..n {
+            columns[col * n + row] = vectors[row * n + col];
+        }
+    }
+    if gemm_exact_residual(&columns, &vectors, &unit, n, n, n, &mut difference).is_err() {
         return Err(SmallEigenError::NotFinite);
     }
-    Ok((directed_up(residual_norm), directed_up(ortho)))
-}
-
-fn directed_up(norm: f64) -> f64 {
-    if norm == 0.0 { 0.0 } else { norm.next_up() }
-}
-
-fn orthogonality_frobenius(vectors: &[f64], n: usize) -> f64 {
-    let mut gram = vec![0.0; n * n];
-    let mut left = vec![0.0; n];
-    let mut right = vec![0.0; n];
-    for i in 0..n {
-        for row in 0..n {
-            left[row] = vectors[row * n + i];
-        }
-        for j in 0..n {
-            for row in 0..n {
-                right[row] = vectors[row * n + j];
-            }
-            let dot = dot2_seq(&left, &right);
-            gram[i * n + j] = if i == j { dot - 1.0 } else { dot };
-        }
+    let orthogonality_bound = norm_bound(&difference);
+    if !residual_bound.is_finite() || !orthogonality_bound.is_finite() {
+        return Err(SmallEigenError::NotFinite);
     }
-    blue_norm2(&gram)
+    Ok(SymmetricEig {
+        values,
+        vectors,
+        residual_bound,
+        orthogonality_bound,
+    })
+}
+
+/// Upper bound on the Euclidean norm of numbers that `entries` holds after one
+/// rounding each.
+///
+/// The rounding of the entries, the compensated sum of their squares, the root
+/// and the product below are fewer than eight roundings.
+fn norm_bound(entries: &[f64]) -> f64 {
+    const ROUNDINGS: usize = 8;
+    blue_norm2(entries) * (1.0 + gamma(ROUNDINGS))
 }
 
 enum Columns {
@@ -1195,6 +1187,23 @@ mod tests {
         a
     }
 
+    /// `||V^T V - I||_F` from entries that are one rounding of their exact value.
+    fn exact_departure(vectors: &[f64], n: usize) -> f64 {
+        let mut entries = Vec::with_capacity(n * n);
+        for i in 0..n {
+            for j in 0..n {
+                let mut left: Vec<f64> = (0..n).map(|row| vectors[row * n + i]).collect();
+                let mut right: Vec<f64> = (0..n).map(|row| vectors[row * n + j]).collect();
+                if i == j {
+                    left.push(-1.0);
+                    right.push(1.0);
+                }
+                entries.push(exact_dot_f64(&left, &right));
+            }
+        }
+        blue_norm2(&entries)
+    }
+
     /// The conditions of a minimizer of the model in the ball, each within
     /// the rounding of its own scale.
     fn assert_minimizes(b: &[f64], values: &[f64], g: &[f64], radius: f64, found: &TrustStep) {
@@ -1292,6 +1301,48 @@ mod tests {
             tridiagonal_eig(&[1.0, 2.0], &[], TridiagVectors::Values),
             Err(SmallEigenError::Shape)
         ));
+    }
+
+    #[test]
+    fn an_empty_tridiagonal_matrix_returns_what_was_asked() {
+        let first = tridiagonal_eig(&[], &[], TridiagVectors::First).unwrap();
+        assert_eq!(first.first, Some(Vec::new()));
+        assert!(first.vectors.is_none());
+        let values = tridiagonal_eig(&[], &[], TridiagVectors::Values).unwrap();
+        assert!(values.first.is_none() && values.vectors.is_none());
+    }
+
+    #[test]
+    fn two_couplings_near_the_largest_number_have_a_mean() {
+        let coupling = 1.5e308;
+        let eig = jacobi_symmetric(&[0.0, coupling, coupling, 0.0], 2).unwrap();
+        assert_eq!(eig.values, vec![-coupling, coupling]);
+    }
+
+    #[test]
+    fn the_bounds_cover_the_exact_differences() {
+        let mut rng = StdRng::seed_from_u64(20261223);
+        let mut departed = 0;
+        for n in 2..=9 {
+            for _ in 0..40 {
+                let a = random_symmetric(&mut rng, n);
+                for eig in [
+                    jacobi_symmetric(&a, n).unwrap(),
+                    symmetric_tridiagonalized(&a, n).unwrap(),
+                ] {
+                    let departure = exact_departure(&eig.vectors, n);
+                    assert!(
+                        eig.orthogonality_bound >= departure,
+                        "order {n}: bound {:e}, exact {departure:e}",
+                        eig.orthogonality_bound
+                    );
+                    assert!(eig.residual_bound >= fresh_residual(&a, &eig, n));
+                    assert!(eig.orthogonality_bound <= slack(64 * n, 1.0));
+                    departed += usize::from(departure > 0.0);
+                }
+            }
+        }
+        assert!(departed > 600, "{departed} of 640 differ from orthogonal");
     }
 
     #[test]
