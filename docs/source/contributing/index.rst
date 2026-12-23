@@ -98,7 +98,7 @@ Its loop vectorizer once crashed on rgmin, and the debug builds above never run 
 Install 1.94.1 the same way and run the two ``cargo`` commands with ``+1.94.1``.
 The default feature set is enough: ``--all-features`` on this line also links SLEPc, PRIMME, ChASE and libkrylov.
 
-These checks need network access on their first run, since cargo fetches two git dependencies pinned to a commit: ``eindir-core`` and, for the tests, ``rgpot-core``.
+These checks need network access on their first run, since cargo downloads the crates in ``Cargo.lock`` from crates.io.
 The ``highs`` tests check against SciPy through ``python3``, or through the interpreter that ``PYTHON`` names.
 The ``highs`` feature builds HiGHS from source, which needs CMake and a C++ compiler.
 
