@@ -312,7 +312,7 @@ fn lbfgs_pairs_stay_tangent_on_grassmann() {
 #[test]
 fn rayleigh_sphere_bb_reaches_1e_10() {
     let n = 50;
-    let mut solver = Solver::new(Method::Bb, tight(400, 0.2), n);
+    let mut solver = Solver::new(Method::Bb, tight(4000, 0.02), n);
     solver.set_manifold(ManifoldKind::Sphere);
     let mut x = unit_rayleigh(n);
     let report = run_to_stop(&mut solver, n, &mut x);

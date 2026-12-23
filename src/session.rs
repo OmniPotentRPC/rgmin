@@ -6348,6 +6348,12 @@ impl Solver {
         // taken out of the session for the step so that the closure and
         // the stepper borrow disjoint fields, and returns when the hold
         // drops.
+        // On a curved manifold the spectral pair is the transported
+        // displacement and the transported gradient difference. It is
+        // formed after the tangent gradient, because the raw oracle
+        // gradient is not yet horizontal. A flat manifold keeps the
+        // ambient difference and does not pay for a transport.
+        let mut bb_from: Option<(Array1<f64>, Array1<f64>)> = None;
         if !matches!(self.overlay, Overlay::None) {
             self.overlay_apply(
                 obj,
@@ -7013,8 +7019,12 @@ impl Solver {
                     value = nval;
                     grad = ngrad;
                     if moved {
-                        *prev_s = Some(&*x - &old);
-                        *prev_y = Some(&grad - &gold);
+                        if self.manifold.is_flat() {
+                            *prev_s = Some(&*x - &old);
+                            *prev_y = Some(&grad - &gold);
+                        } else {
+                            bb_from = Some((old, gold));
+                        }
                     } else if self.accept != Accept::None {
                         // The refused spectral length would be retried from
                         // the same point on every later call.
@@ -7085,6 +7095,13 @@ impl Solver {
         self.retract_level_set_here(obj, x, &mut value, &mut grad)?;
         let level_grad = grad.clone();
         grad = self.tangent_grad(x, &grad)?;
+        if let Some((old, gold_bb)) = bb_from {
+            let (s, y_pair) = self.lbfgs_sy(&old, x, &gold_bb, &grad);
+            if let Inner::Bb { prev_s, prev_y } = &mut self.inner {
+                *prev_s = Some(s);
+                *prev_y = Some(y_pair);
+            }
+        }
         if self.level_set.is_some()
             && let Inner::Fire(state) = &mut self.inner
         {
