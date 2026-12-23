@@ -205,8 +205,8 @@ pub use certificate::{
     log_det_change, partitioned_inverse_bounds,
 };
 pub use chord::{
-    ChordError, ChordMeasure, ChordOptions, ChordProblem, ChordSolution, ChordStatus, ChordStep,
-    JacobianSource, chord_newton,
+    ChordError, ChordMeasure, ChordOptions, ChordProblem, ChordResult, ChordSolution, ChordStatus,
+    ChordStep, JacobianSource, chord_newton,
 };
 #[cfg(feature = "readcon")]
 pub use con_checkpoint::{read_checkpoint, write_checkpoint};

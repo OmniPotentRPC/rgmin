@@ -592,7 +592,7 @@ pub fn log_det_change(
         }
     }
     let relative = squares.value().sqrt();
-    if !(relative < 1.0) {
+    if relative.is_nan() || relative >= 1.0 {
         return Err(CertificateError::LargePerturbation { relative });
     }
     let remainder = 0.5 * relative * relative / (1.0 - relative);

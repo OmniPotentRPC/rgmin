@@ -350,6 +350,12 @@ pub struct ChordSolution<V, F> {
     pub factor: Option<F>,
 }
 
+/// What [`chord_newton`] returns for the problem `P`.
+pub type ChordResult<P> = Result<
+    ChordSolution<<P as ChordProblem>::Evaluation, <P as ChordProblem>::Factor>,
+    ChordError<<P as ChordProblem>::Error>,
+>;
+
 /// A chord solve that did not reach its tolerance.
 #[derive(Clone, Debug, PartialEq, Error)]
 #[non_exhaustive]
@@ -458,7 +464,7 @@ pub fn chord_newton<P: ChordProblem + ?Sized>(
     start: Vec<f64>,
     initial: Option<P::Evaluation>,
     options: &ChordOptions,
-) -> Result<ChordSolution<P::Evaluation, P::Factor>, ChordError<P::Error>> {
+) -> ChordResult<P> {
     options.check()?;
     let by_residual = options.measure == ChordMeasure::Residual;
     let at_floor = |measure: f64| options.floor.is_some_and(|floor| measure < floor);
@@ -866,7 +872,7 @@ mod tests {
         let options = ChordOptions::default().with_tolerance(1e-9);
         let mut problem = Circle::new(&[Some(0.0)]);
         problem.noise = noise;
-        let refusal = problem.solve(&options).err().expect("no floor given");
+        let refusal = problem.solve(&options).expect_err("no floor given");
         assert!(
             matches!(refusal, ChordError::Rejected { measure, .. } if measure < 3.0 * noise),
             "{refusal:?}"
