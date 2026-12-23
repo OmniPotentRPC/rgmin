@@ -9,9 +9,10 @@ Everything in changelog.org above the first release heading, the title
 block and the empty Unreleased stub, is kept as it stands.
 
 Markdown inline code becomes Org code (~x~, or =x= when the text holds
-a tilde), links become Org links and *emphasis* becomes /emphasis/. A
-code span that Org cannot mark up where it stands is an error that
-names the CHANGELOG.md line, rather than a broken page.
+a tilde), links become Org links, *emphasis* becomes /emphasis/ and
+**strong** becomes *strong*. A code span that Org cannot mark up where
+it stands is an error that names the CHANGELOG.md line, rather than a
+broken page.
 
 `--check` fails when changelog.org differs from the render.
 """
@@ -33,6 +34,7 @@ RELEASE_ORG = re.compile(r"^\*\* \d+\.\d+\.\d+(?: \(\d{4}-\d{2}-\d{2}\))?\s*$", 
 CODE = re.compile(r"`([^`]+)`")
 LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
 EMPHASIS = re.compile(r"(?<![\w*])\*([^*\s](?:[^*]*[^*\s])?)\*(?![\w*])")
+STRONG = re.compile(r"(?<![\w*])\*\*([^*\s](?:[^*]*[^*\s])?)\*\*(?![\w*])")
 
 # Org's default emphasis borders (org-emphasis-regexp-components).
 PRE = set("-('\"{ \t\n")
@@ -59,7 +61,9 @@ def code(text: str, before: str, after: str, line: int) -> str:
 
 def prose(text: str) -> str:
     text = LINK.sub(lambda m: f"[[{m.group(2)}][{m.group(1)}]]", text)
-    return EMPHASIS.sub(lambda m: f"/{m.group(1)}/", text)
+    text = EMPHASIS.sub(lambda m: f"/{m.group(1)}/", text)
+    # After the emphasis, because Org's *strong* is Markdown's *emphasis*.
+    return STRONG.sub(lambda m: f"*{m.group(1)}*", text)
 
 
 def inline(body: str, first_line: int) -> str:
