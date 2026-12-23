@@ -1,1 +1,0 @@
-The lock files take `serde_json` 1.0.157, which fixes RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659, and `serde` 1.0.230 in place of the withdrawn 1.0.229. `deny.toml` states the dependency policy, and a weekly workflow compares both lock files with the advisory database.

@@ -1,1 +1,0 @@
-The `conf` feature accepts `rgconf` 0.6, 0.7 and 0.8. The schemas it reads (`common`, `convergence` and `optimizer`) have the same fields in all three, so a host that builds with any of them keeps a single copy.

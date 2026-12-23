@@ -6,6 +6,53 @@ Changelog
 Unreleased
 ~~~~~~~~~~
 
+2.0.0 (2026-12-23)
+~~~~~~~~~~~~~~~~~~
+
+Added
+^^^^^
+
+- Stabilized quasi-Newton steps after Schaefer, Ghasemi, Roy, and Goedecker (J. Chem. Phys. 142, 034112, 2015): ``Sqnm`` measures the Hessian from the last moves and bounds each curvature with its residue. ``Sqnm::step_constrained`` steps on planes that turn with the iterate and returns the direction that changes a constraint at the lowest energy, as double-ended saddle searches need (Sommer-Jörgensen and Goedecker, J. Chem. Phys. 160, 064110, 2024).
+
+- ``StationaryPoint`` records a point from a session report: value, gradient with its Euclidean norm and largest component, stop, evaluations, and the solver with its settings (``Solver::stationary_point``). The caller adds the lowest mode and the certified number of negative eigenvalues it computed there. Building the record does not evaluate the objective.
+
+- ``bb1_length(s, y)`` is the Barzilai-Borwein length ``(s · s) / (s · y)`` of a move and the change of the gradient along it, or ``None`` where the pair measures no positive curvature.
+
+Changed
+^^^^^^^
+
+- **Breaking:** The ``descriptor`` feature uses ``rgdesc-core`` 0.4. Its types are part of ``PreconSpec::Descriptor``, ``PreconSpec::DescriptorBand``, ``Solver::set_descriptor`` and ``DescriptorManifold``, so a caller moves to ``rgdesc-core`` 0.4 together with rgmin. A ``CellSpec`` whose diagonal has a negative edge finds all its neighbours. ``librgmin`` built with ``descriptor`` no longer exports the ``minimage_`` names; they were never part of ``include/rgmin.h``.
+
+- **Breaking:** ``MwRigid`` carries its masses and is no longer a unit struct, so it is not ``Copy``. ``MwRigid::new`` is unit mass and agrees with ``RigidQuotient``. ``MwRigid::with_masses`` projects in the chart ``q_i = sqrt(m_i) x_i``, where a translation is ``sqrt(m_i) d`` and a rotation is ``w × q_i``. ``MwRigid::periodic`` removes only the three translations. ``Manifold::required_dim`` refuses a vector whose atom count is not the length of the table. ``RigidWorkspace::project``, ``project_at_anchor``, ``project_hessian`` and ``project_hessian_at_anchor`` return ``Result``: a table of another length is ``Error::MassCount`` and leaves the vector or the matrix unchanged.
+
+- **Breaking:** ``Solver::set_masses`` returns ``Result`` and refuses a table that is not one mass per atom with ``Error::MassCount``. The stored table then stays as it was. An empty table still clears to unit mass. A product of ``MwRigid`` factors accepts one molecule reused on every factor of that atom count, or the masses of every factor in order. Set the manifold first: a step returns ``Error::MassCount`` while the stored table does not fit the manifold. ``rgmin_solver_set_masses`` returns ``rgmin_status_t``: ``RGMIN_SUCCESS``, or ``RGMIN_INVALID_PARAMETER`` for a null session or a refused table. This is ABI minor 79. No struct changes, so the layout revision stays 7. ``rgmin::Solver::set_masses`` in ``rgmin/optimize.hpp`` returns that status.
+
+- The ``conf`` feature accepts ``rgconf`` 0.6, 0.7 and 0.8. The schemas it reads (``common``, ``convergence`` and ``optimizer``) have the same fields in all three, so a host that builds with any of them keeps a single copy.
+
+- The ``readcon`` feature uses ``readcon-core`` 0.27.3, and ``read_checkpoint`` also reads CON 4 files. ``write_checkpoint`` keeps writing CON 3.1 with the same bytes as before, so a host with an older reader still opens the file. ``readcon-core`` builds zlib-ng from source, which needs CMake and a C compiler outside Windows. ``librgmin`` built with ``readcon`` no longer exports the ``rkr_`` names; they were never part of ``include/rgmin.h``.
+
+- ``cargo cinstall`` installs the shared library as ``librgmin.so.2``, because cargo-c names it after the major version of the crate. The C ABI major stays 1 (``RGMIN_ABI_VERSION_MAJOR``) and the minor is 79, so a program linked with ``librgmin.so.1`` only has to be linked again.
+
+- rgmin uses ``rgsafemath-core`` 0.11. The compensated sums and products keep their bits. ``ln(1 + x)`` inside ``log_sum_exp`` is rounded more exactly, so the importance-sampling and bridge estimates of ``laplace_quad`` can change in the last digits: by at most ``1.8e-15`` in the logarithm over 40 integrals.
+
+Fixed
+^^^^^
+
+- On a manifold that is not flat, the Barzilai-Borwein pair is the transported displacement and the transported gradient difference at the accepted point. A flat manifold keeps the ambient difference.
+
+- Stored L-BFGS pairs on a manifold that is not flat are transported to the present point before a direction is built and before a new pair is stored. A flat manifold does not transport them. The sphere and Stiefel line-search path transports with the manifold of the session.
+
+- ``Conjugacy::beta``, ``Conjugacy::beta_metric`` and ``minimize_rcg`` compare a product only with products of the same unit. An absolute floor near the machine epsilon set the coefficient to zero for gradients below about 1.5e-8, so a conjugate-gradient run that close to a minimum went on as steepest descent: with Fletcher-Reeves a quadratic of condition 1000 took 17205 evaluations at coordinates of 1e-9, against 43 at coordinates of 1. A curvature ``y · d`` or a slope ``g · d`` within the rounding of its own terms still restarts.
+
+- ``Method::Bb`` takes the spectral length of every move that measures a positive curvature. A pair with ``s · y`` below 1e-12 fell back to the fixed step ``istep``, so a run went on in fixed steps once its moves were that short.
+
+- ``write_checkpoint`` takes a cell with zero lattice vectors, as a slab, a wire or a molecule has it: the box length is zero, the angles at it are 90 degrees, and ``read_checkpoint`` reads the file. A cell with a NaN or an infinity is refused before the file is touched. Both used to give a file with NaN angles that ``read_checkpoint`` refused.
+
+Security
+^^^^^^^^
+
+- The lock files take ``serde_json`` 1.0.157, which fixes RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659, and ``serde`` 1.0.230 in place of the withdrawn 1.0.229. ``deny.toml`` states the dependency policy, and a weekly workflow compares both lock files with the advisory database.
+
 1.8.0 (2026-12-23)
 ~~~~~~~~~~~~~~~~~~
 

@@ -1,1 +1,0 @@
-`cargo cinstall` installs the shared library as `librgmin.so.2`, because cargo-c names it after the major version of the crate. The C ABI major stays 1 (`RGMIN_ABI_VERSION_MAJOR`) and the minor is 79, so a program linked with `librgmin.so.1` only has to be linked again.

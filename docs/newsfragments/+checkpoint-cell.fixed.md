@@ -1,1 +1,0 @@
-`write_checkpoint` takes a cell with zero lattice vectors, as a slab, a wire or a molecule has it: the box length is zero, the angles at it are 90 degrees, and `read_checkpoint` reads the file. A cell with a NaN or an infinity is refused before the file is touched. Both used to give a file with NaN angles that `read_checkpoint` refused.

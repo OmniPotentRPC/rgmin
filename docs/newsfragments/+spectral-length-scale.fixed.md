@@ -1,1 +1,0 @@
-`Method::Bb` takes the spectral length of every move that measures a positive curvature. A pair with `s · y` below 1e-12 fell back to the fixed step `istep`, so a run went on in fixed steps once its moves were that short.

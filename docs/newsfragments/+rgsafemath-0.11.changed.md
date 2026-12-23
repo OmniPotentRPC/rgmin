@@ -1,1 +1,0 @@
-rgmin uses `rgsafemath-core` 0.11. The compensated sums and products keep their bits. `ln(1 + x)` inside `log_sum_exp` is rounded more exactly, so the importance-sampling and bridge estimates of `laplace_quad` can change in the last digits: by at most `1.8e-15` in the logarithm over 40 integrals.
