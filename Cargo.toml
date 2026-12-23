@@ -45,23 +45,25 @@ eindir-core = { version = "0.6.0", features = ["capi"] }
 dlpk = { version = "0.1.5", features = ["ndarray"] }
 ndarray = "0.17"
 libm = "0.2.16"
-rgsafemath-core = "0.10.1"
+rgsafemath-core = "0.11"
 thiserror = "2"
 rand = "0.9"
 rayon = { version = "1.10", optional = true }
 multiversion = { version = "=0.9.0", optional = true }
 highs = { version = "2.1", optional = true }
 highs-sys = { version = "1.12", optional = true }
-readcon-core = { version = "=0.17.1", optional = true }
-rgdesc-core = { version = "0.3.0", optional = true }
+readcon-core = { version = "0.27.3", optional = true }
+rgdesc-core = { version = "0.4.0", optional = true }
 rug = { version = "1.30.0", default-features = false, features = ["complex", "float"], optional = true }
 capnp = { version = "0.20", optional = true }
-rgconf = { version = "0.6.0", optional = true, features = ["capnp-wire"] }
+# The three schemas that `conf` reads have the same fields from 0.6 to 0.8, so
+# a host keeps the version its other crates ask for.
+rgconf = { version = ">=0.6.0, <0.9.0", optional = true, features = ["capnp-wire"] }
 
 [dev-dependencies]
 approx = "0.5"
 rayon = "1.10"
-rgpot-core = "3.4.0"
+rgpot-core = "3.8.0"
 sha2 = "0.10"
 
 [build-dependencies]

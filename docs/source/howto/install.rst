@@ -45,7 +45,7 @@ The others are off until you name them.
     +---------------+-------------------------------------------------------------------------------------------------------+------------------------------------------------------------------------------------------------------+
     | ``libkrylov`` | ``EigensolverKind::Libkrylov``                                                                        | libkrylov, the gfortran runtime, a Basic Linear Algebra Subprograms (BLAS) library, and a C compiler |
     +---------------+-------------------------------------------------------------------------------------------------------+------------------------------------------------------------------------------------------------------+
-    | ``readcon``   | ``read_checkpoint`` and ``write_checkpoint`` for CON geometry files                                   | nothing more, since it pulls in ``readcon-core``                                                     |
+    | ``readcon``   | ``read_checkpoint`` and ``write_checkpoint`` for CON geometry files                                   | CMake and a C compiler, since ``readcon-core`` builds zlib-ng from source                            |
     +---------------+-------------------------------------------------------------------------------------------------------+------------------------------------------------------------------------------------------------------+
 
 For example:

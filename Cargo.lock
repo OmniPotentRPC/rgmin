@@ -599,8 +599,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e634e2e0ebac1ee034020da1ca582e17ffe4e0f5e985823721e168928136dcb"
 dependencies = [
  "crc32fast",
+ "libz-ng-sys",
  "miniz_oxide 0.9.1",
- "zlib-rs",
 ]
 
 [[package]]
@@ -907,10 +907,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
-name = "linkcell"
-version = "0.4.2"
+name = "libz-ng-sys"
+version = "1.1.33"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d37b50d4e1643620f68f9f37c8a55a444a44ca4166b87b86959bfb300aca463"
+checksum = "922f69da893772fd14ea9118138d1111f89830a9753438ddf69987f24600cb63"
+dependencies = [
+ "cmake",
+ "libc",
+]
+
+[[package]]
+name = "linkcell"
+version = "0.8.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a4bba0da44cc2cc7cc46cd56bd1de89434d286d876739f9af37a133d6db1eda8"
 dependencies = [
  "cc",
  "minimage",
@@ -927,6 +937,15 @@ name = "log"
 version = "0.4.33"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ceec5bc11778974d1bcb055b18002eba7f4b3518b6a0081b3af5f21666da9ad"
+
+[[package]]
+name = "maryada"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c771bcdd0648e4bf72e914f1717159aae96ec98cf05458675e96e8f16a12061a"
+dependencies = [
+ "libm",
+]
 
 [[package]]
 name = "matrixmultiply"
@@ -954,10 +973,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "minimage"
-version = "0.2.3"
+name = "metrology"
+version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d618b9714c2b6d2a72601fe8895134c44db19d5f0ba59958449d92257a0c9f4"
+checksum = "7964688f2711cfbc228d8a5b50096323533bf6fc7a0e736020bc4ce64f639757"
+
+[[package]]
+name = "minimage"
+version = "0.3.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "162c3a0a2d8af363a62c54afbf4c8e3fe581ca3487f8d41e320c6271d6613401"
 
 [[package]]
 name = "minimal-lexical"
@@ -1378,20 +1403,24 @@ dependencies = [
 
 [[package]]
 name = "readcon-core"
-version = "0.17.1"
+version = "0.27.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c8c9ec4a34748765fc3ef137aef2c4eb007b0ae395dd2ac165071471e6fcaf0c"
+checksum = "08d079d3c96cf8851ac48c97346d2e8f555b1087a30d9f4df47e0e49560e1775"
 dependencies = [
  "dlpk",
  "fast-float2",
  "flate2",
  "half 1.8.3",
+ "libc",
  "memchr",
  "memmap2",
+ "metrology",
  "ndarray",
  "rustc-hash",
  "ryu",
+ "serde",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -1484,16 +1513,16 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-core"
-version = "0.3.0"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5dc64437a01c0b29a580a267050fcc35de7c672980bd993d252f3d3ad3b1b9c"
+checksum = "7b63dc6f7a03edf2dd82e1c79d56fd5f1cfd413d38ea7e2f8c2278352dcea15e"
 dependencies = [
  "faer",
  "libm",
  "linkcell",
  "minimage",
  "ndarray",
- "rgsafemath-core 0.6.0",
+ "rgsafemath-core",
  "serde",
  "serde_json",
  "sha2",
@@ -1521,7 +1550,7 @@ dependencies = [
  "rgconf",
  "rgdesc-core",
  "rgpot-core",
- "rgsafemath-core 0.10.1",
+ "rgsafemath-core",
  "rug",
  "sha2",
  "thiserror 2.0.20",
@@ -1529,25 +1558,20 @@ dependencies = [
 
 [[package]]
 name = "rgpot-core"
-version = "3.4.0"
+version = "3.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67ab8328f695a6ec5a3b499eacc56e0a2831cdc207651a190b8fd5b335ffb558"
+checksum = "0c74535a45a0b7978a14c1451df8f49ce03b0bf10223d646a2e96013f8c5f57e"
 dependencies = [
  "dlpk",
  "eindir-core",
+ "maryada",
 ]
 
 [[package]]
 name = "rgsafemath-core"
-version = "0.6.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "211033e69f9db0b923ecbaece998e45d74c61405461b1f45ec2f546c7b709814"
-
-[[package]]
-name = "rgsafemath-core"
-version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "adaa1cf73a31e31035582646a96f2a1d1d6a71975c2aca62eb8f4d606b1bae0c"
+checksum = "383f0e8e6700afd28e14858de57c75d8baad032df6379e163468e8bb26e898ba"
 
 [[package]]
 name = "rug"
@@ -2042,12 +2066,6 @@ name = "zeroize"
 version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
-
-[[package]]
-name = "zlib-rs"
-version = "0.6.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b268e58e7c693d7c271f93ffc4ba3b380412554231c85bf61ca7af91042a4112"
 
 [[package]]
 name = "zmij"

@@ -278,6 +278,70 @@ fn two_masses_for_one_symbol_are_refused() {
     assert!(!path.exists());
 }
 
+/// A slab, a wire and a molecule: a zero row has no length, the angles at
+/// it are right angles, and the file reads back to the same bits.
+#[test]
+fn a_cell_with_zero_vectors_round_trips() {
+    let [a, b, _] = cell();
+    let open = [0.0; 3];
+    let cells = [
+        ("slab", [a, b, open]),
+        ("wire", [open, b, open]),
+        ("molecule", [open; 3]),
+    ];
+    for (name, cell) in cells {
+        let path = scratch(name);
+        write_checkpoint(
+            &path,
+            &host_report(),
+            &symbols(),
+            &masses(),
+            cell,
+            &fixed(),
+            HEADER,
+        )
+        .unwrap();
+        let frame = readcon_core::iterators::read_first_frame(&path).unwrap();
+        for axis in 0..3 {
+            let edge = cell[axis].iter().map(|x| x * x).sum::<f64>().sqrt();
+            assert_eq!(frame.header.boxl[axis], edge, "{name}: length {axis}");
+            let angle = frame.header.angles[axis];
+            if cell[(axis + 1) % 3] == open || cell[(axis + 2) % 3] == open {
+                assert_eq!(angle, 90.0, "{name}: angle {axis}");
+            } else {
+                assert!(angle < 90.0, "{name}: angle {axis} is {angle}");
+            }
+        }
+        let (got, energy) = read_checkpoint(&path).unwrap();
+        assert_bits(got.as_slice().unwrap(), coords().as_slice().unwrap());
+        assert_eq!(energy.unwrap().to_bits(), host_report().value.to_bits());
+    }
+}
+
+#[test]
+fn a_non_finite_cell_is_refused_without_touching_the_destination() {
+    let mut infinite = cell();
+    infinite[0][0] = f64::INFINITY;
+    let mut undefined = cell();
+    undefined[1][1] = f64::NAN;
+    for (index, cell) in [infinite, undefined].into_iter().enumerate() {
+        let path = scratch(&format!("cell-{index}"));
+        std::fs::write(&path, b"keep me").unwrap();
+        let err = write_checkpoint(
+            &path,
+            &host_report(),
+            &symbols(),
+            &masses(),
+            cell,
+            &fixed(),
+            HEADER,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("cell"), "{err}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"keep me");
+    }
+}
+
 #[test]
 fn multiline_headers_are_refused_without_touching_the_destination() {
     for (index, header) in ["two\nlines", "two\rlines"].into_iter().enumerate() {

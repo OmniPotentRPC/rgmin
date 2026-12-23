@@ -1,6 +1,6 @@
 //! Integration tests for exact second-order isometric-graph Levi-Civita
 //! Riemannian geometry on [`rgmin::DescriptorManifold`] powered by
-//! `rgdesc-core` 0.2.0 [`rgdesc_core::PullbackMetric`].
+//! `rgdesc-core` [`rgdesc_core::PullbackMetric`].
 //!
 //! Covers:
 //! 1. Exact pullback-metric self-adjointness of [`Manifold::ehess2rhess`] on
