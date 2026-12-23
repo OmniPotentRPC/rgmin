@@ -875,6 +875,10 @@ fn two_by_two_eigenvalue_intervals(d00: f64, d01: f64, d11: f64) -> Option<[(f64
 /// across all previously computed columns `0..k` of `L`. Thus the stored unit
 /// lower-triangular matrix `L` is in exact standard form `P M P^T = L D L^T`,
 /// and its row sums give the exact standard-form norm `‖L‖_∞`.
+///
+/// Bunch and Kaufman, *Some stable methods for calculating inertia and solving
+/// symmetric linear systems*, Math. Comp. 31 (1977) 163--179,
+/// <https://doi.org/10.1090/S0025-5718-1977-0428694-0>.
 #[derive(Clone, Debug)]
 pub struct BunchKaufman {
     n: usize,
@@ -897,6 +901,9 @@ pub struct BunchKaufman {
 /// counts are diagnostic even when `ambiguous_pivots == 0`; use
 /// [`certify_shifted_ldlt_inertia`] to certify the inertia of `A` across the
 /// backward-error radius via the two-sided Loewner sandwich `M \pm \Delta I`.
+///
+/// Higham, *Accuracy and Stability of Numerical Algorithms*, 2nd ed., SIAM, 2002,
+/// Chapter 11, <https://doi.org/10.1137/1.9780898718027>.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LdlInertiaBound {
@@ -1762,6 +1769,15 @@ pub enum ShiftedLdlRefusal {
 /// When `certified_negative + certified_positive == n` and `ambiguous_pivots == 0`,
 /// `n_-(M_exact) == certified_negative` is certified; otherwise a structured
 /// [`ShiftedLdlRefusal`] is returned.
+///
+/// Weyl, *Das asymptotische Verteilungsgesetz der Eigenwerte linearer partieller
+/// Differentialgleichungen*, Math. Ann. 71 (1912) 441--479,
+/// <https://doi.org/10.1007/BF01456804>, bounds the shift of each eigenvalue by the
+/// norm of the perturbation. Ostrowski, *A quantitative formulation of Sylvester's
+/// law of inertia*, Proc. Natl. Acad. Sci. 45 (1959) 740--744,
+/// <https://doi.org/10.1073/pnas.45.5.740>, writes each eigenvalue of `L D L^T` as
+/// one of `D` times a factor between the extreme eigenvalues of `L L^T`, so both
+/// matrices have the same inertia.
 pub fn certify_shifted_ldlt_inertia(
     matrix: &[f64],
     n: usize,
