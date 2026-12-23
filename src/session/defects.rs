@@ -162,9 +162,14 @@ fn a_short_mass_table_does_not_replace_the_stored_masses() {
     let v = Array1::from(vec![0.4, -0.2, 0.1, -0.3, 0.5, 0.2, 0.1, -0.4, 0.3]);
     let mut solver = Solver::new(Method::Steepest, Control::default(), 9);
     solver.set_manifold(ManifoldKind::MwRigid);
-    solver.set_masses(Array1::from(vec![12.0, 1.0, 1.0]));
+    solver
+        .set_masses(Array1::from(vec![12.0, 1.0, 1.0]))
+        .unwrap();
     let kept = solver.project_vec(&x, &v);
-    solver.set_masses(Array1::from(vec![12.0, 1.0]));
+    let err = solver
+        .set_masses(Array1::from(vec![12.0, 1.0]))
+        .unwrap_err();
+    assert!(matches!(err, crate::Error::MassCount { got: 2, dim: 9 }));
     let after = solver.project_vec(&x, &v);
     let drift = (&after - &kept)
         .iter()
@@ -174,6 +179,38 @@ fn a_short_mass_table_does_not_replace_the_stored_masses() {
         drift <= 1e-12,
         "a short table replaced the stored masses, drift {drift}"
     );
+    solver.set_masses(Array1::zeros(0)).unwrap();
+    let cleared = solver.project_vec(&x, &v);
+    let mut unit = Solver::new(Method::Steepest, Control::default(), 9);
+    unit.set_manifold(ManifoldKind::MwRigid);
+    let bare = unit.project_vec(&x, &v);
+    let gap = (&cleared - &bare)
+        .iter()
+        .map(|d| d.abs())
+        .fold(0.0_f64, f64::max);
+    assert!(gap <= 1e-12, "an empty table did not restore unit mass");
+}
+
+#[test]
+fn a_product_refuses_a_table_that_matches_only_some_blocks() {
+    use crate::manifold::ProductFactor;
+    let factors = [
+        ProductFactor::new(ManifoldKind::MwRigid, 9),
+        ProductFactor::new(ManifoldKind::MwRigid, 9),
+        ProductFactor::new(ManifoldKind::Euclidean, 2),
+    ];
+    let mut solver = Solver::new(Method::Steepest, Control::default(), 20);
+    solver.set_product(factors).unwrap();
+    solver
+        .set_masses(Array1::from(vec![2.0, 1.0, 4.0]))
+        .unwrap();
+    solver
+        .set_masses(Array1::from(vec![2.0, 1.0, 4.0, 3.0, 1.0, 5.0]))
+        .unwrap();
+    let err = solver
+        .set_masses(Array1::from(vec![2.0, 1.0, 4.0, 9.0]))
+        .unwrap_err();
+    assert!(matches!(err, crate::Error::MassCount { got: 4, dim: 20 }));
 }
 
 fn array_atoms() -> Array1<f64> {

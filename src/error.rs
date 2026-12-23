@@ -57,6 +57,17 @@ pub enum Error {
         /// Length of the working vector.
         got: usize,
     },
+    /// A mass table does not have one entry per atom.
+    ///
+    /// The stored table and the vector passed to the projector stay as
+    /// they were. An empty table is not this error: it clears to unit mass.
+    #[error("mass table has {got} entries for a vector of length {dim}")]
+    MassCount {
+        /// Entries in the table.
+        got: usize,
+        /// Length of the coordinate vector, three per atom.
+        dim: usize,
+    },
     /// A manifold factory refused its shape.
     #[error("{kind} rejected shape n = {n}, p = {p}")]
     ManifoldShape {

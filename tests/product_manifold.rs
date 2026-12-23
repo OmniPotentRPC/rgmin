@@ -827,7 +827,7 @@ fn rigid_factors_keep_their_mass_weighted_centres() {
     for (masses, second_masses) in [(first.to_vec(), first), ([first, second].concat(), second)] {
         let mut solver = Solver::new(Method::lbfgs(), control(30, 1e-12), Pull::LEN);
         solver.set_product(factors.clone()).unwrap();
-        solver.set_masses(Array1::from(masses));
+        solver.set_masses(Array1::from(masses)).unwrap();
         let mut x = start.clone();
         solver.run(&pull, &mut x).unwrap();
         for (block, m) in [(0, first), (1, second_masses)] {

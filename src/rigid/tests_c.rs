@@ -6,7 +6,7 @@
     fn rank_at(pos: &[f64]) -> usize {
         let mut ws = RigidWorkspace::new();
         let mut v = vec![0.0; pos.len()];
-        ws.project(&mut v, &RigidRequest::cartesian(pos, RigidMode::Auto));
+        ws.project(&mut v, &RigidRequest::cartesian(pos, RigidMode::Auto)).unwrap();
         ws.rank()
     }
 
@@ -68,7 +68,7 @@
             let pos = scaled(&CLUSTER, s);
             for mut motion in rigid_motions(&pos) {
                 let before = nrm(&motion);
-                ws.project(&mut motion, &RigidRequest::cartesian(&pos, RigidMode::Auto));
+                ws.project(&mut motion, &RigidRequest::cartesian(&pos, RigidMode::Auto)).unwrap();
                 assert!(
                     nrm(&motion) <= 1e-10 * before,
                     "motion survived at scale {s:e}: {} of {before}",
@@ -85,7 +85,7 @@
             let pos = scaled(&CLUSTER, s);
             for mut motion in rigid_motions(&pos) {
                 let before = nrm(&motion);
-                ws.project(&mut motion, &RigidRequest::cartesian(&pos, RigidMode::Auto));
+                ws.project(&mut motion, &RigidRequest::cartesian(&pos, RigidMode::Auto)).unwrap();
                 assert!(
                     nrm(&motion) <= 1e-10 * before,
                     "motion survived at scale {s:e}: {} of {before}",
@@ -100,11 +100,11 @@
         let v = [0.3, -0.2, 0.5, 0.1, 0.4, -0.6, -0.3, 0.2, 0.2, 0.7, -0.1, 0.0];
         let mut base = v;
         let mut ws = RigidWorkspace::new();
-        ws.project(&mut base, &RigidRequest::cartesian(&CLUSTER, RigidMode::Auto));
+        ws.project(&mut base, &RigidRequest::cartesian(&CLUSTER, RigidMode::Auto)).unwrap();
         for s in [1e-12, 1e-6, 1e6, 1e12] {
             let pos = scaled(&CLUSTER, s);
             let mut w = v;
-            ws.project(&mut w, &RigidRequest::cartesian(&pos, RigidMode::Auto));
+            ws.project(&mut w, &RigidRequest::cartesian(&pos, RigidMode::Auto)).unwrap();
             for (a, b) in w.iter().zip(&base) {
                 assert!((a - b).abs() < 1e-9, "scale {s:e}: {w:?} vs {base:?}");
             }
@@ -137,13 +137,13 @@
         let tri = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.2, 0.8, 0.1];
         let mut ws = RigidWorkspace::new();
         let mut v = [0.0; 9];
-        ws.project(&mut v, &RigidRequest::cartesian(&tri, RigidMode::Auto));
+        ws.project(&mut v, &RigidRequest::cartesian(&tri, RigidMode::Auto)).unwrap();
         assert_eq!(ws.rank(), 6);
         let mut kept = Vec::<Vec<f64>>::new();
         for axis in 0..9 {
             let mut e = vec![0.0; 9];
             e[axis] = 1.0;
-            ws.project(&mut e, &RigidRequest::cartesian(&tri, RigidMode::Auto));
+            ws.project(&mut e, &RigidRequest::cartesian(&tri, RigidMode::Auto)).unwrap();
             for q in &kept {
                 let d: f64 = e.iter().zip(q).map(|(a, b)| a * b).sum();
                 for (a, b) in e.iter_mut().zip(q) {
@@ -167,7 +167,7 @@
             req.frozen = Some(&frozen);
             let mut ws = RigidWorkspace::new();
             let mut v = [0.0; 12];
-            ws.project(&mut v, &req);
+            ws.project(&mut v, &req).unwrap();
             assert_eq!(ws.rank(), 3, "pinned rank at scale {s:e}");
         }
     }

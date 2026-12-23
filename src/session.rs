@@ -167,7 +167,8 @@ fn eckart(
     let Some(vs) = v.as_slice_mut() else {
         return;
     };
-    ws.project_at_anchor(
+    // A refused mass table leaves `v` unchanged. Unit mass is not a fallback.
+    let _ = ws.project_at_anchor(
         vs,
         masses,
         frozen,
@@ -1995,7 +1996,7 @@ impl Solver {
     /// unit weights. manopt `powermanifold`. Returns `false`, keeping the
     /// manifold, when `factor` does not fit `block`. MwRigid copies read
     /// [`Self::set_masses`] as one molecule reused on every copy or as
-    /// every copy's masses in order.
+    /// every copy's masses in order. Any other non-empty table is an error.
     pub fn set_power(&mut self, factor: ManifoldKind, block: usize, count: usize) -> bool {
         match ManifoldKind::power(factor, block, count) {
             Ok(kind) => {
@@ -2092,13 +2093,44 @@ impl Solver {
     }
 
     /// Per-atom masses for [`ManifoldKind::MwRigid`] (Page–McIver / Eckart).
-    /// Empty clears them (unit mass). A product reads them per MwRigid
-    /// factor, as in [`Self::set_power`].
-    pub fn set_masses(&mut self, masses: Array1<f64>) {
+    ///
+    /// Empty clears them (unit mass). A product of [`ManifoldKind::MwRigid`]
+    /// factors accepts one molecule reused on every factor of that atom
+    /// count, or the masses of every factor in order. Any other non-empty
+    /// table is [`Error::MassCount`] and the stored table stays as it was.
+    /// A session with no `MwRigid` factor accepts one mass per atom of the
+    /// whole vector.
+    pub fn set_masses(&mut self, masses: Array1<f64>) -> Result<()> {
         if masses.is_empty() {
             self.masses = None;
-        } else {
-            self.masses = Some(masses);
+            return Ok(());
+        }
+        if !self.masses_fit(masses.len()) {
+            return Err(Error::MassCount {
+                got: masses.len(),
+                dim: self.dim,
+            });
+        }
+        self.masses = Some(masses);
+        Ok(())
+    }
+
+    /// `true` when `n_mass` is one mass per atom for this session.
+    fn masses_fit(&self, n_mass: usize) -> bool {
+        match &self.manifold {
+            ManifoldKind::Product(product) => {
+                let atoms: Vec<usize> = product
+                    .kinds()
+                    .filter(|(kind, _)| matches!(kind, ManifoldKind::MwRigid))
+                    .map(|(_, range)| range.len() / 3)
+                    .collect();
+                if atoms.is_empty() {
+                    return n_mass.checked_mul(3) == Some(self.dim);
+                }
+                let total = atoms.iter().sum::<usize>();
+                n_mass == total || atoms.iter().all(|count| *count == n_mass)
+            }
+            _ => n_mass.checked_mul(3) == Some(self.dim),
         }
     }
 
@@ -2552,7 +2584,8 @@ impl Solver {
         ws.set_anchor(x);
         let masses = self.masses.as_ref().and_then(|m| m.as_slice());
         let frozen = self.frozen.as_deref();
-        ws.project_at_anchor(
+        // A refused mass table leaves `v` unchanged. Unit mass is not a fallback.
+        let _ = ws.project_at_anchor(
             v, masses, frozen, weighted, metric, mode, pbc, broken_t, broken_r,
         );
     }
