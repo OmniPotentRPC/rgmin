@@ -97,6 +97,7 @@ That installs the 0.9 release on Rust 1.88 or newer.
    howto/embed-anneal
    howto/highs-qp
    howto/lbfgs-box
+   howto/sqnm
    howto/c-abi
    howto/python
    howto/ase-migration

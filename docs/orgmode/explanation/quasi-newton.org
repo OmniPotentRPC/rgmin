@@ -3,9 +3,9 @@
 
 Newton's method prices a step at one Hessian solve; the secant family
 refuses to pay it. This page derives what the crate's quasi-Newton
-solvers (~src/qn.rs~, ~src/lbfgs.rs~) actually compute, and why the
-warm-restart and recognition hooks on the session are correctness-
-preserving.
+solvers (~src/qn.rs~, ~src/lbfgs.rs~, ~src/sqnm.rs~) actually compute,
+and why the warm-restart and recognition hooks on the session are
+correctness-preserving.
 
 * The secant condition
 
@@ -224,6 +224,41 @@ With no finite bound the Cauchy point meets no bend and the reduced step covers 
 The end point is then x - H g, the two-loop direction up to rounding, and the unit test ~unbounded_direction_is_the_two_loop_direction~ checks that to 1e-12.
 ~Lbfgs::minimize~ stays on its own step rule. The default is the eOn cap.
 ~LbfgsStep::Wolfe~ opts into the search ~minimize_box~ uses.
+
+* Curvature with an error bar: SQNM
+
+~Sqnm~ (~src/sqnm.rs~) keeps points and gradients instead of pairs, and measures the Hessian in the space of the last moves.
+Schaefer, Ghasemi, Roy and Goedecker, /Stabilized quasi-Newton optimization of noisy potential energy surfaces/, J. Chem. Phys. 142, 034112 (2015) ([[https://doi.org/10.1063/1.4905665][10.1063/1.4905665]]; @@rst::cite:`schaeferStabilizedQuasinewtonOptimization2015`@@).
+
+Divide every move ~d_i~ and its gradient change ~y_i~ by the length of the move.
+The overlap matrix ~S_ij = d_i . d_j~ shows which directions the moves resolve.
+Its eigenvectors ~u_k~ with an eigenvalue ~l_k~ above 1e-4 of the largest one give orthonormal directions, and the same weights give the Hessian times those directions:
+
+#+begin_example
+b_k = sum_i u_ik d_i / sqrt(l_k),   z_k = sum_i u_ik y_i / sqrt(l_k).
+#+end_example
+
+A second small eigenproblem, with the symmetric part of ~b_k . z_l~, turns them into approximate eigenvectors ~v_j~ with curvatures ~h_j~.
+What is left is the residue ~r_j = |H v_j - h_j v_j|~.
+A symmetric matrix has an eigenvalue within ~r_j~ of ~h_j~, so the residue is the error bar of the curvature.
+It is large when the moves do not resolve a mode, and when noise changes the gradient across the move.
+The step takes ~sqrt(h_j^2 + r_j^2)~ for the curvature: it is the Newton step where the measurement is good, short where it is not, and downhill where the surface curves down.
+Outside the measured space the inverse curvature is one number ~alpha~, which grows by 5 per cent while successive gradients agree and shrinks when they do not.
+
+~LbfgsPairs~ drops a pair without positive curvature, and that curvature is then missing from the model.
+Here every move counts, with its error bar.
+That matters when the constraints turn with the iterate, because projecting a pair onto new planes can take its positive curvature away.
+~Sqnm::step_constrained~ projects the stored points and gradients instead and measures again.
+Sommer-Jörgensen and Goedecker, /COMPASS: Double-ended saddle point search as a constrained optimization problem/, J. Chem. Phys. 160, 064110 (2024) ([[https://doi.org/10.1063/5.0186903][10.1063/5.0186903]]; @@rst::cite:`sommerjorgensenCompassDoubleendedSaddle2024`@@) add one more direction ~n~ to those planes, the gradient of the quantity the search holds.
+The minimum of the model across ~n~ is the step
+
+#+begin_example
+p = -H^-1 g + H^-1 n (n . H^-1 g) / (n . H^-1 n),
+#+end_example
+
+and ~H^-1 n~ is the direction that changes the quantity at the lowest energy.
+
+On a surface without constraints L-BFGS needs fewer evaluations; @@rst::doc:`../howto/sqnm`@@ gives numbers.
 
 * Session hooks: forget, watched, recognized
 

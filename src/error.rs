@@ -426,6 +426,12 @@ pub enum Error {
         /// What failed in GPMin.
         what: &'static str,
     },
+    /// SQNM refused its settings or its planes, or its step overflowed.
+    #[error("SQNM: {what}")]
+    Sqnm {
+        /// What was refused.
+        what: &'static str,
+    },
     /// Matrix-free Krylov / SLQ routine rejected its input or failed to certify.
     #[error("slq: {what}")]
     Slq {
