@@ -45,7 +45,7 @@ eindir-core = { version = "0.6.0", features = ["capi"] }
 dlpk = { version = "0.1.5", features = ["ndarray"] }
 ndarray = "0.17"
 libm = "0.2.16"
-rgsafemath-core = "0.10.1"
+rgsafemath-core = "0.11"
 thiserror = "2"
 rand = "0.9"
 rayon = { version = "1.10", optional = true }
