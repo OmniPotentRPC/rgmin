@@ -545,7 +545,18 @@ pub struct BandedLogDet {
     pub negative: usize,
     /// Positive eigenvalues of `A`.
     pub positive: usize,
-    /// Pivots of the dense remainder whose sign rounding does not resolve.
+    /// Eigenvalues of the pivot blocks of the dense remainder whose enclosure
+    /// contains zero.
+    ///
+    /// Zero here does not certify the counts. The enclosures cover the pivots
+    /// as computed and not the backward error of the two factorizations, so a
+    /// singular matrix can end in a tiny pivot of either sign. The counts are
+    /// those of a matrix within that error. Where an eigenvalue can lie that
+    /// close to zero, take [`LeadingElimination::schur`] and certify its
+    /// inertia with [`certify_shifted_ldlt_inertia`], with a perturbation
+    /// bound that covers the elimination.
+    ///
+    /// [`certify_shifted_ldlt_inertia`]: crate::newton::certify_shifted_ldlt_inertia
     pub ambiguous: usize,
     /// The factored Schur complement `S`. Its inverse is the block of `A⁻¹` on
     /// the rows that were not eliminated. `None` when every row was.
@@ -560,7 +571,9 @@ pub struct BandedLogDet {
 ///
 /// A column that couples to `r` later rows costs one square root, `r`
 /// divisions and `r (r + 1)` additions and multiplications. Use it to compare
-/// two envelopes, or the band with the `n³ / 3` of a dense factorization.
+/// two envelopes, or the band with the `n³ / 3` of a dense factorization. The
+/// envelope is not checked: a row that ends before its diagonal counts as one
+/// that couples to nothing in the band.
 #[must_use]
 pub fn elimination_flops(reach: &[usize], borders: usize, leading: usize) -> f64 {
     reach
@@ -568,7 +581,7 @@ pub fn elimination_flops(reach: &[usize], borders: usize, leading: usize) -> f64
         .take(leading)
         .enumerate()
         .map(|(row, &end)| {
-            let coupled = (end - row - 1 + borders) as f64;
+            let coupled = end.saturating_sub(row + 1) as f64 + borders as f64;
             1.0 + coupled + coupled * (coupled + 1.0)
         })
         .sum()
@@ -707,6 +720,37 @@ mod tests {
                 assert_eq!((det.negative, det.positive), (1, n - 1));
             }
         }
+    }
+
+    #[test]
+    fn the_counts_of_a_singular_ring_are_not_certified() {
+        // Diagonal 2 and couplings -1: the constant vector has eigenvalue 0,
+        // and the last pivot is what rounding leaves of it.
+        let n = 40_usize;
+        let entry = |i: usize, j: usize| match (i, j) {
+            (i, j) if i == j => 2.0,
+            (i, j) if j + 1 == n && i != 0 && i + 1 != j => 0.0,
+            _ => -1.0,
+        };
+        let elimination = fill(&chain(n - 1), 1, 32, entry)
+            .eliminate(n - 1)
+            .expect("the open chain is positive definite");
+        // The elimination is exact for A + E, and the Schur complement moves
+        // by v^T E v to first order, with v = (-H^-1 c, 1) the constant
+        // vector. The entries of E sum to at most 22 u n, see `hopping_bar`.
+        let bar = 22.0 * U * n as f64;
+        let schur = elimination.schur.clone();
+        assert!(schur.len() == 1 && schur[0].abs() <= bar, "{schur:?}");
+        let det = elimination.log_det(0).expect("a finite remainder");
+        assert_eq!(det.negative + det.positive + det.ambiguous, n);
+        let certified = crate::newton::certify_shifted_ldlt_inertia(&schur, 1, 2.0, bar);
+        assert!(
+            matches!(
+                certified,
+                Err(crate::newton::ShiftedLdlRefusal::UnresolvedInertia { unresolved: 1, .. })
+            ),
+            "{certified:?}"
+        );
     }
 
     #[test]
@@ -990,5 +1034,9 @@ mod tests {
         assert_eq!(elimination_flops(&chain(n), 0, n), 4.0 * (m - 1.0) + 1.0);
         // A border row adds one coupled row to every column.
         assert_eq!(elimination_flops(&chain(n), 1, 3), 3.0 * (1.0 + 2.0 + 6.0));
+        // Rows that end before their diagonal, as in no envelope: row 0 as if
+        // it ended at 1 and row 1 as if it ended at 2.
+        assert_eq!(elimination_flops(&[0, 1], 0, 2), 2.0);
+        assert_eq!(elimination_flops(&[0, 1], 1, 2), 2.0 * (1.0 + 1.0 + 2.0));
     }
 }
