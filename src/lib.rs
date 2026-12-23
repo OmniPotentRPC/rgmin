@@ -183,6 +183,9 @@ mod session;
 /// Lanczos, Gauss/Gauss-Radau Lanczos quadrature, and deflated SLQ log-determinant.
 pub mod slq;
 mod sphere_lbfgs;
+/// Stabilized quasi-Newton steps for noisy gradients, free or under
+/// linear constraints.
+pub mod sqnm;
 mod step;
 /// One outer iteration. rgsaddle calls this; the host owns the loop.
 pub mod stepper;
@@ -198,6 +201,7 @@ pub use aaa::{AaaParams, Barycentric, Pole, aaa, chebyshev_pade_poles};
 pub use accept::Accept;
 pub use adam::minimize_adam;
 pub use banded::{BandedError, BandedLogDet, BandedOptions, BandedSymmetric, LeadingElimination};
+pub use bb::bb1_length;
 pub use cell_filter::{CellCoordinates, CellFilter, CellFilterError, CellSample};
 pub use certificate::{
     AdjointFunctionalBar, CertificateError, KantorovichBall, LogDetChange, MorseGap,
@@ -363,6 +367,7 @@ pub use slq::{
     slq_logdet_deflated, slq_logdet_deflated_with_cv, slq_logdet_hutchpp, student_t_quantile,
     sym_eigh, tridiag_eigh,
 };
+pub use sqnm::{Sqnm, SqnmConfig, SqnmPlane, SqnmStep};
 pub use step::DEFAULT_ATOM_MAXMOVE;
 pub use stepper::Stepper;
 pub use trust::{RestrictedStep, TrustRegion};

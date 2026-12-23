@@ -206,7 +206,10 @@ impl Conjugacy {
         }
     }
 
-    /// β for this method. Degenerate denominators return 0.
+    /// β for this method. A denominator that is zero, lost in the rounding
+    /// of its own terms, or `eps` beside the numerator gives 0. Every test
+    /// compares products of one unit, so the unit of the gradient does not
+    /// change β.
     pub fn beta(&self, ctx: &ConjugacyContext<'_>) -> f64 {
         let g = ctx.current_gradient;
         let gold = ctx.previous_gradient;
@@ -218,17 +221,17 @@ impl Conjugacy {
             Self::PolakRibierePlus => Self::PolakRibiere.beta(ctx).max(0.0),
             Self::HestenesStiefel => {
                 let y = &g - &gold;
-                div(dot(g, y.view()), dot(y.view(), d))
+                div(dot(g, y.view()), resolved_dot(y.view(), d))
             }
             Self::DaiYuan => {
                 let y = &g - &gold;
-                div(dot(g, g), dot(y.view(), d))
+                div(dot(g, g), resolved_dot(y.view(), d))
             }
-            Self::ConjugateDescent => div(dot(g, g), -dot(d, gold)),
+            Self::ConjugateDescent => div(dot(g, g), -resolved_dot(d, gold)),
             Self::HagerZhang => {
                 let y = &g - &gold;
-                let y_d = dot(y.view(), d);
-                if y_d.abs() <= f64::EPSILON {
+                let y_d = resolved_dot(y.view(), d);
+                if y_d == 0.0 {
                     return 0.0;
                 }
                 let y_g = dot(g, y.view());
@@ -236,7 +239,7 @@ impl Conjugacy {
                 let d_g = dot(d, g);
                 hager_zhang_beta(y_g, y_d, yy, d_g)
             }
-            Self::LiuStorey => div(-dot_diff(g, g, gold), dot(d, gold)),
+            Self::LiuStorey => div(-dot_diff(g, g, gold), resolved_dot(d, gold)),
             Self::FrPr => {
                 let beta_pr = Self::PolakRibiere.beta(ctx);
                 let beta_fr = Self::FletcherReeves.beta(ctx);
@@ -285,17 +288,17 @@ impl Conjugacy {
             Self::PolakRibierePlus => Self::PolakRibiere.beta_metric(ctx, z, z_old).max(0.0),
             Self::HestenesStiefel => {
                 let y = &g - &gold;
-                div(zy, dot(y.view(), d))
+                div(zy, resolved_dot(y.view(), d))
             }
             Self::DaiYuan => {
                 let y = &g - &gold;
-                div(gz, dot(y.view(), d))
+                div(gz, resolved_dot(y.view(), d))
             }
-            Self::ConjugateDescent => div(gz, -dot(d, gold)),
+            Self::ConjugateDescent => div(gz, -resolved_dot(d, gold)),
             Self::HagerZhang => {
                 let y = &g - &gold;
-                let y_d = dot(y.view(), d);
-                if y_d.abs() <= f64::EPSILON {
+                let y_d = resolved_dot(y.view(), d);
+                if y_d == 0.0 {
                     return 0.0;
                 }
                 let yz = &z - &z_old;
@@ -303,7 +306,7 @@ impl Conjugacy {
                 let d_g = dot(d, g);
                 hager_zhang_beta(zy, y_d, yy, d_g)
             }
-            Self::LiuStorey => div(-zy, dot(d, gold)),
+            Self::LiuStorey => div(-zy, resolved_dot(d, gold)),
             Self::FrPr => {
                 let beta_pr = Self::PolakRibiere.beta_metric(ctx, z, z_old);
                 let beta_fr = Self::FletcherReeves.beta_metric(ctx, z, z_old);
@@ -335,15 +338,21 @@ fn dot_diff(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>, c: ArrayView1<'_, f6
     crate::vecops::dot(a, (&b - &c).view())
 }
 
-/// `num/den`, or 0 when `den` is negligible beside `num`.
+/// `u · v`, or 0 when the sum is within the rounding of its own terms,
+/// `|u · v| <= eps sum_i |u_i v_i|`.
 ///
-/// The test is `|den| <= eps (|num| + 1)`. The `+ 1` is an absolute
-/// floor, in the same units as `num`. A denominator smaller than `eps`
-/// is dropped even when `num` is zero, which keeps a vanishing inner
-/// product from returning a huge β. When `|num|` is large the `|num|`
-/// term dominates, so the test is relative and a genuine ratio is kept.
-/// β is already dimensionless, so the floor does not have to be scaled
-/// by a length unit.
+/// `y · d` and `g_old · d` add terms of both signs. A sum that small has
+/// no correct digit left, and a quotient over it would be noise.
+pub(crate) fn resolved_dot(u: ArrayView1<'_, f64>, v: ArrayView1<'_, f64>) -> f64 {
+    let sum = dot(u, v);
+    let terms: f64 = u.iter().zip(v.iter()).map(|(a, b)| (a * b).abs()).sum();
+    if sum.abs() <= f64::EPSILON * terms {
+        0.0
+    } else {
+        sum
+    }
+}
+
 /// Hager-Zhang equation 1.3. A non-finite product is a restart.
 fn hager_zhang_beta(numer: f64, y_d: f64, yy: f64, d_g: f64) -> f64 {
     if !(numer.is_finite() && y_d.is_finite() && yy.is_finite() && d_g.is_finite()) {
@@ -353,8 +362,14 @@ fn hager_zhang_beta(numer: f64, y_d: f64, yy: f64, d_g: f64) -> f64 {
     if beta.is_finite() { beta } else { 0.0 }
 }
 
+/// `num / den`, or 0 when `|den| <= eps |num|` or a value is not finite.
+///
+/// Both products have one unit, so the test has none. An absolute floor
+/// has: the square of a gradient of 1e-9 lies below any floor near `eps`,
+/// and with β = 0 a conjugate gradient run that close to a minimum
+/// continues as steepest descent.
 pub(crate) fn div(num: f64, den: f64) -> f64 {
-    if !num.is_finite() || !den.is_finite() || den.abs() <= f64::EPSILON * (num.abs() + 1.0) {
+    if !num.is_finite() || !den.is_finite() || den.abs() <= f64::EPSILON * num.abs() {
         0.0
     } else {
         num / den
