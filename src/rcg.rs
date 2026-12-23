@@ -838,8 +838,10 @@ where
     let y_g = manifold.inner(x_to, &y, g_to);
     let yy = manifold.inner(x_to, &y, &y);
     let d_g = manifold.inner(x_to, d_carried, g_to);
-    let scale = y_g.abs() + yy.abs() + d_g.abs() + 1.0;
-    let mut beta = if !y_d.is_finite() || y_d.abs() <= f64::EPSILON * scale {
+    // `|y_d| <= ||d|| ||y||`. A product at the rounding of that bound has no
+    // correct digit, in any unit of the gradient.
+    let bound = manifold.norm(x_to, d_carried) * manifold.norm(x_to, &y);
+    let mut beta = if !y_d.is_finite() || y_d.abs() <= f64::EPSILON * bound {
         0.0
     } else {
         y_g / y_d - 2.0 * yy * d_g / (y_d * y_d)
@@ -885,7 +887,7 @@ where
     let g2 = manifold.inner(x, rgrad, rgrad);
     let d2 = manifold.inner(x, dir, dir);
     let gd = manifold.inner(x, rgrad, dir);
-    let tol = f64::EPSILON * (g2.abs() + 1.0);
+    let tol = f64::EPSILON * g2.abs();
     (gd + g2).abs() <= tol && (d2 - g2).abs() <= tol
 }
 
