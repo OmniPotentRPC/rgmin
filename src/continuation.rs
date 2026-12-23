@@ -317,15 +317,22 @@ pub enum ContinuationError<E> {
 ///
 /// This is `(g(target) / g(theta))^(1/order)` with `g(Θ) = √(1 + 4Θ) - 1`, as
 /// derived in the [module documentation](self). A `theta` of zero returns
-/// infinity. The caller bounds the factor.
+/// infinity and an infinite one returns zero. The caller bounds the factor.
 ///
 /// ```
 /// // The corrector contracted as wanted: keep the step.
 /// assert_eq!(rgmin::continuation::contraction_step_factor(0.25, 0.25, 2), 1.0);
 /// ```
 pub fn contraction_step_factor(theta: f64, target: f64, order: u32) -> f64 {
-    // √(1 + 4Θ) - 1 without the cancellation at small Θ, over 4.
-    let g = |theta: f64| theta / ((1.0 + 4.0 * theta).sqrt() + 1.0);
+    // √(1 + 4Θ) - 1 without the cancellation at small Θ, over 4. The root is
+    // taken of 1/4 + Θ, which is finite for every finite Θ.
+    let g = |theta: f64| {
+        if theta == f64::INFINITY {
+            theta
+        } else {
+            theta / (2.0 * (0.25 + theta).sqrt() + 1.0)
+        }
+    };
     (g(target) / g(theta)).powf(1.0 / f64::from(order))
 }
 
@@ -425,14 +432,13 @@ pub fn continue_natural<B: NaturalBranch + ?Sized>(
                     proposed = match options.control {
                         StepControl::Stations => None,
                         StepControl::Contraction { .. } => {
-                            let factor = factor
-                                .unwrap_or(options.max_growth)
-                                .clamp(LARGEST_CUT, options.max_growth);
-                            // A step cut short by a station says nothing
-                            // against the length proposed before it.
-                            let next = length * factor;
+                            let factor = factor.unwrap_or(f64::INFINITY);
+                            let next = length * factor.clamp(LARGEST_CUT, options.max_growth);
+                            // A station cut this step short. The length
+                            // proposed before it stands, unless the measured
+                            // contraction asks for a shorter one.
                             Some(match proposed {
-                                Some(step) if on_station => next.max(step),
+                                Some(step) if on_station => next.max(step.min(length * factor)),
                                 _ => next,
                             })
                         }
@@ -784,6 +790,53 @@ mod tests {
         assert!((one - (2.0_f64.sqrt() - 1.0) / e).abs() < 1e-13);
     }
 
+    #[test]
+    fn a_corrector_that_blows_up_shortens_the_step_the_most() {
+        assert_eq!(contraction_step_factor(f64::INFINITY, 0.25, 2), 0.0);
+        assert_eq!(contraction_step_factor(0.0, 0.25, 2), f64::INFINITY);
+        let huge = contraction_step_factor(f64::MAX, 0.25, 1);
+        // g(Θ) = 2√Θ for a large Θ.
+        let expected = (2.0_f64.sqrt() - 1.0) / (2.0 * f64::MAX.sqrt());
+        assert!((huge / expected - 1.0).abs() < 1e-14, "{huge:e}");
+
+        struct BlowsUp(f64, Vec<f64>);
+        impl NaturalBranch for BlowsUp {
+            type Point = ();
+            type Error = &'static str;
+            fn advance(
+                &mut self,
+                (): &(),
+                leg: &Leg,
+            ) -> Result<Advance<(), Self::Error>, Self::Error> {
+                self.1.push(leg.to);
+                Ok(Advance::Shorten {
+                    cause: "no convergence",
+                    contraction: Some(self.0),
+                })
+            }
+        }
+        let options =
+            NaturalOptions::default()
+                .with_min_step(2e-3)
+                .with_control(StepControl::Contraction {
+                    order: 2,
+                    target: 0.25,
+                });
+        for theta in [f64::MAX, f64::INFINITY] {
+            let mut branch = BlowsUp(theta, Vec::new());
+            let refusal = continue_natural(&mut branch, (), 0.0, &[1.0], &options);
+            assert!(
+                matches!(refusal, Err(ContinuationError::Stalled { at: 0.0, .. })),
+                "{refusal:?}"
+            );
+            // Each step is a tenth of the one before it.
+            assert_eq!(branch.1.len(), 3);
+            for (k, to) in branch.1.iter().enumerate() {
+                assert!((to * 10.0_f64.powi(k as i32) - 1.0).abs() < 1e-14);
+            }
+        }
+    }
+
     /// `ln x = λ`. The contraction depends on the step length alone, so a
     /// step control has one fixed point along the whole branch.
     struct Exponential {
@@ -892,6 +945,47 @@ mod tests {
         path.expect("no corrector fails");
         let taken: Vec<f64> = legs.iter().map(|leg| leg.to).collect();
         assert_eq!(taken[..3], [1.0, 1.0625, 2.0625]);
+    }
+
+    #[test]
+    fn a_step_cut_by_a_station_still_reports_a_harder_branch() {
+        /// The error model of the module with a predictor of order 2, where
+        /// the length with the contraction 1/4 depends on the start of a leg.
+        struct Model(fn(f64) -> f64, Vec<f64>);
+        impl NaturalBranch for Model {
+            type Point = ();
+            type Error = &'static str;
+            fn advance(
+                &mut self,
+                (): &(),
+                leg: &Leg,
+            ) -> Result<Advance<(), Self::Error>, Self::Error> {
+                let length = leg.to - leg.from;
+                self.1.push(length);
+                let e = (2.0_f64.sqrt() - 1.0) * (length / (self.0)(leg.from)).powi(2);
+                Ok(Advance::Reached {
+                    point: (),
+                    contraction: Some(e * (2.0 + e) / 4.0),
+                })
+            }
+        }
+        let options = NaturalOptions::default()
+            .with_control(StepControl::Contraction {
+                order: 2,
+                target: 0.25,
+            })
+            .with_first_step(0.5);
+        let third = |wanted: fn(f64) -> f64| {
+            let mut branch = Model(wanted, Vec::new());
+            continue_natural(&mut branch, (), 0.0, &[0.5625, 2.0], &options)
+                .expect("no corrector fails");
+            assert_eq!(branch.1[..2], [0.5, 0.0625]);
+            branch.1[2]
+        };
+        // The leg of 1/16 confirms the length of 1/2, or corrects it to 3/32.
+        assert!((third(|_| 0.5) - 0.5).abs() < 1e-12);
+        let harder = third(|from| if from < 0.5 { 0.5 } else { 0.09375 });
+        assert!((harder - 0.09375).abs() < 1e-12, "{harder}");
     }
 
     #[test]
