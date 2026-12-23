@@ -5,7 +5,7 @@ Python
 
 The package under ``python/`` is the maturin binding. ASE is optional and imported when an optimizer is constructed.
 `Moving an ASE script <ase-migration.rst>`_ is the one-line import change and the differences from ASE.
-This package is not on PyPI. Build it from the repository root; it needs Rust 1.88 or newer:
+This package is not on PyPI. Build it from the repository root; it needs Rust 1.89 or newer:
 
 .. code:: bash
 
@@ -34,7 +34,7 @@ Nanobind wheel
 
 PyPI has this wheel as ``rgmin``: ``python -m pip install 'rgmin[ase]'`` installs it with ASE. :doc:`install` lists the platforms and interpreters that have wheels.
 
-The repository root builds the same wheel with scikit-build-core. CMake fetches Corrosion 0.6.1 from GitHub and compiles the ``capi`` static library. It needs a C++17 compiler, CMake 3.15 or newer, Ninja, and Rust 1.88 or newer.
+The repository root builds the same wheel with scikit-build-core. CMake fetches Corrosion 0.6.1 from GitHub and compiles the ``capi`` static library. It needs a C++17 compiler, CMake 3.15 or newer, Ninja, and Rust 1.89 or newer.
 
 From the repository root, ``python -m pip install '.[ase,test]'`` builds it with ASE and the test extras. Both wheels install a package named ``rgmin``, so an environment holds one of them.
 
