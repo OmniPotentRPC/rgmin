@@ -10,17 +10,19 @@
 //! SIAM J. Sci. Stat. Comput. 4 (1983), <https://doi.org/10.1137/0904038>,
 //! including the hard case and both signs of its null-space component.
 //!
-//! `symmetric_eigh` uses cyclic Jacobi at every order. On the graded family
-//! in `examples/graded_cutoff.rs`, a release run of
+//! `symmetric_eigh` uses cyclic Jacobi at every order, because it keeps the
+//! relative accuracy of a small eigenvalue. On the graded family in
+//! `examples/graded_cutoff.rs`, a release run of
 //! `cargo +1.89.0 run --locked --release --example graded_cutoff` piped to
 //! `python3 examples/graded_reference.py` keeps the Jacobi error of the
 //! smallest eigenvalue at `1.5224245e-16` or smaller through order 60.
 //! Householder tridiagonalization from the same run is `2.8474693e-8`
 //! relative at order 3 and has lost that eigenvalue by order 6. The
 //! reference precision is at least 256 bits and is the `prec` column of
-//! that run. The timings do not make tridiagonalization the better choice
-//! inside those orders, so the measured range has no crossover.
-//! [`symmetric_tridiagonalized`] remains available.
+//! that run. [`symmetric_tridiagonalized`] is the faster solve from order 6
+//! on: without the bounds it takes half the time of Jacobi at order 30 and a
+//! quarter at order 160. It serves where an error relative to the largest
+//! eigenvalue is small enough.
 
 use rgsafemath_core::{
     Sum2, blue_norm2, dot2_seq, gamma, gemm_exact_residual, ldexp_f64, safe_givens,
@@ -132,7 +134,7 @@ pub struct TrustStep {
 /// [`SmallEigenError::Shape`] when the slice length is not the square of the order,
 /// [`SmallEigenError::SweepLimit`] when the sweep budget runs out.
 pub fn jacobi_symmetric(a: &[f64], n: usize) -> Result<SymmetricEig, SmallEigenError> {
-    jacobi_symmetric_limited(a, n, sweep_budget(n))
+    jacobi_symmetric_limited(a, n, SWEEP_BUDGET)
 }
 
 /// [`jacobi_symmetric`] with an explicit sweep budget.
@@ -150,11 +152,31 @@ pub fn jacobi_symmetric_limited(
     max_sweeps: usize,
 ) -> Result<SymmetricEig, SmallEigenError> {
     let sym = load_symmetric(a, n)?;
-    if n <= 1 {
-        return Ok(exact_order(sym.first().copied().unwrap_or(0.0), n));
-    }
-    let shift = jacobi_scale_exponent(&sym);
-    let mut work = scale_slice(&sym, -shift);
+    let (values, vectors) = jacobi_pairs(&sym, n, max_sweeps)?;
+    with_bounds(&sym, values, vectors, n)
+}
+
+/// The pairs of [`jacobi_symmetric`] without their bounds, for the solvers of
+/// this crate.
+///
+/// The two bounds cost more than the rotations up to order 60. A matrix with
+/// an entry that is not finite, and one that needs more than the sweep budget,
+/// has NaN in every value and vector, so the caller's test for a finite
+/// spectrum refuses it.
+pub(crate) fn jacobi_spectrum(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
+    load_symmetric(a, n)
+        .and_then(|sym| jacobi_pairs(&sym, n, SWEEP_BUDGET))
+        .unwrap_or_else(|_| (vec![f64::NAN; n], vec![f64::NAN; n * n]))
+}
+
+/// Ascending eigenvalues and row-major eigenvectors of `sym` by cyclic Jacobi.
+fn jacobi_pairs(
+    sym: &[f64],
+    n: usize,
+    max_sweeps: usize,
+) -> Result<(Vec<f64>, Vec<f64>), SmallEigenError> {
+    let shift = jacobi_scale_exponent(sym);
+    let mut work = scale_slice(sym, -shift);
     let mut vectors = identity(n);
     let tolerance = relative_tolerance(n);
     if !relatively_converged(&work, n, tolerance) {
@@ -174,8 +196,7 @@ pub fn jacobi_symmetric_limited(
     {
         return Err(SmallEigenError::NotFinite);
     }
-    let (values, vectors) = sort_dense(&diag, &vectors, n);
-    with_bounds(&sym, values, vectors, n)
+    Ok(sort_dense(&diag, &vectors, n))
 }
 
 /// Eigenvalues and eigenvectors by Householder tridiagonalization and implicit QL.
@@ -186,10 +207,24 @@ pub fn jacobi_symmetric_limited(
 /// [`SmallEigenError::NotConverged`].
 pub fn symmetric_tridiagonalized(a: &[f64], n: usize) -> Result<SymmetricEig, SmallEigenError> {
     let sym = load_symmetric(a, n)?;
+    let (values, vectors) = tridiagonalized_pairs(&sym, n)?;
+    with_bounds(&sym, values, vectors, n)
+}
+
+/// The pairs of [`symmetric_tridiagonalized`] without their bounds.
+pub(crate) fn tridiagonalized_spectrum(
+    a: &[f64],
+    n: usize,
+) -> Result<(Vec<f64>, Vec<f64>), SmallEigenError> {
+    let sym = load_symmetric(a, n)?;
+    tridiagonalized_pairs(&sym, n)
+}
+
+fn tridiagonalized_pairs(sym: &[f64], n: usize) -> Result<(Vec<f64>, Vec<f64>), SmallEigenError> {
     if n <= 1 {
-        return Ok(exact_order(sym.first().copied().unwrap_or(0.0), n));
+        return Ok((sym.to_vec(), identity(n)));
     }
-    let (diag, off, q) = householder_tridiagonal(&sym, n);
+    let (diag, off, q) = householder_tridiagonal(sym, n);
     let tri = implicit_ql(&diag, &off[1..n], TridiagVectors::All)?;
     let tri_vectors = tri.vectors.ok_or(SmallEigenError::NotConverged)?;
     let mut vectors = vec![0.0; n * n];
@@ -205,7 +240,7 @@ pub fn symmetric_tridiagonalized(a: &[f64], n: usize) -> Result<SymmetricEig, Sm
     if vectors.iter().any(|value| !value.is_finite()) {
         return Err(SmallEigenError::NotFinite);
     }
-    with_bounds(&sym, tri.values, vectors, n)
+    Ok((tri.values, vectors))
 }
 
 /// Eigenvalues and eigenvectors of a symmetric matrix.
@@ -337,24 +372,6 @@ fn load_symmetric(a: &[f64], n: usize) -> Result<Vec<f64>, SmallEigenError> {
     Ok(sym)
 }
 
-fn exact_order(value: f64, n: usize) -> SymmetricEig {
-    if n == 0 {
-        SymmetricEig {
-            values: Vec::new(),
-            vectors: Vec::new(),
-            residual_bound: 0.0,
-            orthogonality_bound: 0.0,
-        }
-    } else {
-        SymmetricEig {
-            values: vec![value],
-            vectors: vec![1.0],
-            residual_bound: 0.0,
-            orthogonality_bound: 0.0,
-        }
-    }
-}
-
 fn identity(n: usize) -> Vec<f64> {
     let mut vectors = vec![0.0; n * n];
     for i in 0..n {
@@ -363,16 +380,10 @@ fn identity(n: usize) -> Vec<f64> {
     vectors
 }
 
-/// Sweep budget. The constant term is the cyclic Jacobi limit already used
-/// for small Hessians. The quadratic term is the limit used for a fixed-order
-/// factor of the same family.
-fn sweep_budget(n: usize) -> usize {
-    const CYCLIC_SWEEPS: usize = 64;
-    const SWEEPS_PER_PAIR: usize = 8;
-    n.saturating_mul(n)
-        .saturating_mul(SWEEPS_PER_PAIR)
-        .max(CYCLIC_SWEEPS)
-}
+/// Sweeps of [`jacobi_symmetric`]. Cyclic Jacobi converges quadratically once
+/// the couplings are small, so the number of sweeps grows only slowly with the
+/// order.
+const SWEEP_BUDGET: usize = 64;
 
 fn relative_tolerance(n: usize) -> f64 {
     let factor = gamma(n.saturating_mul(n).max(1));
@@ -598,11 +609,8 @@ fn implicit_ql(
     pack_tridiagonal(&d, columns, m)
 }
 
-/// Iteration budget of the symmetric tridiagonal QL already used for Lanczos weights.
-fn ql_iteration_budget() -> usize {
-    const QL_ITERATIONS: usize = 60;
-    QL_ITERATIONS
-}
+/// Iterations of the implicit QL for one eigenvalue.
+const QL_ITERATIONS: usize = 60;
 
 fn ql_sweeps(
     d: &mut [f64],
@@ -613,7 +621,6 @@ fn ql_sweeps(
     if m <= 1 {
         return Ok(());
     }
-    let max_iter = ql_iteration_budget();
     for l in 0..m {
         let mut iter = 0usize;
         loop {
@@ -621,7 +628,7 @@ fn ql_sweeps(
             if mm == l {
                 break;
             }
-            if iter >= max_iter {
+            if iter >= QL_ITERATIONS {
                 return Err(SmallEigenError::NotConverged);
             }
             iter += 1;
@@ -1343,6 +1350,24 @@ mod tests {
             }
         }
         assert!(departed > 600, "{departed} of 640 differ from orthogonal");
+    }
+
+    #[test]
+    fn the_solves_inside_the_crate_return_the_pairs_of_the_public_ones() {
+        let mut rng = StdRng::seed_from_u64(7);
+        for n in [0usize, 1, 2, 5, 12] {
+            let a = random_symmetric(&mut rng, n);
+            let eig = jacobi_symmetric(&a, n).unwrap();
+            assert_eq!(jacobi_spectrum(&a, n), (eig.values, eig.vectors));
+            let eig = symmetric_tridiagonalized(&a, n).unwrap();
+            assert_eq!(
+                tridiagonalized_spectrum(&a, n).unwrap(),
+                (eig.values, eig.vectors)
+            );
+        }
+        let (values, vectors) = jacobi_spectrum(&[1.0, f64::INFINITY, f64::INFINITY, 1.0], 2);
+        assert!(values.len() == 2 && values.iter().all(|value| value.is_nan()));
+        assert!(vectors.len() == 4 && vectors.iter().all(|value| value.is_nan()));
     }
 
     #[test]

@@ -746,36 +746,17 @@ fn norm1(m: usize, a: &[f64]) -> f64 {
         .fold(0.0, f64::max)
 }
 
-/// Eigenvalues and column-major eigenvectors of a symmetric `p x p` matrix.
-///
-/// `a` is column-major. The solve is [`crate::jacobi_symmetric`], which
-/// reads a row-major symmetric part. A sweep limit is not replaced by a
-/// partial spectrum.
+/// Ascending eigenvalues and column-major eigenvectors of a symmetric `p x p`
+/// matrix, or NaN in every place when it has no finite spectrum.
 fn sym_eig(p: usize, a: &[f64]) -> (Vec<f64>, Vec<f64>) {
-    let mut row_major = vec![0.0; p.saturating_mul(p)];
-    if a.len() == row_major.len() {
-        for col in 0..p {
-            for row in 0..p {
-                row_major[row * p + col] = a[row + p * col];
-            }
+    let (values, rows) = crate::small_eigen::jacobi_spectrum(a, p);
+    let mut columns = vec![0.0; p * p];
+    for col in 0..p {
+        for row in 0..p {
+            columns[row + p * col] = rows[row * p + col];
         }
     }
-    match crate::jacobi_symmetric(&row_major, p) {
-        Ok(eig) => {
-            let mut columns = vec![0.0; p * p];
-            for col in 0..p {
-                for row in 0..p {
-                    columns[row + p * col] = eig.vectors[row * p + col];
-                }
-            }
-            (eig.values, columns)
-        }
-        Err(crate::SmallEigenError::NotFinite) => (vec![f64::NAN; p], vec![f64::NAN; p * p]),
-        Err(crate::SmallEigenError::SweepLimit { .. }) => {
-            panic!("Jacobi reached the sweep limit")
-        }
-        Err(_) => panic!("Jacobi matrix shape does not match its order"),
-    }
+    (values, columns)
 }
 
 /// `Q diag(d) Q^T`, exactly symmetric.

@@ -2176,33 +2176,19 @@ fn normalize(mut v: Array1<f64>) -> Array1<f64> {
     v
 }
 
+/// Ascending eigenvalues and column eigenvectors of a small symmetric matrix,
+/// or NaN in every place when it has no finite spectrum. `a` becomes the
+/// diagonal matrix of the values.
 fn jacobi_eigen(a: &mut [Vec<f64>]) -> (Vec<f64>, Vec<Vec<f64>>) {
     let n = a.len();
-    let mut flat = Vec::with_capacity(n.saturating_mul(n));
-    for row in a.iter() {
-        flat.extend_from_slice(row);
+    let flat: Vec<f64> = a.iter().flatten().copied().collect();
+    let (values, vectors) = crate::small_eigen::jacobi_spectrum(&flat, n);
+    for (i, row) in a.iter_mut().enumerate() {
+        row.fill(0.0);
+        row[i] = values[i];
     }
-    match crate::jacobi_symmetric(&flat, n) {
-        Ok(eig) => {
-            for (i, row) in a.iter_mut().enumerate() {
-                for (j, entry) in row.iter_mut().enumerate() {
-                    *entry = if i == j { eig.values[i] } else { 0.0 };
-                }
-            }
-            let mut vectors = vec![vec![0.0; n]; n];
-            for row in 0..n {
-                for col in 0..n {
-                    vectors[row][col] = eig.vectors[row * n + col];
-                }
-            }
-            (eig.values, vectors)
-        }
-        Err(crate::SmallEigenError::NotFinite) => (vec![f64::NAN; n], vec![vec![f64::NAN; n]; n]),
-        Err(crate::SmallEigenError::SweepLimit { .. }) => {
-            panic!("Jacobi reached the sweep limit")
-        }
-        Err(_) => panic!("Jacobi matrix shape does not match its order"),
-    }
+    let vectors = (0..n).map(|row| vectors[row * n..(row + 1) * n].to_vec());
+    (values, vectors.collect())
 }
 
 #[cfg(test)]

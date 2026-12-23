@@ -293,11 +293,8 @@ pub fn sym_eigh(a: &[f64], m: usize) -> Result<TridiagEigh> {
         });
     }
 
-    match crate::symmetric_tridiagonalized(a, m) {
-        Ok(eig) => Ok(TridiagEigh {
-            values: eig.values,
-            vectors: eig.vectors,
-        }),
+    match crate::small_eigen::tridiagonalized_spectrum(a, m) {
+        Ok((values, vectors)) => Ok(TridiagEigh { values, vectors }),
         Err(crate::SmallEigenError::NotConverged) => {
             Err(slq_err("tridiagonal QL did not converge"))
         }

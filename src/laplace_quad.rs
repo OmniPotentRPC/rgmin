@@ -818,14 +818,11 @@ pub fn bridge_sampling_log_z(
 /// Eigenvalues and row-major eigenvectors of a small symmetric Hessian.
 /// Column `j` belongs to eigenvalue `j`.
 fn jacobi_eigh(a: &[f64], d: usize) -> Result<(Vec<f64>, Vec<f64>), LaplaceQuadError> {
-    match crate::jacobi_symmetric(a, d) {
-        Ok(eig) => Ok((eig.values, eig.vectors)),
-        Err(crate::SmallEigenError::NotFinite) => Err(LaplaceQuadError::NonFiniteTarget),
-        Err(crate::SmallEigenError::SweepLimit { .. }) => Err(LaplaceQuadError::InvalidBounds(
-            "Jacobi reached the sweep limit",
-        )),
-        Err(_) => Err(LaplaceQuadError::InvalidBounds("hessian length")),
+    let (values, vectors) = crate::small_eigen::jacobi_spectrum(a, d);
+    if values.iter().any(|value| value.is_nan()) {
+        return Err(LaplaceQuadError::NonFiniteTarget);
     }
+    Ok((values, vectors))
 }
 
 fn in_box(x: &[f64], lower: &[f64], upper: &[f64]) -> bool {
