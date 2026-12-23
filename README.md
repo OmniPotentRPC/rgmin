@@ -134,7 +134,7 @@ python -m pip install "rgmin[ase]"
 
 There are wheels for Linux (`manylinux_2_28`) on x86_64 and aarch64, macOS 14 or newer on arm64 and x86_64, and Windows on x86_64.
 CPython 3.10 and 3.11 each have a wheel, one abi3 wheel serves 3.12 and newer, and the free-threaded 3.14t and 3.15t each have a wheel.
-Anywhere else pip builds the sdist, which needs Rust 1.88 or newer, CMake 3.15 or newer and a C++17 compiler.
+Anywhere else pip builds the sdist, which needs Rust 1.89 or newer, CMake 3.15 or newer and a C++17 compiler.
 The maturin ASE drop-in under `python/` (`rgmin.optimize`) is not on PyPI and builds from a checkout, as the install guide above shows.
 
 ## LAMMPS

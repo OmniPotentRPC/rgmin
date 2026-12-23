@@ -3,7 +3,7 @@
 Install rgmin
 -------------
 
-rgmin 1.7.0 is a Rust crate with a C ABI.
+rgmin 1.8.0 is a Rust crate with a C ABI.
 It needs Rust 1.89 or newer, the ``rust-version`` in ``Cargo.toml``.
 This page covers the crate, the C library from cargo-c or Meson, the two Python packages and the LAMMPS plugin.
 
@@ -149,7 +149,7 @@ For C and C++ with Meson
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
 The repository is also a Meson project.
-It needs Meson 1.3 or newer, Ninja, a C and a C++ compiler, Python 3, and Cargo with Rust 1.88 or newer.
+It needs Meson 1.3 or newer, Ninja, a C and a C++ compiler, Python 3, and Cargo with Rust 1.89 or newer.
 Meson runs Cargo to build ``librgmin`` and declares ``rgmin_dep``: the include directory, the static library, the system libraries it needs, and the define ``USE_RGMIN``.
 
 To use rgmin as a subproject, add ``subprojects/rgmin.wrap`` to your project:
@@ -209,7 +209,7 @@ CPython 3.10 and 3.11 each have a wheel, one abi3 wheel serves 3.12 and newer, a
 On any other platform or interpreter, pip builds the sdist, which has the requirements of a checkout below, the Corrosion download included.
 
 The repository root builds the same package with scikit-build-core.
-It needs a C++17 compiler, CMake 3.15 or newer, and Rust 1.88 or newer.
+It needs a C++17 compiler, CMake 3.15 or newer, and Rust 1.89 or newer.
 CMake downloads Corrosion from GitHub while it configures.
 From the checkout:
 
@@ -219,7 +219,7 @@ From the checkout:
 
 ``python/`` builds the PyO3 module with maturin.
 It is not on PyPI.
-It adds ``rgmin.optimize``, the ASE drop-in of :doc:`ase-migration`, and needs Rust 1.88 or newer:
+It adds ``rgmin.optimize``, the ASE drop-in of :doc:`ase-migration`, and needs Rust 1.89 or newer:
 
 .. code:: bash
 

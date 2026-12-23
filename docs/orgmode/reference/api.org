@@ -35,6 +35,12 @@ The types a host works with:
 | ~kantorovich_ball~ / ~KantorovichBall~ | Newton--Kantorovich existence ball from supplied majorants (Kantorovich and Akilov 1982; Gragg and Tapia 1974). |
 | ~adjoint_functional_bar~ / ~AdjointFunctionalBar~ | Dual-weighted residual functional bound and remainder (Becker and Rannacher 2001). |
 | ~certify_morse_gap~ / ~MorseGap~ | Self-adjoint spectral gap certified by Weyl's inequality (Weyl 1912). |
+| ~log_det_change~ / ~LogDetChange~ | Bound on the change of a log-determinant under a symmetric perturbation (Simon 1977). |
+| ~block_inverse_bounds~ / ~partitioned_inverse_bounds~ | Norm bounds on the blocks of an inverse from norms of the matrix (Robert 1969). |
+| ~chord_newton~ / ~ChordProblem~ / ~ChordOptions~ | Newton corrections with one factored Jacobian per level (Kelley 1995). |
+| ~continue_natural~ / ~NaturalBranch~ / ~NaturalOptions~ | A solution branch over given parameter values (Deuflhard 2011). |
+| ~BandedSymmetric~ / ~BandedLogDet~ | Log-determinant and inertia of a banded matrix with a dense border (Haynsworth 1968). |
+| ~BunchKaufman~ | Factor, solves, inverse, log-determinant and inertia of a dense symmetric matrix (Bunch and Kaufman 1977). |
 
 ~newton-cg~ and ~newton-pcg~ are ~Method::from_name~ tokens. The
 session counts ~gradient_calls~ and ~hvp_calls~ separately. A
@@ -57,6 +63,23 @@ constant of the projected self-adjoint operator and subtracts that
 perturbation plus ~eigensolver_roundoff~ from ~computed_gap~ by Weyl's
 inequality ([[https://doi.org/10.1007/BF01456804][10.1007/BF01456804]])
 @@rst::cite:`weylAsymptotischeVerteilungsgesetzEigenwerte1912`@@.
+
+~log_det_change~ bounds ~log|det(A + E)| - log|det A|~ from tables of
+block norms: the first-order term ~tr(A^{-1} E)~ by nuclear norms and
+the rest by a Frobenius norm that has to stay below one
+([[https://doi.org/10.1016/0001-8708(77)90057-3][10.1016/0001-8708(77)90057-3]])
+@@rst::cite:`simonNotesInfiniteDeterminants1977`@@. The same condition
+keeps the inertia. ~block_inverse_bounds~ supplies the norms of the
+inverse for a matrix whose diagonal blocks outweigh its couplings
+([[https://doi.org/10.1016/0024-3795(69)90029-9][10.1016/0024-3795(69)90029-9]])
+@@rst::cite:`robertBlocsHmatricesConvergence1969`@@, and
+~partitioned_inverse_bounds~ adds a block that was eliminated to a
+dense Schur complement.
+
+~chord_newton~, ~continue_natural~ and ~BandedSymmetric~ are called
+directly. They are no ~Method~ of the ~Solver~, and the C ABI does not
+carry them. @@rst::doc:`explanation/branches <../explanation/branches>`@@
+states where each of them applies.
 
 The generated Sphinx pages under ~crates/rgmin/~ (when the docs
 environment is built with ~sphinxcontrib-rust~) are the same

@@ -45,6 +45,8 @@ Types built this way
     +-------------------------------------------------------------------------------------------+----------------------------------------------------------------+
     | ``ScgParams``, ``ScgOptions``, ``HighsOptions``, ``HighsStep``                            | ``default()``                                                  |
     +-------------------------------------------------------------------------------------------+----------------------------------------------------------------+
+    | ``ChordOptions``, ``NaturalOptions``, ``BandedOptions``                                   | ``default()``                                                  |
+    +-------------------------------------------------------------------------------------------+----------------------------------------------------------------+
     | ``ExpParams``, ``LindhParams``, ``FfParams``                                              | ``default()``                                                  |
     +-------------------------------------------------------------------------------------------+----------------------------------------------------------------+
     | ``EonCg``                                                                                 | ``EonCg::default()``                                           |
@@ -75,7 +77,9 @@ Results (``LowestMode``, ``Eigenpair``, ``Eigenpairs``, ``RestrictedStep``,
 ``AdjointFunctionalBar``, ``MorseGap``, ``TridiagEigh``,
 ``QuadratureEstimate``, ``PcgResult``, ``DeflatedPair``,
 ``ExtremePairsReport``, ``SlqLogDetReport``, ``GaussLegendre``,
-``LobattoShapes``, ``MagnusStep``, ``Exponential``) are non-exhaustive too.
+``LobattoShapes``, ``MagnusStep``, ``Exponential``, ``LogDetChange``,
+``ChordSolution``, ``ChordStep``, ``NaturalPath``, ``NaturalStep``, ``Leg``,
+``LeadingElimination``, ``BandedLogDet``) are non-exhaustive too.
 Read their fields; a destructuring pattern needs ``..``.
 
 Methods and step rules
