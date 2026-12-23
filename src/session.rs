@@ -65,7 +65,7 @@ use crate::quickmin::{
     quickmin_session_step,
 };
 use crate::report::{Report, Status, StopReason};
-use crate::rigid::{RigidMode, RigidWorkspace, project_out_rot_trans};
+use crate::rigid::{RigidMode, RigidRequest, RigidWorkspace, project_out_rigid};
 use crate::stationary::{PathSettings, SolverIdentity, StationaryError, StationaryPoint};
 use crate::step::{
     Taken, apply_caps, cap_alpha, cap_displacement_atom, clip_owned, l2, max_atom_displacement,
@@ -993,14 +993,6 @@ struct PsoState {
     gbest_position: Array1<f64>,
     gbest_value: f64,
     rng: StdRng,
-}
-
-/// Projects the rigid modes out of `dir` at `x`. True when more than
-/// rounding left the direction.
-fn strip_rigid(dir: &mut Array1<f64>, x: &Array1<f64>) -> bool {
-    let before = dir.clone();
-    project_out_rot_trans(dir, x.view());
-    l2(&(&before - &*dir)) > 1e-12 * l2(&before)
 }
 
 fn max_atom_norm_stable(g: ArrayView1<f64>) -> f64 {
@@ -2627,6 +2619,43 @@ impl Solver {
         !self.chart_weighted() && (self.mass_metric || self.masses.is_some())
     }
 
+    /// The rigid motions this session removes at `pos`.
+    fn rigid_request<'a>(&'a self, pos: &'a [f64]) -> RigidRequest<'a> {
+        RigidRequest {
+            pos,
+            masses: self.masses.as_ref().and_then(|m| m.as_slice()),
+            mass_weighted_coords: self.chart_weighted(),
+            mass_metric: self.force_metric(),
+            mode: self.removal_mode(),
+            pbc: self.pbc,
+            frozen: self.frozen.as_deref(),
+            broken_translation: self.broken_translation,
+            broken_rotation: self.broken_rotation,
+        }
+    }
+
+    /// With [`Self::set_project_rigid`] the rigid motions leave the
+    /// displacement `dir` at `x`, except those that the mask, the axes or
+    /// the mode keep: a translation of a slab moves its frozen atoms.
+    fn remove_rigid(&self, dir: &mut Array1<f64>, x: &Array1<f64>) {
+        if let (true, Some(pos)) = (self.project_rigid, x.as_slice()) {
+            // A refused mass table leaves `dir` unchanged. Unit mass is not a
+            // fallback.
+            let _ = project_out_rigid(dir, &self.rigid_request(pos));
+        }
+    }
+
+    /// [`Self::remove_rigid`]. True when more than rounding left the
+    /// direction.
+    fn strip_rigid(&self, dir: &mut Array1<f64>, x: &Array1<f64>) -> bool {
+        if !self.project_rigid {
+            return false;
+        }
+        let before = dir.clone();
+        self.remove_rigid(dir, x);
+        l2(&(&before - &*dir)) > 1e-12 * l2(&before)
+    }
+
     fn anchor_and_project_into(&self, ws: &mut RigidWorkspace, x: &[f64], v: &mut [f64]) {
         let mode = self.removal_mode();
         if mode == RigidMode::Off || v.len() != x.len() {
@@ -4196,7 +4225,10 @@ impl Solver {
                 rmax,
                 atom_cap: self.atom_maxmove,
                 euclid_cap: self.control.maxmove_cap(),
-                project_rigid,
+                rigid: pos
+                    .as_slice()
+                    .filter(|_| project_rigid)
+                    .map(|at| self.rigid_request(at)),
                 precondition,
                 seed: self.steps as u64,
                 manifold: (!self.manifold.is_flat()).then(|| self.manifold.clone()),
@@ -4324,6 +4356,17 @@ impl Solver {
         on
     }
 
+    /// Two-loop direction of the stored pairs. `restart` drops them first.
+    fn two_loop_direction(&mut self, grad: ArrayView1<f64>, restart: bool) -> Array1<f64> {
+        let Inner::Lbfgs(solver) = &mut self.inner else {
+            unreachable!("use_lbfgs_burdakov requires L-BFGS")
+        };
+        if restart {
+            solver.forget();
+        }
+        solver.direction(grad)
+    }
+
     /// One step under [`Self::set_lbfgs_trust_radius`]. One oracle call.
     fn lbfgs_burdakov_step<O>(
         &mut self,
@@ -4335,17 +4378,12 @@ impl Solver {
     where
         O: DifferentiableObjective<f64> + ?Sized,
     {
-        let rigid = self.project_rigid;
-        let Inner::Lbfgs(solver) = &mut self.inner else {
-            unreachable!("use_lbfgs_burdakov requires L-BFGS")
-        };
-        let mut dir = solver.direction(grad.view());
-        let mut projected = rigid && strip_rigid(&mut dir, x);
+        let mut dir = self.two_loop_direction(grad.view(), false);
+        let mut projected = self.strip_rigid(&mut dir, x);
         let mut gd = grad.dot2(&dir);
         if !gd.is_finite() || gd >= 0.0 {
-            solver.forget();
-            dir = solver.direction(grad.view());
-            projected = rigid && strip_rigid(&mut dir, x);
+            dir = self.two_loop_direction(grad.view(), true);
+            projected = self.strip_rigid(&mut dir, x);
             gd = grad.dot2(&dir);
         }
         if !gd.is_finite() {
@@ -4433,9 +4471,7 @@ impl Solver {
         if !self.project_rigid && matches!(self.manifold, ManifoldKind::Euclidean) {
             return direction;
         }
-        if self.project_rigid {
-            project_out_rot_trans(&mut direction, x.view());
-        }
+        self.remove_rigid(&mut direction, x);
         self.project_vec(x, &direction)
     }
 
@@ -7416,9 +7452,7 @@ impl Solver {
             self.control.maxmove_cap(),
         );
         let mut dir = sr_trust_direction(&model, grad, radius);
-        if self.project_rigid {
-            project_out_rot_trans(&mut dir, x.view());
-        }
+        self.remove_rigid(&mut dir, x);
         dir = self.project_vec(x, &dir);
         let mut trial = &*x + &dir;
         self.clip_trial(x, &mut trial);
