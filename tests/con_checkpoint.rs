@@ -279,6 +279,53 @@ fn two_masses_for_one_symbol_are_refused() {
 }
 
 #[test]
+fn a_report_without_a_cell_round_trips() {
+    let path = scratch("no-cell");
+    write_checkpoint(
+        &path,
+        &host_report(),
+        &symbols(),
+        &masses(),
+        [[0.0; 3]; 3],
+        &fixed(),
+        HEADER,
+    )
+    .unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("NaN"), "{text}");
+    let (got, energy) = read_checkpoint(&path).unwrap();
+    assert_bits(got.as_slice().unwrap(), coords().as_slice().unwrap());
+    assert_eq!(energy.unwrap().to_bits(), host_report().value.to_bits());
+}
+
+#[test]
+fn a_cell_with_a_zero_or_non_finite_edge_is_refused_without_touching_the_destination() {
+    let mut slab = cell();
+    slab[2] = [0.0; 3];
+    let mut infinite = cell();
+    infinite[0][0] = f64::INFINITY;
+    let mut undefined = cell();
+    undefined[1][1] = f64::NAN;
+    let cells = [slab, infinite, undefined];
+    for (index, cell) in cells.into_iter().enumerate() {
+        let path = scratch(&format!("cell-{index}"));
+        std::fs::write(&path, b"keep me").unwrap();
+        let err = write_checkpoint(
+            &path,
+            &host_report(),
+            &symbols(),
+            &masses(),
+            cell,
+            &fixed(),
+            HEADER,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("cell"), "{err}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"keep me");
+    }
+}
+
+#[test]
 fn multiline_headers_are_refused_without_touching_the_destination() {
     for (index, header) in ["two\nlines", "two\rlines"].into_iter().enumerate() {
         let path = scratch(&format!("header-{index}"));

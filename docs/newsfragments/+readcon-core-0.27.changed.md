@@ -1,0 +1,1 @@
+The `readcon` feature uses `readcon-core` 0.27.2, and `read_checkpoint` also reads CON 4 files. `write_checkpoint` keeps writing CON 3.1 with the same bytes as before, so a host with an older reader still opens the file. `readcon-core` builds zlib-ng from source, which needs CMake and a C compiler outside Windows.

@@ -1,0 +1,1 @@
+`write_checkpoint` takes three zero lattice vectors as no cell and writes a zero box, and `read_checkpoint` reads that file. A cell with a zero or non-finite edge beside a nonzero one is refused before the file is touched. Both used to give a file with NaN angles that `read_checkpoint` refused.
