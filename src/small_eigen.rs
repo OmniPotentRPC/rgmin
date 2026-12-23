@@ -14,7 +14,13 @@
 //! tridiagonalization takes over is recorded with the graded-matrix
 //! comparison.
 
+use rgsafemath_core::{
+    Sum2, blue_norm2, dot2_seq, gamma, ldexp_f64, safe_givens, sym_gev_exact_residual,
+    unit_roundoff,
+};
 use thiserror::Error;
+
+use crate::vecops::{Acc, sum_iter};
 
 /// Failure of a small symmetric eigensolve or of the secular trust step.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -89,6 +95,9 @@ pub struct TridiagonalEig {
 /// `shift` is `λ`. In the hard case `other` is the second boundary step,
 /// the opposite sign of the component in the leftmost invariant subspace.
 /// Both steps meet the radius and the same shifted equation.
+///
+/// A kernel of dimension greater than one has a sphere of boundary steps.
+/// The two steps returned use the first eigenvector of that cluster.
 #[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct TrustStep {
@@ -112,8 +121,7 @@ pub struct TrustStep {
 /// [`SmallEigenError::Shape`] when the slice length is not the square of the order,
 /// [`SmallEigenError::SweepLimit`] when the sweep budget runs out.
 pub fn jacobi_symmetric(a: &[f64], n: usize) -> Result<SymmetricEig, SmallEigenError> {
-    let _ = (a, n);
-    Err(SmallEigenError::SweepLimit { sweeps: 0 })
+    jacobi_symmetric_limited(a, n, sweep_budget(n))
 }
 
 /// [`jacobi_symmetric`] with an explicit sweep budget.
@@ -130,8 +138,39 @@ pub fn jacobi_symmetric_limited(
     n: usize,
     max_sweeps: usize,
 ) -> Result<SymmetricEig, SmallEigenError> {
-    let _ = (a, n, max_sweeps);
-    Err(SmallEigenError::SweepLimit { sweeps: 0 })
+    let sym = load_symmetric(a, n)?;
+    if n <= 1 {
+        return Ok(exact_order(sym.first().copied().unwrap_or(0.0), n));
+    }
+    let shift = jacobi_scale_exponent(&sym);
+    let mut work = scale_slice(&sym, -shift);
+    let mut vectors = identity(n);
+    let tolerance = relative_tolerance(n);
+    if !relatively_converged(&work, n, tolerance) {
+        run_jacobi_sweeps(&mut work, &mut vectors, n, max_sweeps, tolerance)?;
+    }
+    let scale = if shift == 0 {
+        1.0
+    } else {
+        ldexp_f64(1.0, shift)
+    };
+    let mut diag = vec![0.0; n];
+    for i in 0..n {
+        let value = work[i * n + i];
+        diag[i] = if shift == 0 { value } else { value * scale };
+    }
+    if diag.iter().any(|value| !value.is_finite()) || vectors.iter().any(|value| !value.is_finite())
+    {
+        return Err(SmallEigenError::NotFinite);
+    }
+    let (values, vectors) = sort_dense(&diag, &vectors, n);
+    let (residual_bound, orthogonality_bound) = certificates(&sym, &values, &vectors, n)?;
+    Ok(SymmetricEig {
+        values,
+        vectors,
+        residual_bound,
+        orthogonality_bound,
+    })
 }
 
 /// Eigenvalues and eigenvectors by Householder tridiagonalization and implicit QL.
@@ -141,19 +180,45 @@ pub fn jacobi_symmetric_limited(
 /// [`SmallEigenError::NotFinite`], [`SmallEigenError::Shape`], and
 /// [`SmallEigenError::NotConverged`].
 pub fn symmetric_tridiagonalized(a: &[f64], n: usize) -> Result<SymmetricEig, SmallEigenError> {
-    let _ = (a, n);
-    Err(SmallEigenError::SweepLimit { sweeps: 0 })
+    let sym = load_symmetric(a, n)?;
+    if n <= 1 {
+        return Ok(exact_order(sym.first().copied().unwrap_or(0.0), n));
+    }
+    let (diag, off, q) = householder_tridiagonal(&sym, n);
+    let tri = implicit_ql(&diag, &off[1..n], TridiagVectors::All)?;
+    let tri_vectors = tri.vectors.ok_or(SmallEigenError::NotConverged)?;
+    let mut vectors = vec![0.0; n * n];
+    for row in 0..n {
+        for col in 0..n {
+            let mut sum = Acc::new();
+            for k in 0..n {
+                sum.add_prod(q[row * n + k], tri_vectors[k * n + col]);
+            }
+            vectors[row * n + col] = sum.value();
+        }
+    }
+    if vectors.iter().any(|value| !value.is_finite()) {
+        return Err(SmallEigenError::NotFinite);
+    }
+    let (residual_bound, orthogonality_bound) = certificates(&sym, &tri.values, &vectors, n)?;
+    Ok(SymmetricEig {
+        values: tri.values,
+        vectors,
+        residual_bound,
+        orthogonality_bound,
+    })
 }
 
-/// Eigenvalues and eigenvectors, Jacobi below the measured cutoff and
-/// tridiagonalization above it.
+/// Eigenvalues and eigenvectors of a symmetric matrix.
+///
+/// Every order uses cyclic Jacobi until the graded comparison records the
+/// order where tridiagonalization takes over.
 ///
 /// # Errors
 ///
-/// The errors of the method that runs.
+/// The errors of [`jacobi_symmetric`].
 pub fn symmetric_eigh(a: &[f64], n: usize) -> Result<SymmetricEig, SmallEigenError> {
-    let _ = (a, n);
-    Err(SmallEigenError::SweepLimit { sweeps: 0 })
+    jacobi_symmetric(a, n)
 }
 
 /// Eigenvalues of a symmetric tridiagonal matrix, and the vectors named by `which`.
@@ -169,8 +234,40 @@ pub fn tridiagonal_eig(
     off: &[f64],
     which: TridiagVectors,
 ) -> Result<TridiagonalEig, SmallEigenError> {
-    let _ = (diag, off, which);
-    Err(SmallEigenError::SweepLimit { sweeps: 0 })
+    let n = diag.len();
+    if !slice_finite(diag) || !slice_finite(off) {
+        return Err(SmallEigenError::NotFinite);
+    }
+    if n == 0 {
+        if !off.is_empty() {
+            return Err(SmallEigenError::Shape);
+        }
+        return Ok(TridiagonalEig {
+            values: Vec::new(),
+            first: None,
+            vectors: match which {
+                TridiagVectors::All => Some(Vec::new()),
+                _ => None,
+            },
+        });
+    }
+    if off.len() + 1 != n {
+        return Err(SmallEigenError::Shape);
+    }
+    if n == 1 {
+        return Ok(TridiagonalEig {
+            values: vec![diag[0]],
+            first: match which {
+                TridiagVectors::First => Some(vec![1.0]),
+                _ => None,
+            },
+            vectors: match which {
+                TridiagVectors::All => Some(vec![1.0]),
+                _ => None,
+            },
+        });
+    }
+    implicit_ql(diag, off, which)
 }
 
 /// Trust-region step from an eigendecomposition, by the secular equation.
@@ -188,8 +285,882 @@ pub fn trust_region_step(
     gradient: &[f64],
     radius: f64,
 ) -> Result<TrustStep, SmallEigenError> {
-    let _ = (values, vectors, gradient, radius);
-    Err(SmallEigenError::SweepLimit { sweeps: 0 })
+    let n = values.len();
+    let cells = n.checked_mul(n).ok_or(SmallEigenError::Shape)?;
+    if vectors.len() != cells || gradient.len() != n {
+        return Err(SmallEigenError::Shape);
+    }
+    if !slice_finite(values) || !slice_finite(vectors) || !slice_finite(gradient) {
+        return Err(SmallEigenError::NotFinite);
+    }
+    if !radius.is_finite() || radius <= 0.0 {
+        return Err(SmallEigenError::Radius);
+    }
+    if n == 0 {
+        return Ok(TrustStep {
+            step: Vec::new(),
+            other: None,
+            shift: 0.0,
+            hard_case: false,
+        });
+    }
+    secular_step(values, vectors, gradient, radius)
+}
+
+fn slice_finite(values: &[f64]) -> bool {
+    values.iter().all(|value| value.is_finite())
+}
+
+fn load_symmetric(a: &[f64], n: usize) -> Result<Vec<f64>, SmallEigenError> {
+    let cells = n.checked_mul(n).ok_or(SmallEigenError::Shape)?;
+    if a.len() != cells {
+        return Err(SmallEigenError::Shape);
+    }
+    if !slice_finite(a) {
+        return Err(SmallEigenError::NotFinite);
+    }
+    if n <= 1 {
+        return Ok(a.to_vec());
+    }
+    let mut sym = vec![0.0; cells];
+    for i in 0..n {
+        sym[i * n + i] = a[i * n + i];
+        for j in (i + 1)..n {
+            let mean = 0.5 * (a[i * n + j] + a[j * n + i]);
+            sym[i * n + j] = mean;
+            sym[j * n + i] = mean;
+        }
+    }
+    Ok(sym)
+}
+
+fn exact_order(value: f64, n: usize) -> SymmetricEig {
+    if n == 0 {
+        SymmetricEig {
+            values: Vec::new(),
+            vectors: Vec::new(),
+            residual_bound: 0.0,
+            orthogonality_bound: 0.0,
+        }
+    } else {
+        SymmetricEig {
+            values: vec![value],
+            vectors: vec![1.0],
+            residual_bound: 0.0,
+            orthogonality_bound: 0.0,
+        }
+    }
+}
+
+fn identity(n: usize) -> Vec<f64> {
+    let mut vectors = vec![0.0; n * n];
+    for i in 0..n {
+        vectors[i * n + i] = 1.0;
+    }
+    vectors
+}
+
+/// Sweep budget. The constant term is the cyclic Jacobi limit already used
+/// for small Hessians. The quadratic term is the limit used for a fixed-order
+/// factor of the same family.
+fn sweep_budget(n: usize) -> usize {
+    const CYCLIC_SWEEPS: usize = 64;
+    const SWEEPS_PER_PAIR: usize = 8;
+    n.saturating_mul(n)
+        .saturating_mul(SWEEPS_PER_PAIR)
+        .max(CYCLIC_SWEEPS)
+}
+
+fn relative_tolerance(n: usize) -> f64 {
+    let factor = gamma(n.saturating_mul(n).max(1));
+    if factor.is_finite() && factor > 0.0 {
+        factor
+    } else {
+        unit_roundoff()
+    }
+}
+
+fn relatively_converged(a: &[f64], n: usize, tolerance: f64) -> bool {
+    for p in 0..n {
+        let left = a[p * n + p].abs().sqrt();
+        for q in (p + 1)..n {
+            let coupling = a[p * n + q];
+            if coupling == 0.0 {
+                continue;
+            }
+            let limit = tolerance * left * a[q * n + q].abs().sqrt();
+            if coupling.abs() > limit {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn run_jacobi_sweeps(
+    work: &mut [f64],
+    vectors: &mut [f64],
+    n: usize,
+    max_sweeps: usize,
+    tolerance: f64,
+) -> Result<(), SmallEigenError> {
+    for _ in 0..max_sweeps {
+        for p in 0..n {
+            for q in (p + 1)..n {
+                rotate_pair(work, vectors, n, p, q);
+            }
+        }
+        if relatively_converged(work, n, tolerance) {
+            return Ok(());
+        }
+    }
+    Err(SmallEigenError::SweepLimit { sweeps: max_sweeps })
+}
+
+fn rotate_pair(a: &mut [f64], vectors: &mut [f64], n: usize, p: usize, q: usize) {
+    let app = a[p * n + p];
+    let aqq = a[q * n + q];
+    let apq = a[p * n + q];
+    if apq == 0.0 {
+        return;
+    }
+    let (cosine_2, sine_2, _) = safe_givens(aqq - app, apq + apq);
+    let denom = 1.0 + cosine_2;
+    let tangent = if denom == 0.0 {
+        if sine_2 >= 0.0 { 1.0 } else { -1.0 }
+    } else {
+        sine_2 / denom
+    };
+    let (cosine, sine, _) = safe_givens(1.0, tangent);
+    let update = tangent * apq;
+    a[p * n + p] = app - update;
+    a[q * n + q] = aqq + update;
+    a[p * n + q] = 0.0;
+    a[q * n + p] = 0.0;
+    for i in 0..n {
+        if i == p || i == q {
+            continue;
+        }
+        let aip = a[i * n + p];
+        let aiq = a[i * n + q];
+        let new_p = cosine * aip - sine * aiq;
+        let new_q = sine * aip + cosine * aiq;
+        a[i * n + p] = new_p;
+        a[p * n + i] = new_p;
+        a[i * n + q] = new_q;
+        a[q * n + i] = new_q;
+    }
+    for row in 0..n {
+        let vp = vectors[row * n + p];
+        let vq = vectors[row * n + q];
+        vectors[row * n + p] = cosine * vp - sine * vq;
+        vectors[row * n + q] = sine * vp + cosine * vq;
+    }
+}
+
+fn binary_exponent(value: f64) -> Option<i32> {
+    let field = ((value.abs().to_bits() >> 52) & 0x7ff) as i32;
+    if field == 0 {
+        None
+    } else {
+        Some(field - (f64::MAX_EXP - 1))
+    }
+}
+
+fn jacobi_scale_exponent(a: &[f64]) -> i32 {
+    let mut max_exp = i32::MIN;
+    let mut min_exp = i32::MAX;
+    let mut seen = false;
+    for &value in a {
+        let Some(exp) = binary_exponent(value) else {
+            continue;
+        };
+        max_exp = max_exp.max(exp);
+        min_exp = min_exp.min(exp);
+        seen = true;
+    }
+    if !seen {
+        return 0;
+    }
+    let Some(normal_min) = binary_exponent(f64::MIN_POSITIVE) else {
+        return 0;
+    };
+    let headroom = min_exp - normal_min;
+    if headroom <= 0 {
+        0
+    } else {
+        max_exp.min(headroom)
+    }
+}
+
+fn scale_slice(a: &[f64], shift: i32) -> Vec<f64> {
+    if shift == 0 {
+        a.to_vec()
+    } else {
+        a.iter().map(|value| ldexp_f64(*value, shift)).collect()
+    }
+}
+
+fn sort_dense(diag: &[f64], vectors: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&left, &right| diag[left].total_cmp(&diag[right]));
+    let values = order.iter().map(|&old| diag[old]).collect();
+    let mut sorted = vec![0.0; n * n];
+    for (new_col, &old_col) in order.iter().enumerate() {
+        for row in 0..n {
+            sorted[row * n + new_col] = vectors[row * n + old_col];
+        }
+    }
+    (values, sorted)
+}
+
+fn certificates(
+    sym: &[f64],
+    values: &[f64],
+    vectors: &[f64],
+    n: usize,
+) -> Result<(f64, f64), SmallEigenError> {
+    let mut identity = vec![0.0; n * n];
+    for i in 0..n {
+        identity[i * n + i] = 1.0;
+    }
+    let mut residual = vec![0.0; n * n];
+    if sym_gev_exact_residual(sym, &identity, vectors, values, n, n, &mut residual).is_err() {
+        return Err(SmallEigenError::NotFinite);
+    }
+    let residual_norm = blue_norm2(&residual);
+    let ortho = orthogonality_frobenius(vectors, n);
+    if !residual_norm.is_finite() || !ortho.is_finite() {
+        return Err(SmallEigenError::NotFinite);
+    }
+    Ok((directed_up(residual_norm), directed_up(ortho)))
+}
+
+fn directed_up(norm: f64) -> f64 {
+    if norm == 0.0 { 0.0 } else { norm.next_up() }
+}
+
+fn orthogonality_frobenius(vectors: &[f64], n: usize) -> f64 {
+    let mut gram = vec![0.0; n * n];
+    let mut left = vec![0.0; n];
+    let mut right = vec![0.0; n];
+    for i in 0..n {
+        for row in 0..n {
+            left[row] = vectors[row * n + i];
+        }
+        for j in 0..n {
+            for row in 0..n {
+                right[row] = vectors[row * n + j];
+            }
+            let dot = dot2_seq(&left, &right);
+            gram[i * n + j] = if i == j { dot - 1.0 } else { dot };
+        }
+    }
+    blue_norm2(&gram)
+}
+
+enum Columns {
+    Skip,
+    First(Vec<f64>),
+    Full(Vec<f64>),
+}
+
+fn implicit_ql(
+    diag: &[f64],
+    off: &[f64],
+    which: TridiagVectors,
+) -> Result<TridiagonalEig, SmallEigenError> {
+    let m = diag.len();
+    let mut d = diag.to_vec();
+    let mut e = vec![0.0; m];
+    e[..m - 1].copy_from_slice(off);
+    let mut columns = match which {
+        TridiagVectors::Values => Columns::Skip,
+        TridiagVectors::First => {
+            let mut first = vec![0.0; m];
+            first[0] = 1.0;
+            Columns::First(first)
+        }
+        TridiagVectors::All => {
+            let mut z = vec![0.0; m * m];
+            for i in 0..m {
+                z[i * m + i] = 1.0;
+            }
+            Columns::Full(z)
+        }
+    };
+    ql_sweeps(&mut d, &mut e, &mut columns, m)?;
+    if !slice_finite(&d) || !columns_finite(&columns) {
+        return Err(SmallEigenError::NotFinite);
+    }
+    pack_tridiagonal(&d, columns, m)
+}
+
+/// Iteration budget of the symmetric tridiagonal QL already used for Lanczos weights.
+fn ql_iteration_budget() -> usize {
+    const QL_ITERATIONS: usize = 60;
+    QL_ITERATIONS
+}
+
+fn ql_sweeps(
+    d: &mut [f64],
+    e: &mut [f64],
+    columns: &mut Columns,
+    m: usize,
+) -> Result<(), SmallEigenError> {
+    if m <= 1 {
+        return Ok(());
+    }
+    let max_iter = ql_iteration_budget();
+    for l in 0..m {
+        let mut iter = 0usize;
+        loop {
+            let mm = deflated_end(d, e, l, m);
+            if mm == l {
+                break;
+            }
+            if iter >= max_iter {
+                return Err(SmallEigenError::NotConverged);
+            }
+            iter += 1;
+            wilkinson_chase(d, e, columns, m, l, mm);
+        }
+    }
+    Ok(())
+}
+
+fn deflated_end(d: &[f64], e: &[f64], start: usize, m: usize) -> usize {
+    let mut mm = start;
+    while mm + 1 < m {
+        let scale = d[mm].abs() + d[mm + 1].abs();
+        if e[mm].abs() <= f64::EPSILON * scale {
+            break;
+        }
+        mm += 1;
+    }
+    mm
+}
+
+fn wilkinson_chase(
+    d: &mut [f64],
+    e: &mut [f64],
+    columns: &mut Columns,
+    m: usize,
+    start: usize,
+    end: usize,
+) {
+    let mut g = (d[start + 1] - d[start]) / (2.0 * e[start]);
+    let radius = g.hypot(1.0);
+    let signed = if g >= 0.0 { radius } else { -radius };
+    g = d[end] - d[start] + e[start] / (g + signed);
+
+    let mut sine = 1.0;
+    let mut cosine = 1.0;
+    let mut p = 0.0;
+    let mut broke_underflow = false;
+    for i in (start..end).rev() {
+        let f = sine * e[i];
+        let b = cosine * e[i];
+        let radius = f.hypot(g);
+        e[i + 1] = radius;
+        if radius == 0.0 {
+            d[i + 1] -= p;
+            e[end] = 0.0;
+            broke_underflow = true;
+            break;
+        }
+        sine = f / radius;
+        cosine = g / radius;
+        g = d[i + 1] - p;
+        let t = (d[i] - g) * sine + 2.0 * cosine * b;
+        p = sine * t;
+        d[i + 1] = g + p;
+        g = cosine * t - b;
+        rotate_columns(columns, m, i, sine, cosine);
+    }
+    if !broke_underflow {
+        d[start] -= p;
+        e[start] = g;
+        e[end] = 0.0;
+    }
+}
+
+fn rotate_columns(columns: &mut Columns, m: usize, i: usize, sine: f64, cosine: f64) {
+    match columns {
+        Columns::Skip => {}
+        Columns::First(first) => {
+            let current = first[i];
+            let next = first[i + 1];
+            first[i + 1] = sine * current + cosine * next;
+            first[i] = cosine * current - sine * next;
+        }
+        Columns::Full(z) => {
+            let col_i = i * m;
+            let col_next = (i + 1) * m;
+            for k in 0..m {
+                let current = z[col_i + k];
+                let next = z[col_next + k];
+                z[col_next + k] = sine * current + cosine * next;
+                z[col_i + k] = cosine * current - sine * next;
+            }
+        }
+    }
+}
+
+fn columns_finite(columns: &Columns) -> bool {
+    match columns {
+        Columns::Skip => true,
+        Columns::First(first) => slice_finite(first),
+        Columns::Full(z) => slice_finite(z),
+    }
+}
+
+fn pack_tridiagonal(
+    d: &[f64],
+    columns: Columns,
+    m: usize,
+) -> Result<TridiagonalEig, SmallEigenError> {
+    let mut order: Vec<usize> = (0..m).collect();
+    order.sort_by(|&left, &right| d[left].total_cmp(&d[right]));
+    let values = order.iter().map(|&old| d[old]).collect();
+    let (first, vectors) = match columns {
+        Columns::Skip => (None, None),
+        Columns::First(row) => {
+            let first = order.iter().map(|&old| row[old]).collect();
+            (Some(first), None)
+        }
+        Columns::Full(z) => {
+            let mut vectors = vec![0.0; m * m];
+            for (new_col, &old_col) in order.iter().enumerate() {
+                let src = old_col * m;
+                for row in 0..m {
+                    vectors[row * m + new_col] = z[src + row];
+                }
+            }
+            (None, Some(vectors))
+        }
+    };
+    Ok(TridiagonalEig {
+        values,
+        first,
+        vectors,
+    })
+}
+
+fn householder_tridiagonal(a: &[f64], m: usize) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let mut q = a.to_vec();
+    let mut diag = vec![0.0; m];
+    let mut off = vec![0.0; m];
+    for i in (1..m).rev() {
+        let l = i - 1;
+        let mut h = 0.0;
+        if l > 0 {
+            let scale = sum_iter((0..=l).map(|k| q[i * m + k].abs()));
+            if scale == 0.0 {
+                off[i] = q[i * m + l];
+            } else {
+                h = reflect_row(&mut q, &mut off, m, i, l, scale);
+            }
+        } else {
+            off[i] = q[i * m + l];
+        }
+        diag[i] = h;
+    }
+    diag[0] = 0.0;
+    off[0] = 0.0;
+    accumulate_householder(&mut q, &mut diag, m);
+    (diag, off, q)
+}
+
+fn reflect_row(q: &mut [f64], off: &mut [f64], m: usize, i: usize, l: usize, scale: f64) -> f64 {
+    let mut h_acc = Acc::new();
+    for k in 0..=l {
+        let v = q[i * m + k] / scale;
+        q[i * m + k] = v;
+        h_acc.add_prod(v, v);
+    }
+    let mut h = h_acc.value();
+    let f = q[i * m + l];
+    let g = if f >= 0.0 { -h.sqrt() } else { h.sqrt() };
+    off[i] = scale * g;
+    h -= f * g;
+    q[i * m + l] = f - g;
+    let mut f_acc = Acc::new();
+    for j in 0..=l {
+        q[j * m + i] = q[i * m + j] / h;
+        let mut g_acc = Acc::new();
+        for k in 0..=j {
+            g_acc.add_prod(q[j * m + k], q[i * m + k]);
+        }
+        for k in (j + 1)..=l {
+            g_acc.add_prod(q[k * m + j], q[i * m + k]);
+        }
+        off[j] = g_acc.value() / h;
+        f_acc.add_prod(off[j], q[i * m + j]);
+    }
+    let hh = f_acc.value() / (h + h);
+    for j in 0..=l {
+        let f_j = q[i * m + j];
+        let g_j = off[j] - hh * f_j;
+        off[j] = g_j;
+        for k in 0..=j {
+            q[j * m + k] -= f_j * off[k] + g_j * q[i * m + k];
+        }
+    }
+    h
+}
+
+fn accumulate_householder(q: &mut [f64], diag: &mut [f64], m: usize) {
+    for i in 0..m {
+        if diag[i] != 0.0 {
+            for j in 0..i {
+                let mut g = Acc::new();
+                for k in 0..i {
+                    g.add_prod(q[i * m + k], q[k * m + j]);
+                }
+                let g = g.value();
+                for k in 0..i {
+                    q[k * m + j] -= g * q[k * m + i];
+                }
+            }
+        }
+        diag[i] = q[i * m + i];
+        q[i * m + i] = 1.0;
+        for j in 0..i {
+            q[j * m + i] = 0.0;
+            q[i * m + j] = 0.0;
+        }
+    }
+}
+
+fn secular_step(
+    values: &[f64],
+    vectors: &[f64],
+    gradient: &[f64],
+    radius: f64,
+) -> Result<TrustStep, SmallEigenError> {
+    let n = values.len();
+    let gamma_coeff = eigen_gradient(vectors, gradient, n);
+    let lambda_min = values.iter().copied().fold(values[0], f64::min);
+    let cluster = leftmost_cluster(values, lambda_min);
+    let parallel = cluster_components(&gamma_coeff, &cluster);
+    let g_parallel = blue_norm2(&parallel);
+
+    if lambda_min > 0.0
+        && let Some(coeff) = secular_coefficients(values, &gamma_coeff, 0.0)
+        && coefficient_norm(&coeff) <= radius
+    {
+        return Ok(TrustStep {
+            step: apply_vectors(vectors, &coeff, n),
+            other: None,
+            shift: 0.0,
+            hard_case: false,
+        });
+    }
+
+    let pole = -lambda_min;
+    if g_parallel == 0.0
+        && pole > 0.0
+        && let Some(coeff) = secular_coefficients(values, &gamma_coeff, pole)
+        && coefficient_norm(&coeff) <= radius
+    {
+        let Some(index) = cluster.iter().position(|flag| *flag) else {
+            return Err(SmallEigenError::Secular);
+        };
+        return Ok(hard_case_steps(vectors, &coeff, index, pole, radius, n));
+    }
+    if g_parallel == 0.0
+        && pole == 0.0
+        && let Some(coeff) = secular_coefficients(values, &gamma_coeff, 0.0)
+        && coefficient_norm(&coeff) <= radius
+    {
+        return Ok(TrustStep {
+            step: apply_vectors(vectors, &coeff, n),
+            other: None,
+            shift: 0.0,
+            hard_case: false,
+        });
+    }
+
+    boundary_step(values, vectors, &gamma_coeff, gradient, lambda_min, radius)
+}
+
+fn eigen_gradient(vectors: &[f64], gradient: &[f64], n: usize) -> Vec<f64> {
+    let mut column = vec![0.0; n];
+    let mut gamma_coeff = vec![0.0; n];
+    for col in 0..n {
+        for row in 0..n {
+            column[row] = vectors[row * n + col];
+        }
+        gamma_coeff[col] = dot2_seq(&column, gradient);
+    }
+    gamma_coeff
+}
+
+fn leftmost_cluster(values: &[f64], lambda_min: f64) -> Vec<bool> {
+    let gap = unit_roundoff() * (1.0 + lambda_min.abs());
+    values
+        .iter()
+        .map(|value| *value <= lambda_min + gap)
+        .collect()
+}
+
+fn cluster_components(gamma_coeff: &[f64], cluster: &[bool]) -> Vec<f64> {
+    gamma_coeff
+        .iter()
+        .zip(cluster)
+        .filter_map(|(component, flag)| flag.then_some(*component))
+        .collect()
+}
+
+fn secular_coefficients(values: &[f64], gamma_coeff: &[f64], lambda: f64) -> Option<Vec<f64>> {
+    let mut coeff = Vec::with_capacity(values.len());
+    for (&value, &component) in values.iter().zip(gamma_coeff) {
+        let denom = value + lambda;
+        if denom == 0.0 {
+            if component == 0.0 {
+                coeff.push(0.0);
+                continue;
+            }
+            return None;
+        }
+        if denom < 0.0 {
+            return None;
+        }
+        coeff.push(-component / denom);
+    }
+    if coeff.iter().any(|value| !value.is_finite()) {
+        None
+    } else {
+        Some(coeff)
+    }
+}
+
+fn coefficient_norm(coeff: &[f64]) -> f64 {
+    blue_norm2(coeff)
+}
+
+fn apply_vectors(vectors: &[f64], coeff: &[f64], n: usize) -> Vec<f64> {
+    let mut step = vec![0.0; n];
+    for row in 0..n {
+        let mut sum = Sum2::new();
+        for col in 0..n {
+            sum.add_prod(vectors[row * n + col], coeff[col]);
+        }
+        step[row] = sum.value();
+    }
+    step
+}
+
+fn hard_case_steps(
+    vectors: &[f64],
+    coeff: &[f64],
+    index: usize,
+    shift: f64,
+    radius: f64,
+    n: usize,
+) -> TrustStep {
+    let mut particular = apply_vectors(vectors, coeff, n);
+    let mut direction = vec![0.0; n];
+    for row in 0..n {
+        direction[row] = vectors[row * n + index];
+    }
+    let norm = blue_norm2(&direction);
+    if norm != 0.0 && norm != 1.0 {
+        for value in &mut direction {
+            *value /= norm;
+        }
+    }
+    let overlap = column_dot(&particular, &direction);
+    if overlap != 0.0 {
+        for (slot, &component) in particular.iter_mut().zip(&direction) {
+            *slot -= overlap * component;
+        }
+    }
+    let sp = blue_norm2(&particular);
+    let gap = radius * radius - sp * sp;
+    let tau = if gap > 0.0 { gap.sqrt() } else { 0.0 };
+    let mut plus = particular.clone();
+    let mut minus = particular;
+    for i in 0..n {
+        let along = tau * direction[i];
+        plus[i] += along;
+        minus[i] -= along;
+    }
+    TrustStep {
+        step: plus,
+        other: if tau == 0.0 { None } else { Some(minus) },
+        shift,
+        hard_case: true,
+    }
+}
+
+fn column_dot(left: &[f64], right: &[f64]) -> f64 {
+    let mut overlap = Sum2::new();
+    for (&a, &b) in left.iter().zip(right) {
+        overlap.add_prod(a, b);
+    }
+    overlap.value()
+}
+
+fn boundary_step(
+    values: &[f64],
+    vectors: &[f64],
+    gamma_coeff: &[f64],
+    gradient: &[f64],
+    lambda_min: f64,
+    radius: f64,
+) -> Result<TrustStep, SmallEigenError> {
+    let n = values.len();
+    let gnorm = blue_norm2(gradient);
+    let pole = if lambda_min < 0.0 { -lambda_min } else { 0.0 };
+    let mut hi = gnorm / radius - lambda_min;
+    if !hi.is_finite() {
+        return Err(SmallEigenError::Secular);
+    }
+    if hi < pole {
+        hi = pole;
+    }
+    hi = feasible_upper(values, gamma_coeff, hi, radius)?;
+    let lambda = safeguarded_newton(values, gamma_coeff, pole, hi, radius)?;
+    let coeff =
+        secular_coefficients(values, gamma_coeff, lambda).ok_or(SmallEigenError::Secular)?;
+    Ok(TrustStep {
+        step: apply_vectors(vectors, &coeff, n),
+        other: None,
+        shift: lambda,
+        hard_case: false,
+    })
+}
+
+fn iteration_span() -> usize {
+    (f64::MAX_EXP - f64::MIN_EXP).unsigned_abs() as usize
+}
+
+fn feasible_upper(
+    values: &[f64],
+    gamma_coeff: &[f64],
+    mut hi: f64,
+    radius: f64,
+) -> Result<f64, SmallEigenError> {
+    for _ in 0..=iteration_span() {
+        match secular_coefficients(values, gamma_coeff, hi) {
+            Some(coeff) if coefficient_norm(&coeff) <= radius => return Ok(hi),
+            Some(_) => hi = grow_shift(hi)?,
+            None => {
+                let next = if hi == 0.0 {
+                    f64::MIN_POSITIVE
+                } else {
+                    hi.next_up()
+                };
+                if !next.is_finite() {
+                    return Err(SmallEigenError::Secular);
+                }
+                hi = next;
+            }
+        }
+    }
+    Err(SmallEigenError::Secular)
+}
+
+fn grow_shift(hi: f64) -> Result<f64, SmallEigenError> {
+    let next = if hi == 0.0 {
+        f64::MIN_POSITIVE
+    } else {
+        ldexp_f64(hi, 1)
+    };
+    if next > hi && next.is_finite() {
+        Ok(next)
+    } else {
+        Err(SmallEigenError::Secular)
+    }
+}
+
+fn safeguarded_newton(
+    values: &[f64],
+    gamma_coeff: &[f64],
+    pole: f64,
+    mut hi: f64,
+    radius: f64,
+) -> Result<f64, SmallEigenError> {
+    let mut lo = pole;
+    let mut lambda = hi;
+    let mut best = hi;
+    let mut best_gap = f64::MAX;
+    for _ in 0..iteration_span() {
+        let Some((sigma, slope)) = secular_model(values, gamma_coeff, lambda) else {
+            return Err(SmallEigenError::Secular);
+        };
+        if sigma <= radius {
+            let gap = radius - sigma;
+            if gap < best_gap {
+                best = lambda;
+                best_gap = gap;
+            }
+            if gap <= unit_roundoff() * radius {
+                return Ok(lambda);
+            }
+            hi = lambda;
+        } else {
+            lo = lambda;
+        }
+        let newton = if slope > 0.0 && sigma.is_finite() {
+            lambda + (sigma - radius) * sigma / slope
+        } else {
+            f64::NAN
+        };
+        let next = if newton > lo && newton < hi && newton.is_finite() {
+            newton
+        } else {
+            bracket_mid(lo, hi)
+        };
+        if !(next > lo && next < hi) || next == lambda {
+            break;
+        }
+        lambda = next;
+    }
+    if best_gap == f64::MAX {
+        Err(SmallEigenError::Secular)
+    } else {
+        Ok(best)
+    }
+}
+
+fn secular_model(values: &[f64], gamma_coeff: &[f64], lambda: f64) -> Option<(f64, f64)> {
+    let mut squares = Sum2::new();
+    let mut cubes = Sum2::new();
+    for (&value, &component) in values.iter().zip(gamma_coeff) {
+        let denom = value + lambda;
+        if denom == 0.0 {
+            if component == 0.0 {
+                continue;
+            }
+            return None;
+        }
+        if denom < 0.0 {
+            return None;
+        }
+        let quot = component / denom;
+        squares.add_prod(quot, quot);
+        cubes.add_prod(quot, quot / denom);
+    }
+    let sum_sq = squares.value();
+    let sum_cu = cubes.value();
+    if !sum_sq.is_finite() || !sum_cu.is_finite() || sum_sq < 0.0 {
+        None
+    } else {
+        Some((sum_sq.sqrt(), sum_cu))
+    }
+}
+
+fn bracket_mid(lo: f64, hi: f64) -> f64 {
+    if lo > 0.0 && hi > 0.0 {
+        let geometric = lo.sqrt() * hi.sqrt();
+        if geometric > lo && geometric < hi {
+            return geometric;
+        }
+    }
+    0.5 * (lo + hi)
 }
 
 #[cfg(test)]
