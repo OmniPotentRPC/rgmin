@@ -19,6 +19,7 @@ Fixed
 
 - Allow the ``simd``-gated x86_64 FMA scalar EFT helpers in ``isa-allow.toml`` so static ISA audit accepts VEX-encoded FMA instructions guarded by ``is_x86_feature_detected!("fma")``.
 - Preserve the tangent-space invariant in ``rcg::feasible_tangent`` when Dykstra projection does not converge on a curved manifold.
+- The portable bodies of ``vecops::dot``, ``sum`` and ``nrm2_diff`` are compiled once each instead of in every scalar arm of the dispatch. Release builds with rustc 1.100.1 crashed in the compiler's SLP vectorizer on the repeated body of ``nrm2_diff``. Results are the same bits.
 
 1.6.2 (2026-12-20)
 ~~~~~~~~~~~~~~~~~~
