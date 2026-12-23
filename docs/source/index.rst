@@ -130,6 +130,7 @@ That installs the 0.9 release on Rust 1.88 or newer.
    explanation/precon
    explanation/product-manifold
    explanation/laplace-quad
+   explanation/branches
 
 .. toctree::
    :maxdepth: 2

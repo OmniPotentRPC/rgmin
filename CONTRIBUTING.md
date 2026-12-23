@@ -5,19 +5,19 @@ Report a vulnerability as the [security policy](SECURITY.md) says, not in a publ
 Everyone who takes part follows the [code of conduct](CODE_OF_CONDUCT.md), in issues and pull requests alike.
 
 Pull requests go to the `develop` branch.
-Before you open one, run the checks that continuous integration (CI) runs with Rust 1.88.0:
+Before you open one, run the checks that continuous integration (CI) runs with Rust 1.89.0:
 
 ```bash
-rustup toolchain install 1.88.0 --profile minimal -c rustfmt
+rustup toolchain install 1.89.0 --profile minimal -c rustfmt
 python3 -m pip install numpy scipy
-cargo +1.88.0 fmt --all -- --check
-cargo +1.88.0 test --locked
-cargo +1.88.0 test --locked --features capi
-cargo +1.88.0 test --locked --features highs
-cargo +1.88.0 test --locked --features capi,highs
-cargo +1.88.0 test --locked --features capi,par,highs,slepc,primme,chase,libkrylov
-cargo +1.88.0 test --locked --features readcon
-cargo +1.88.0 test --locked --features periodic-product
+cargo +1.89.0 fmt --all -- --check
+cargo +1.89.0 test --locked
+cargo +1.89.0 test --locked --features capi
+cargo +1.89.0 test --locked --features highs
+cargo +1.89.0 test --locked --features capi,highs
+cargo +1.89.0 test --locked --features capi,par,highs,slepc,primme,chase,libkrylov,descriptor
+cargo +1.89.0 test --locked --features readcon
+cargo +1.89.0 test --locked --features periodic-product
 ```
 
 CI calls the fifth row all-features.
@@ -32,15 +32,15 @@ On Windows with MSVC they call `cl`, so run them from a Visual Studio developer 
 Under `--target` they default to the triple without its vendor and `-gcc` or `-g++`, such as `aarch64-linux-gnu-gcc`, and run the programs through `CARGO_TARGET_<TRIPLE>_RUNNER` when it is set.
 With or without `--target`, a command in `RGMIN_C_TEST_RUNNER`, such as `valgrind --error-exitcode=99`, runs the programs in place of that runner, as in the capi row of CI.
 
-CI also runs clippy with warnings denied, on Rust 1.88.0 and on the latest stable, for the first five feature sets:
+CI also runs clippy with warnings denied, on Rust 1.89.0 and on the latest stable, for the first five feature sets:
 
 ```bash
-rustup component add clippy --toolchain 1.88.0
-cargo +1.88.0 clippy --locked --all-targets -- -D warnings
-cargo +1.88.0 clippy --locked --all-targets --features capi -- -D warnings
-cargo +1.88.0 clippy --locked --all-targets --features highs -- -D warnings
-cargo +1.88.0 clippy --locked --all-targets --features capi,highs -- -D warnings
-cargo +1.88.0 clippy --locked --all-targets --features capi,par,highs,slepc,primme,chase,libkrylov -- -D warnings
+rustup component add clippy --toolchain 1.89.0
+cargo +1.89.0 clippy --locked --all-targets -- -D warnings
+cargo +1.89.0 clippy --locked --all-targets --features capi -- -D warnings
+cargo +1.89.0 clippy --locked --all-targets --features highs -- -D warnings
+cargo +1.89.0 clippy --locked --all-targets --features capi,highs -- -D warnings
+cargo +1.89.0 clippy --locked --all-targets --features capi,par,highs,slepc,primme,chase,libkrylov,descriptor -- -D warnings
 ```
 
 Run the same five commands with `+stable` for the second toolchain.

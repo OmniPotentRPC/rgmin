@@ -46,13 +46,18 @@ pub mod laplace_quad;
 
 mod accept;
 mod adam;
+/// Log-determinant and inertia of a banded symmetric matrix.
+pub mod banded;
 mod bb;
 #[cfg(feature = "highs")]
 mod box_objective;
 /// Opt-in cell and position objective in ASE cell-filter coordinates.
 pub mod cell_filter;
-/// A-posteriori Newton--Kantorovich, adjoint, and Morse-gap bounds.
+/// A-posteriori Newton--Kantorovich, adjoint, Morse-gap and
+/// log-determinant bounds.
 pub mod certificate;
+/// Chord Newton: one factored Jacobian for several steps.
+pub mod chord;
 mod compact_tr;
 /// CON checkpoint of an accepted point. Compiled only with `readcon`.
 #[cfg(feature = "readcon")]
@@ -60,6 +65,8 @@ pub mod con_checkpoint;
 /// `rgconf` Cap'n Proto patch overlay. Compiled with `conf`.
 #[cfg(feature = "conf")]
 pub mod conf;
+/// Natural-parameter continuation of a solution branch.
+pub mod continuation;
 mod control;
 mod diis;
 mod eon_cg;
@@ -190,13 +197,22 @@ pub mod vecops;
 pub use aaa::{AaaParams, Barycentric, Pole, aaa, chebyshev_pade_poles};
 pub use accept::Accept;
 pub use adam::minimize_adam;
+pub use banded::{BandedError, BandedLogDet, BandedOptions, BandedSymmetric, LeadingElimination};
 pub use cell_filter::{CellCoordinates, CellFilter, CellFilterError, CellSample};
 pub use certificate::{
-    AdjointFunctionalBar, CertificateError, KantorovichBall, MorseGap, adjoint_functional_bar,
-    certify_morse_gap, kantorovich_ball,
+    AdjointFunctionalBar, CertificateError, KantorovichBall, LogDetChange, MorseGap,
+    adjoint_functional_bar, block_inverse_bounds, certify_morse_gap, kantorovich_ball,
+    log_det_change, partitioned_inverse_bounds,
+};
+pub use chord::{
+    ChordError, ChordMeasure, ChordOptions, ChordProblem, ChordResult, ChordSolution, ChordStatus,
+    ChordStep, JacobianSource, chord_newton,
 };
 #[cfg(feature = "readcon")]
 pub use con_checkpoint::{read_checkpoint, write_checkpoint};
+pub use continuation::{
+    ContinuationError, NaturalBranch, NaturalOptions, NaturalPath, StepControl, continue_natural,
+};
 pub use control::{Control, NoiseFloor, StopNorm};
 pub use dlaf_kind::DlaFutureParams;
 pub use eigenexa_kind::{EigenExaAlgo, EigenExaParams};

@@ -9,7 +9,7 @@ At the end you have the relaxed energy from each method and a plot of how many f
 What you will need
 ~~~~~~~~~~~~~~~~~~
 
-- A checkout of ``rgmin`` and Rust 1.88 or newer.
+- A checkout of ``rgmin`` and Rust 1.89 or newer.
 
 - Python 3 with matplotlib, only to redraw the figure.
 

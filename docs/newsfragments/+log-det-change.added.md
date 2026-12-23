@@ -1,0 +1,1 @@
+`certificate::log_det_change` bounds the change of a log-determinant under a symmetric perturbation and certifies that the inertia stays. `block_inverse_bounds` and `partitioned_inverse_bounds` supply the norms of the inverse it needs.
