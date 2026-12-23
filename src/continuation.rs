@@ -99,7 +99,8 @@ pub struct Leg {
     /// Whether `to` is one of the stations. A shortened step ends between
     /// two of them.
     pub on_station: bool,
-    /// Whether `to` is the last station.
+    /// Whether `to` is the last station. A list that repeats its last value
+    /// ends at the first of the equal stations.
     pub last: bool,
     /// Factor on the corrector tolerance at `to`: 1 at the last station and
     /// [`NaturalOptions::loosen`] before it.
@@ -391,7 +392,7 @@ pub fn continue_natural<B: NaturalBranch + ?Sized>(
                 None => (station, remaining.abs()),
             };
             let on_station = short.is_none();
-            let last = on_station && index + 1 == stations.len();
+            let last = on_station && stations[index + 1..].iter().all(|later| *later == station);
             let leg = Leg {
                 from: at,
                 to,
@@ -594,6 +595,9 @@ mod tests {
         let (path, legs) = walk(1.0, 2.0, &[2.0, 3.0, 3.0], &options);
         assert_eq!(path.expect("one step").point, 3.0);
         assert_eq!(legs.len(), 1);
+        // No step follows, so this one is asked for the full accuracy.
+        assert!(legs[0].last);
+        assert_eq!(legs[0].tolerance_scale, 1.0);
         let (path, legs) = walk(1.0, 2.0, &[], &options);
         assert_eq!(path.expect("no step").point, 2.0);
         assert!(legs.is_empty());
