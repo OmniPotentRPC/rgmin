@@ -18,8 +18,9 @@
 //! step lowers the residual, and when a step contracts by less than
 //! [`ChordOptions::slow_contraction`]. On the last level one factor is kept
 //! until a step is rejected, or until the contraction exceeds
-//! [`ChordOptions::refresh_above`]. A rejected step from a Jacobian measured
-//! at the current point ends the solve.
+//! [`ChordOptions::refresh_above`]. A carried factor there is kept until a
+//! step is rejected, because nothing can replace it. A rejected step from a
+//! Jacobian measured at the current point ends the solve.
 //!
 //! # Stop
 //!
@@ -644,9 +645,11 @@ pub fn chord_newton<P: ChordProblem + ?Sized>(
         }
         let step: Vec<f64> = trial.iter().zip(&x).map(|(new, old)| new - old).collect();
         let before = std::mem::replace(&mut at, there);
-        if (carried || ladder.can_raise()) && after > options.slow_contraction * measure {
-            ladder.raise();
-        } else if options.refresh_above.is_some_and(|limit| theta > limit) {
+        if ladder.can_raise() {
+            if after > options.slow_contraction * measure {
+                ladder.raise();
+            }
+        } else if !carried && options.refresh_above.is_some_and(|limit| theta > limit) {
             ladder.release();
         }
         x = trial;
@@ -877,6 +880,34 @@ mod tests {
             .expect("a contracting carried factor");
         assert_eq!(problem.built, [0]);
         assert!(Circle::error(&solved.x) < 1e-13);
+    }
+
+    #[test]
+    fn a_carried_factor_without_a_better_one_is_kept_while_it_contracts() {
+        // An error of 3/2 contracts by 3/5, slower than `slow_contraction`.
+        for options in [
+            ChordOptions::default(),
+            ChordOptions::default().with_refresh_above(0.3),
+        ] {
+            let mut problem = Circle::new(&[Some(1.5)]);
+            problem.carried_first = true;
+            let solved = problem.solve(&options).expect("a contracting factor");
+            assert_eq!(problem.built, [0]);
+            assert!(Circle::error(&solved.x) < options.tolerance);
+        }
+    }
+
+    #[test]
+    fn only_the_last_level_is_measured_again_at_a_slow_contraction() {
+        // An error of 1/2 contracts by 1/3: too slow to keep the factor of
+        // the last level, fast enough to stay on a cheaper one.
+        let options = ChordOptions::default().with_refresh_above(0.2);
+        let mut cheap = Circle::new(&[Some(0.5), Some(0.0)]);
+        cheap.solve(&options).expect("a contracting first level");
+        assert_eq!(cheap.built, [0]);
+        let mut last = Circle::new(&[Some(0.5)]);
+        let solved = last.solve(&options).expect("the refreshed factor");
+        assert_eq!(solved.factorizations, solved.steps);
     }
 
     #[test]
