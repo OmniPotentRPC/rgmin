@@ -1,1 +1,0 @@
-`chord::chord_newton` solves `F(x) = 0` with one factored Jacobian for several steps. A problem offers its Jacobians in levels, from a carried or coarse one to the exact one, and the solve moves up a level when the present one stops contracting. `ChordOptions` holds the tolerance, the residual floor of a noisy evaluator and an optional secant refresh.

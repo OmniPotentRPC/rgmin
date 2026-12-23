@@ -8,6 +8,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- towncrier release notes start -->
 
+## [1.8.0] - 2026-12-23
+
+### Added
+
+- `BunchKaufman` has `log_abs_det`, `solve_in_place` for several right-hand sides and `inverse`.
+- `banded::BandedSymmetric` returns the log-determinant and the inertia of a symmetric matrix that is banded and positive definite except for a small block and a dense border. A Cholesky factorization inside the envelope removes the positive definite rows, and `BunchKaufman` factors the rest.
+- `certificate::log_det_change` bounds the change of a log-determinant under a symmetric perturbation and certifies that the inertia stays. `block_inverse_bounds` and `partitioned_inverse_bounds` supply the norms of the inverse it needs.
+- `chord::chord_newton` solves `F(x) = 0` with one factored Jacobian for several steps. A problem offers its Jacobians in levels, from a carried or coarse one to the exact one, and the solve moves up a level when the present one stops contracting. `ChordOptions` holds the tolerance, the residual floor of a noisy evaluator and an optional secant refresh.
+- `continuation::continue_natural` follows a solution branch over given parameter values. It halves the step after a failed corrector and loosens the corrector before the last value. `StepControl::Contraction` chooses the step from the contraction of the corrector.
+
+
 ## [1.7.0] - 2026-12-22
 
 ### Changed
