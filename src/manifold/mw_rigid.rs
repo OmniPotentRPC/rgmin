@@ -8,21 +8,20 @@
 //! A translation is `sqrt(m_i) d` and a rotation is `w × q_i`.
 //! [`MwRigid::new`] stores no masses, so every atom has mass one and
 //! the chart agrees with [`super::RigidQuotient`]. `project` removes
-//! the unit-mass motions of the stored coordinates.
+//! the motions of the stored masses: `sqrt(m_i) d` and `w × q_i`.
 
 use std::sync::Arc;
 
 use ndarray::Array1;
-
-use crate::rigid::project_out_rot_trans;
 
 use super::Manifold;
 
 /// Eckart frame in `q = sqrt(m) x`.
 ///
 /// The mass table and the periodic flag are stored here. An empty
-/// table is unit mass. `project` removes unit-mass translations and
-/// rotations of the coordinates.
+/// table is unit mass. `project` removes translations `sqrt(m_i) d`
+/// and, unless the cell is periodic, rotations `w × q_i`. A table
+/// whose length is not the atom count leaves the vector unchanged.
 #[derive(Clone, Debug)]
 pub struct MwRigid {
     masses: Option<Arc<[f64]>>,
@@ -53,7 +52,8 @@ impl MwRigid {
         }
     }
 
-    /// Store masses and the periodic flag. Empty is unit mass.
+    /// Periodic cell. Rotations stay in the tangent space.
+    /// Empty is unit mass.
     pub fn periodic(masses: &[f64]) -> Self {
         Self {
             masses: table(masses),
@@ -90,10 +90,15 @@ impl Manifold for MwRigid {
     }
 
     fn project(&self, x: &Array1<f64>, v: &Array1<f64>) -> Array1<f64> {
-        let _ = self.masses;
-        let _ = self.periodic;
+        if x.len() != v.len() || !x.len().is_multiple_of(3) {
+            return v.clone();
+        }
         let mut w = v.clone();
-        project_out_rot_trans(&mut w, x.view());
+        if crate::rigid::project_chart(&mut w, x.view(), self.masses.as_deref(), !self.periodic)
+            .is_err()
+        {
+            return v.clone();
+        }
         w
     }
 

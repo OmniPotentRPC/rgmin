@@ -306,7 +306,8 @@ pub enum ManifoldKind {
     /// Sella Cartesian + `fix_translation` + `fix_rotation`.
     RigidQuotient,
     /// Mass-weighted Eckart: Sella IRC / Page–McIver metric on
-    /// the same quotient. Masses from [`crate::Solver::set_masses`].
+    /// the same quotient. Masses from [`crate::Solver::set_masses`]
+    /// or [`MwRigid::with_masses`].
     MwRigid,
     /// Real Grassmann Gr(n,1), or the session's configured factor shape.
     Grassmann,

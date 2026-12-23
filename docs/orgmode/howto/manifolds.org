@@ -57,8 +57,10 @@ An isolated molecule or cluster lives on ~RigidQuotient~
 doi:10.1021/acs.jctc.2c00395). ~MwRigid~ is the same quotient
 with the Page–McIver mass-weighted metric used by Sella IRC and
 gpr_optim ~IRCDriver~ (doi:10.1063/1.454172,
-doi:10.1063/1.434152). Call ~set_masses~ with N atomic masses;
-unit mass makes ~MwRigid~ identical to ~RigidQuotient~.
+doi:10.1063/1.434152). Call ~set_masses~ or ~MwRigid::with_masses~
+with N atomic masses. In ~q~ a translation is ~sqrt(m_i) d~ and a
+rotation is ~w × q_i~. Unit mass makes ~MwRigid~ identical to
+~RigidQuotient~. ~MwRigid::periodic~ removes only translations.
 
 ~Sphere~, ~So3~, ~Stiefel~, ~Se3~, ~ComplexCircle~,
 ~EuclideanComplex~, and ~Constant~ are matrix-manifold embeddings.
@@ -271,9 +273,10 @@ The Riemannian Hessian adds the Weingarten term, which removes the dependence on
   (~R^{3N}/SE(3)~). Periodic: Sella ~proj_rot = false~, so only
   translations (~R^{3N}/T(3)~) via ~rgmin_solver_set_periodic~.
   TRIC coordinates use a different chart with the same packing here.
-- ~MwRigid~ is the same 3N packing. Masses are per atom (length
-  N). The IRC path itself is steepest descent in that metric,
-  not a separate token.
+- ~MwRigid~ is the same 3N packing of ~q = sqrt(m) x~. Masses are
+  per atom (length N). A translation in that chart is ~sqrt(m_i) d~
+  and a rotation is ~w × q_i~. The IRC path itself is steepest
+  descent in that metric, not a separate token.
 - ~So3~ is a 9-vector, row-major. The tangent projection returns
   the embedded vector ~R Omega~, not the skew factor alone.
 - ~Se3~ is twelve numbers: the same 9-vector, then a translation.

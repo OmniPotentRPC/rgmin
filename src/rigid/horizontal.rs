@@ -39,3 +39,41 @@ pub(crate) fn project_horizontal(
         ws.borrow_mut().project(vs, &req)
     })
 }
+
+/// Eckart projection in the chart `q_i = sqrt(m_i) x_i`.
+///
+/// A translation is `sqrt(m_i) d` and a rotation is `w × q_i`. The product
+/// stays Euclidean, so the mass metric stays off. `rotate` false keeps
+/// rotations, which is the periodic cell. A table whose length is not the
+/// atom count leaves `vec` unchanged and returns [`crate::Error::MassCount`].
+/// `None` is unit mass.
+pub(crate) fn project_chart(
+    vec: &mut Array1<f64>,
+    pos: ArrayView1<f64>,
+    masses: Option<&[f64]>,
+    rotate: bool,
+) -> Result<(), crate::Error> {
+    let Some(ps) = pos.as_slice() else {
+        return Ok(());
+    };
+    let Some(vs) = vec.as_slice_mut() else {
+        return Ok(());
+    };
+    thread_local! {
+        static WS: RefCell<RigidWorkspace> = RefCell::new(RigidWorkspace::new());
+    }
+    WS.with(|ws| {
+        let mut req = RigidRequest::cartesian(
+            ps,
+            if rotate {
+                RigidMode::TranslationRotation
+            } else {
+                RigidMode::Translation
+            },
+        );
+        req.masses = masses;
+        req.mass_weighted_coords = true;
+        req.mass_metric = false;
+        ws.borrow_mut().project(vs, &req)
+    })
+}
