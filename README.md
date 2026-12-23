@@ -5,6 +5,10 @@
 </p>
 
 rgmin finds a local minimum of a smooth function from its value and gradient.
+Start with the [Rust quickstart](https://rgmin.rgoswami.me/tutorials/quickstart.html)
+or [minimize a quadratic in Python](https://rgmin.rgoswami.me/tutorials/python.html).
+The [manual](https://rgmin.rgoswami.me/) covers C, C++, ASE and LAMMPS too.
+
 It is built for geometry optimization.
 There, a host program such as eOn owns the loop, and a `Solver` takes one step per call.
 The step can stay on a manifold, such as the unit sphere or Cartesians with the rigid-body motions removed.
@@ -105,20 +109,33 @@ exported to `docs/source/references.bib` and cited from orgmode
 with `sphinxcontrib-bibtex` (`docs/orgmode/reference/bibliography.org`).
 The mark is documented in [`branding/logo/`](https://github.com/OmniPotentRPC/rgmin/blob/main/branding/logo/README.md).
 
+## Minimize the Rosenbrock function in Rust
+
+<!-- [[[cog
+import rgmin_version as v
+cog.outl(f"With Rust {v.RUST_VERSION} or newer, run `cargo add {v.TUTORIAL_DEPS}` in a new Cargo project.")
+]]] -->
+With Rust 1.89 or newer, run `cargo add rgmin@=2.1.0 ndarray@0.17 eindir-core@0.6.0` in a new Cargo project.
+<!-- [[[end]]] -->
+Save this program as `src/main.rs` and run `cargo run`.
+
 ```rust
 use ndarray::array;
 use rgmin::Lbfgs;
 
-let mut opt = Lbfgs::default();
-let (_f, x, _) = opt.minimize(array![-1.2, 1.0].view(), 200, |x| {
-    let a = 1.0 - x[0];
-    let b = x[1] - x[0] * x[0];
-    Some((a * a + 100.0 * b * b, array![-2.0 * a - 400.0 * x[0] * b, 200.0 * b]))
-});
+fn main() {
+    let mut opt = Lbfgs::default();
+    let (f, x, _) = opt.minimize(array![-1.2, 1.0].view(), 200, |x| {
+        let a = 1.0 - x[0];
+        let b = x[1] - x[0] * x[0];
+        Some((a * a + 100.0 * b * b, array![-2.0 * a - 400.0 * x[0] * b, 200.0 * b]))
+    });
+    println!("{x:?} f={f}");
+}
 ```
 
-Install the 0.9 release from crates.io with `cargo add rgmin@0.9 ndarray@0.17` on Rust 1.88 or newer.
-[`docs/orgmode/howto/install.org`](https://github.com/OmniPotentRPC/rgmin/blob/main/docs/orgmode/howto/install.org) covers the features, the `develop` branch, the C library from cargo-c or Meson, the Python packages and the LAMMPS plugin.
+The starting value is 24.2. Look for a point near `[1, 1]` and a value close to zero.
+The [installation guide](https://rgmin.rgoswami.me/howto/install.html) covers the build options, the `develop` branch, the C library from cargo-c or Meson, the Python packages and the LAMMPS plugin.
 
 The optional `periodic-product` feature pulls in `rug` and `gmp-mpfr-sys`, which are LGPL-3.0 or later rather than MIT and build GMP, MPFR and MPC from source with autotools, so they need `m4`, `make`, `diffutils` and a C compiler.
 When `capi` is also enabled, including under `--all-features`, the module is left out so the C static library does not link GMP. `--features periodic-product` is the build that includes it.

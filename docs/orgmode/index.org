@@ -29,10 +29,36 @@ rgmin
    </p>
 #+end_export
 
-* Overview
+* Find a minimum
 
 ~rgmin~ finds a local minimum of a smooth function from its value and gradient.
-A host program owns the loop, and a ~Solver~ session takes one step each time the host calls it.
+Run the @@rst::doc:`Rust example <tutorials/quickstart>`@@ to minimize the Rosenbrock function from ~(-1.2, 1.0)~.
+Its minimum is at ~(1, 1)~.
+The @@rst::doc:`Python example <tutorials/python>`@@ starts from a NumPy array and checks the final gradient.
+
+# [[[cog
+# import rgmin_version as v
+# cog.outl(f"With Rust {v.RUST_VERSION} or newer, add the tutorial dependencies in a Cargo project.")
+# cog.outl("")
+# cog.outl("#+begin_src bash")
+# cog.outl(f"cargo add {v.TUTORIAL_DEPS}")
+# cog.outl("#+end_src")
+# ]]]
+With Rust 1.89 or newer, add the tutorial dependencies in a Cargo project.
+
+#+begin_src bash
+cargo add rgmin@=2.1.0 ndarray@0.17 eindir-core@0.6.0
+#+end_src
+# [[[end]]]
+
+@@rst::doc:`howto/install`@@ covers the build options, the Python packages and the LAMMPS plugin.
+For C and C++, start with @@rst::doc:`howto/c-abi`@@.
+For a calculation that stops before reaching the requested tolerance, check @@rst::doc:`howto/stopping`@@.
+
+* Choose who takes the steps
+
+Use ~Lbfgs::minimize~ to let the solver run the whole minimization.
+When the host program owns the loop, a ~Solver~ session takes one step each time the host calls it.
 The step can stay on an embedded manifold (~Euclidean~, ~MwRigid~, ~Sphere~, and the rest).
 A session can also keep atom pairs at fixed distances, with the SHAKE, LINCS and SETTLE solvers of molecular dynamics.
 It is the local-minimization crate of the OmniPotentRPC family, beside [[https://github.com/OmniPotentRPC/rgpot][rgpot]] and [[https://github.com/OmniPotentRPC/rgsaddle][rgsaddle]].
@@ -55,13 +81,6 @@ history on ~Lbfgs~; anneal's ~WarmLbfgs~ is a thin handle around it.
 
 Saddle, band, and IRC sessions live in ~rgsaddle~. They consume this
 crate's ~Solver~; they do not grow a second optimizer.
-
-#+begin_src bash
-cargo add rgmin@0.9 ndarray@0.17
-#+end_src
-
-That installs the 0.9 release on Rust 1.88 or newer.
-@@rst::doc:`howto/install`@@ covers the features, the ~develop~ branch, the C library from cargo-c or Meson, the Python packages and the LAMMPS plugin.
 
 #+begin_export rst
 .. toctree::

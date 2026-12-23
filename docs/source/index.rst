@@ -22,11 +22,29 @@ rgmin
           loading="eager" />
    </p>
 
-Overview
---------
+Find a minimum
+--------------
 
 ``rgmin`` finds a local minimum of a smooth function from its value and gradient.
-A host program owns the loop, and a ``Solver`` session takes one step each time the host calls it.
+Run the :doc:`Rust example <tutorials/quickstart>` to minimize the Rosenbrock function from ``(-1.2, 1.0)``.
+Its minimum is at ``(1, 1)``.
+The :doc:`Python example <tutorials/python>` starts from a NumPy array and checks the final gradient.
+
+With Rust 1.89 or newer, add the tutorial dependencies in a Cargo project.
+
+.. code:: bash
+
+    cargo add rgmin@=2.1.0 ndarray@0.17 eindir-core@0.6.0
+
+:doc:`howto/install` covers the build options, the Python packages and the LAMMPS plugin.
+For C and C++, start with :doc:`howto/c-abi`.
+For a calculation that stops before reaching the requested tolerance, check :doc:`howto/stopping`.
+
+Choose who takes the steps
+--------------------------
+
+Use ``Lbfgs::minimize`` to let the solver run the whole minimization.
+When the host program owns the loop, a ``Solver`` session takes one step each time the host calls it.
 The step can stay on an embedded manifold (``Euclidean``, ``MwRigid``, ``Sphere``, and the rest).
 A session can also keep atom pairs at fixed distances, with the SHAKE, LINCS and SETTLE solvers of molecular dynamics.
 It is the local-minimization crate of the OmniPotentRPC family, beside `rgpot <https://github.com/OmniPotentRPC/rgpot>`_ and `rgsaddle <https://github.com/OmniPotentRPC/rgsaddle>`_.
@@ -49,13 +67,6 @@ history on ``Lbfgs``; anneal's ``WarmLbfgs`` is a thin handle around it.
 
 Saddle, band, and IRC sessions live in ``rgsaddle``. They consume this
 crate's ``Solver``; they do not grow a second optimizer.
-
-.. code:: bash
-
-    cargo add rgmin@0.9 ndarray@0.17
-
-That installs the 0.9 release on Rust 1.88 or newer.
-:doc:`howto/install` covers the features, the ``develop`` branch, the C library from cargo-c or Meson, the Python packages and the LAMMPS plugin.
 
 .. toctree::
    :maxdepth: 2

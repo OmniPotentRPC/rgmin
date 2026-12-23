@@ -10,13 +10,18 @@ This page covers the crate, the C library from cargo-c or Meson, the two Python 
 From crates.io
 ~~~~~~~~~~~~~~
 
-Add rgmin, the ``ndarray`` it takes, and ``eindir-core`` for the objective traits:
+Run these commands inside a Cargo project.
+The first pins rgmin to the release in this manual and adds the two crates the :doc:`../tutorials/quickstart` programs import.
+The second prints the version Cargo selected.
 
 .. code:: bash
 
-    cargo add rgmin@0.8 ndarray@0.17 eindir-core@0.6
+    cargo add rgmin@=2.1.0 ndarray@0.17 eindir-core@0.6.0
+    cargo tree -p rgmin --depth 0
 
-rgmin takes ``eindir-core`` 0.6 from crates.io too, so Cargo builds one copy of it.
+If Rust rejects a trait implementation for an objective, run ``cargo tree -d``.
+Two incompatible versions of ``eindir-core`` define distinct traits with the same name.
+Use the version in rgmin's dependency tree for the objective too.
 
 Features
 ^^^^^^^^
@@ -48,11 +53,11 @@ The others are off until you name them.
     | ``readcon``   | ``read_checkpoint`` and ``write_checkpoint`` for CON geometry files                                   | CMake and a C compiler, since ``readcon-core`` builds zlib-ng from source                            |
     +---------------+-------------------------------------------------------------------------------------------------------+------------------------------------------------------------------------------------------------------+
 
-For example:
+To add the HiGHS solver to that release, enable the feature on the same dependency.
 
 .. code:: bash
 
-    cargo add rgmin@0.8 --features highs
+    cargo add rgmin@=2.1.0 --features highs
 
 The ``slepc``, ``primme``, ``chase`` and ``libkrylov`` features each look for a library.
 They try pkg-config first.
@@ -94,8 +99,7 @@ Check the install
 From a checkout
 ~~~~~~~~~~~~~~~
 
-A clone starts on ``main``.
-These pages describe ``develop``:
+For the development version, switch to ``develop`` in a checkout.
 
 .. code:: bash
 

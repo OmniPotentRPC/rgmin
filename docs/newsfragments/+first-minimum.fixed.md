@@ -1,0 +1,1 @@
+The Rust installation commands in the README, manual and first example follow the crate version and minimum Rust version. The Python tutorial starts both calculations at the same point and checks the result of the first step.

@@ -5,10 +5,13 @@
 # Regenerate: uvx --from cogapp==3.6.0 cog -I ci/version -r @ci/version/files.txt
 # Check:      uvx --from cogapp==3.6.0 cog -I ci/version --check @ci/version/files.txt
 CITATION.cff
+README.md
 meson.build
 python/Cargo.toml
 python/pyproject.toml
 include/rgmin.h
 docs/source/Doxyfile.cfg
+docs/orgmode/index.org
+docs/orgmode/tutorials/quickstart.org
 docs/orgmode/howto/cite.org
 docs/orgmode/howto/install.org
