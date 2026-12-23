@@ -2178,55 +2178,31 @@ fn normalize(mut v: Array1<f64>) -> Array1<f64> {
 
 fn jacobi_eigen(a: &mut [Vec<f64>]) -> (Vec<f64>, Vec<Vec<f64>>) {
     let n = a.len();
-    let mut v = vec![vec![0.0; n]; n];
-    for (i, row) in v.iter_mut().enumerate() {
-        row[i] = 1.0;
+    let mut flat = Vec::with_capacity(n.saturating_mul(n));
+    for row in a.iter() {
+        flat.extend_from_slice(row);
     }
-    for _ in 0..64 {
-        let mut off = crate::vecops::Acc::new();
-        for i in 0..n {
-            for j in (i + 1)..n {
-                let aij = a[i][j];
-                off.add_prod(aij, aij);
-                if aij.abs() <= 1e-15 {
-                    continue;
-                }
-                let tau = (a[j][j] - a[i][i]) / (2.0 * aij);
-                let t = if tau >= 0.0 {
-                    1.0 / (tau + (1.0 + tau * tau).sqrt())
-                } else {
-                    -1.0 / (-tau + (1.0 + tau * tau).sqrt())
-                };
-                let c = 1.0 / (1.0 + t * t).sqrt();
-                let s = t * c;
-                let aii = a[i][i];
-                let ajj = a[j][j];
-                a[i][i] = c * c * aii - 2.0 * s * c * aij + s * s * ajj;
-                a[j][j] = s * s * aii + 2.0 * s * c * aij + c * c * ajj;
-                a[i][j] = 0.0;
-                a[j][i] = 0.0;
-                for k in 0..n {
-                    if k != i && k != j {
-                        let aik = a[i][k];
-                        let ajk = a[j][k];
-                        a[i][k] = c * aik - s * ajk;
-                        a[k][i] = a[i][k];
-                        a[j][k] = s * aik + c * ajk;
-                        a[k][j] = a[j][k];
-                    }
-                    let vki = v[k][i];
-                    let vkj = v[k][j];
-                    v[k][i] = c * vki - s * vkj;
-                    v[k][j] = s * vki + c * vkj;
+    match crate::jacobi_symmetric(&flat, n) {
+        Ok(eig) => {
+            for (i, row) in a.iter_mut().enumerate() {
+                for (j, entry) in row.iter_mut().enumerate() {
+                    *entry = if i == j { eig.values[i] } else { 0.0 };
                 }
             }
+            let mut vectors = vec![vec![0.0; n]; n];
+            for row in 0..n {
+                for col in 0..n {
+                    vectors[row][col] = eig.vectors[row * n + col];
+                }
+            }
+            (eig.values, vectors)
         }
-        if off.value().sqrt() <= 1e-14 {
-            break;
+        Err(crate::SmallEigenError::NotFinite) => (vec![f64::NAN; n], vec![vec![f64::NAN; n]; n]),
+        Err(crate::SmallEigenError::SweepLimit { .. }) => {
+            panic!("Jacobi reached the sweep limit")
         }
+        Err(_) => panic!("Jacobi matrix shape does not match its order"),
     }
-    let evals: Vec<f64> = (0..n).map(|i| a[i][i]).collect();
-    (evals, v)
 }
 
 #[cfg(test)]
@@ -2235,53 +2211,6 @@ mod tests {
     use crate::Error;
     use crate::hvp::HvpOracle;
     use ndarray::{Array2, array};
-
-    fn parity_gap(left: &[f64], right: &[f64]) -> f64 {
-        let mut a = left.to_vec();
-        let mut b = right.to_vec();
-        a.sort_by(|x, y| x.total_cmp(y));
-        b.sort_by(|x, y| x.total_cmp(y));
-        a.iter()
-            .zip(&b)
-            .map(|(x, y)| (x - y).abs())
-            .fold(0.0, f64::max)
-    }
-
-    #[test]
-    fn parity_diff_jacobi_eigen() {
-        let matrices = [
-            vec![vec![4.0]],
-            vec![vec![0.0, 1.0], vec![1.0, 0.0]],
-            vec![vec![1.0, 2f64.powi(-20)], vec![2f64.powi(-20), 1.0]],
-            vec![
-                vec![1.0, 1e-160, 0.0],
-                vec![1e-160, 2.0, 0.5],
-                vec![0.0, 0.5, 3.0],
-            ],
-            vec![
-                vec![1.0, 2f64.powi(-8), 0.0],
-                vec![2f64.powi(-8), 2f64.powi(-10), 2f64.powi(-16)],
-                vec![0.0, 2f64.powi(-16), 2f64.powi(-20)],
-            ],
-            vec![
-                vec![4.0, 1.0, 0.0, 0.0],
-                vec![1.0, 3.0, 1.0, 0.0],
-                vec![0.0, 1.0, 2.0, 1.0],
-                vec![0.0, 0.0, 1.0, 1.0],
-            ],
-        ];
-        let mut worst = 0.0_f64;
-        for matrix in matrices {
-            let n = matrix.len();
-            let flat: Vec<f64> = matrix.iter().flatten().copied().collect();
-            let mut old_matrix = matrix;
-            let (old, _) = jacobi_eigen(&mut old_matrix);
-            let new = crate::jacobi_symmetric(&flat, n).expect("symmetric solve");
-            assert!(old.iter().all(|value| value.is_finite()));
-            worst = worst.max(parity_gap(&old, &new.values));
-        }
-        eprintln!("parity-diff jacobi_eigen {worst:?}");
-    }
 
     #[cfg(rgmin_has_slepc)]
     struct SlepcTestHost;

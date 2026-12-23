@@ -83,8 +83,6 @@ const ARMIJO_C1: f64 = 1.0e-4;
 const BFGS_MAX_ITERS: usize = 80;
 /// Maximum Armijo backtracking halvings (`2^{-24} < ε_mach^{1/2}`).
 const ARMIJO_MAX_BACKTRACKS: usize = 24;
-/// Maximum Jacobi sweeps for dense `d × d` eigendecomposition.
-const JACOBI_MAX_SWEEPS: usize = 80;
 /// Coarse bracket-scan resolution for 1D mode initialization.
 const SCAN_1D_INTERVALS: usize = 48;
 
@@ -817,63 +815,17 @@ pub fn bridge_sampling_log_z(
     (log_z, re2.max(0.0).sqrt())
 }
 
-/// Jacobi symmetric eigensolve for small dense `d × d` matrices (zero external BLAS dependency).
-/// Returns `(eigenvalues, eigenvectors_col_major)` where column `j` is eigenvector `j`.
-fn jacobi_eigh(a: &[f64], d: usize) -> (Vec<f64>, Vec<f64>) {
-    let mut m = a.to_vec();
-    let mut v = vec![0.0; d * d];
-    for i in 0..d {
-        v[i * d + i] = 1.0;
+/// Eigenvalues and row-major eigenvectors of a small symmetric Hessian.
+/// Column `j` belongs to eigenvalue `j`.
+fn jacobi_eigh(a: &[f64], d: usize) -> Result<(Vec<f64>, Vec<f64>), LaplaceQuadError> {
+    match crate::jacobi_symmetric(a, d) {
+        Ok(eig) => Ok((eig.values, eig.vectors)),
+        Err(crate::SmallEigenError::NotFinite) => Err(LaplaceQuadError::NonFiniteTarget),
+        Err(crate::SmallEigenError::SweepLimit { .. }) => Err(LaplaceQuadError::InvalidBounds(
+            "Jacobi reached the sweep limit",
+        )),
+        Err(_) => Err(LaplaceQuadError::InvalidBounds("hessian length")),
     }
-    for _sweep in 0..JACOBI_MAX_SWEEPS {
-        let mut max_off = 0.0_f64;
-        for p in 0..d {
-            for q in (p + 1)..d {
-                max_off = max_off.max(m[p * d + q].abs());
-            }
-        }
-        if max_off < EPS_TIGHT {
-            break;
-        }
-        for p in 0..d {
-            for q in (p + 1)..d {
-                let apq = m[p * d + q];
-                if apq.abs() < EPS {
-                    continue;
-                }
-                let app = m[p * d + p];
-                let aqq = m[q * d + q];
-                let tau = (aqq - app) / (2.0 * apq);
-                let t = if tau >= 0.0 {
-                    1.0 / (tau + (1.0 + tau * tau).sqrt())
-                } else {
-                    -1.0 / (-tau + (1.0 + tau * tau).sqrt())
-                };
-                let c = 1.0 / (1.0 + t * t).sqrt();
-                let s = t * c;
-                m[p * d + p] = app - t * apq;
-                m[q * d + q] = aqq + t * apq;
-                m[p * d + q] = 0.0;
-                m[q * d + p] = 0.0;
-                for r in 0..d {
-                    if r != p && r != q {
-                        let arp = m[r * d + p];
-                        let arq = m[r * d + q];
-                        m[r * d + p] = c * arp - s * arq;
-                        m[p * d + r] = m[r * d + p];
-                        m[r * d + q] = s * arp + c * arq;
-                        m[q * d + r] = m[r * d + q];
-                    }
-                    let vrp = v[r * d + p];
-                    let vrq = v[r * d + q];
-                    v[r * d + p] = c * vrp - s * vrq;
-                    v[r * d + q] = s * vrp + c * vrq;
-                }
-            }
-        }
-    }
-    let evals: Vec<f64> = (0..d).map(|i| m[i * d + i]).collect();
-    (evals, v)
 }
 
 fn in_box(x: &[f64], lower: &[f64], upper: &[f64]) -> bool {
@@ -1473,7 +1425,7 @@ where
         (DynamicTier::SplitLaplace, fine, gap)
     } else {
         // Rue et al. (2009) §6.5 INLA CCD / axial quadrature in eigen-coordinates z
-        let (evals, evecs) = jacobi_eigh(&h_sym, d);
+        let (evals, evecs) = jacobi_eigh(&h_sym, d)?;
         let ev_floor = EPS.powf(0.75);
         let inv_sqrt_lam: Vec<f64> = evals
             .iter()
@@ -1776,55 +1728,6 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn parity_gap(left: &[f64], right: &[f64]) -> f64 {
-        let mut a = left.to_vec();
-        let mut b = right.to_vec();
-        a.sort_by(|x, y| x.total_cmp(y));
-        b.sort_by(|x, y| x.total_cmp(y));
-        a.iter()
-            .zip(&b)
-            .map(|(x, y)| (x - y).abs())
-            .fold(0.0, f64::max)
-    }
-
-    #[test]
-    fn parity_diff_jacobi_eigh() {
-        let matrices: Vec<(usize, Vec<f64>)> = vec![
-            (1, vec![4.0]),
-            (2, vec![0.0, 1.0, 1.0, 0.0]),
-            (2, vec![1.0, 2f64.powi(-20), 2f64.powi(-20), 1.0]),
-            (3, vec![1.0, 1e-160, 0.0, 1e-160, 2.0, 0.5, 0.0, 0.5, 3.0]),
-            (
-                3,
-                vec![
-                    1.0,
-                    2f64.powi(-8),
-                    0.0,
-                    2f64.powi(-8),
-                    2f64.powi(-10),
-                    2f64.powi(-16),
-                    0.0,
-                    2f64.powi(-16),
-                    2f64.powi(-20),
-                ],
-            ),
-            (
-                4,
-                vec![
-                    4.0, 1.0, 0.0, 0.0, 1.0, 3.0, 1.0, 0.0, 0.0, 1.0, 2.0, 1.0, 0.0, 0.0, 1.0, 1.0,
-                ],
-            ),
-        ];
-        let mut worst = 0.0_f64;
-        for (n, matrix) in matrices {
-            let (old, _) = jacobi_eigh(&matrix, n);
-            let new = crate::jacobi_symmetric(&matrix, n).expect("symmetric solve");
-            assert!(old.iter().all(|value| value.is_finite()));
-            worst = worst.max(parity_gap(&old, &new.values));
-        }
-        eprintln!("parity-diff jacobi_eigh {worst:?}");
-    }
 
     #[test]
     fn exact_1d_gaussian_yields_unit_correction() {

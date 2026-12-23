@@ -515,6 +515,7 @@ impl Preconditioner for NystromPrecond {
     }
 }
 
+#[cfg(test)]
 /// Above this `|theta|` the Jacobi tangent is `1 / (2 theta)`.
 ///
 /// Here `theta^2 + 1` rounds to `theta^2`, so `1 / (2 theta)` is the
@@ -525,6 +526,7 @@ impl Preconditioner for NystromPrecond {
 /// place.
 const JACOBI_BIG_THETA: f64 = 1.0 / f64::EPSILON;
 
+#[cfg(test)]
 /// Tangent of the Jacobi rotation that zeroes `a_pq`, with
 /// `theta = (a_qq - a_pp) / (2 a_pq)`.
 ///
@@ -548,58 +550,30 @@ fn jacobi_tangent(theta: f64) -> f64 {
     sign / (theta.abs() + (theta * theta + 1.0).sqrt())
 }
 
-/// Cyclic Jacobi eigendecomposition of a small symmetric matrix.
-/// Returns eigenvalues and the column eigenvectors.
+/// Eigenvalues and column eigenvectors of a small symmetric matrix.
 ///
-/// Each rotation is the 2-by-2 symmetric Schur decomposition of Golub
-/// and Van Loan, *Matrix Computations*, 4th ed., algorithm 8.5.1, with
-/// the tangent from `jacobi_tangent`.
-pub(crate) fn sym_eig_jacobi(mut a: Array2<f64>) -> (Array1<f64>, Array2<f64>) {
-    let k = a.nrows();
-    let mut v = Array2::<f64>::eye(k);
-    for _ in 0..64 {
-        let mut off = crate::vecops::Acc::new();
-        for p in 0..k {
-            for q in (p + 1)..k {
-                off.add_prod(a[(p, q)], a[(p, q)]);
-            }
+/// The rotation is [`crate::jacobi_symmetric`]. A non-finite entry comes
+/// back as NaN, which is what the previous in-place rotation produced.
+/// A sweep limit is not replaced by a partial spectrum.
+pub(crate) fn sym_eig_jacobi(a: Array2<f64>) -> (Array1<f64>, Array2<f64>) {
+    let n = a.nrows();
+    let flat: Vec<f64> = a.iter().copied().collect();
+    match crate::jacobi_symmetric(&flat, n) {
+        Ok(eig) => {
+            let values = Array1::from_vec(eig.values);
+            let vectors = Array2::from_shape_vec((n, n), eig.vectors)
+                .expect("eigenvector storage matches the order");
+            (values, vectors)
         }
-        let scale = a.diag().iter().map(|d| d.abs()).fold(1.0, f64::max);
-        if off.value().sqrt() <= 1e-15 * scale {
-            break;
+        Err(crate::SmallEigenError::NotFinite) => (
+            Array1::from_elem(n, f64::NAN),
+            Array2::from_elem((n, n), f64::NAN),
+        ),
+        Err(crate::SmallEigenError::SweepLimit { .. }) => {
+            panic!("Jacobi reached the sweep limit")
         }
-        for p in 0..k {
-            for q in (p + 1)..k {
-                let apq = a[(p, q)];
-                if apq.abs() <= 1e-300 {
-                    continue;
-                }
-                let theta = (a[(q, q)] - a[(p, p)]) / (2.0 * apq);
-                let t = jacobi_tangent(theta);
-                let c = 1.0 / (t * t + 1.0).sqrt();
-                let s = t * c;
-                for i in 0..k {
-                    let aip = a[(i, p)];
-                    let aiq = a[(i, q)];
-                    a[(i, p)] = c * aip - s * aiq;
-                    a[(i, q)] = s * aip + c * aiq;
-                }
-                for i in 0..k {
-                    let api = a[(p, i)];
-                    let aqi = a[(q, i)];
-                    a[(p, i)] = c * api - s * aqi;
-                    a[(q, i)] = s * api + c * aqi;
-                }
-                for i in 0..k {
-                    let vip = v[(i, p)];
-                    let viq = v[(i, q)];
-                    v[(i, p)] = c * vip - s * viq;
-                    v[(i, q)] = s * vip + c * viq;
-                }
-            }
-        }
+        Err(_) => panic!("Jacobi matrix shape does not match its order"),
     }
-    (a.diag().to_owned(), v)
 }
 
 pub(crate) const ETA_ACCEPT: f64 = 0.1;
@@ -1346,55 +1320,11 @@ impl<O: HessianVector + ?Sized> crate::HessianObjective for Assembled<'_, O> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ndarray::array;
     use rand::{Rng, SeedableRng, rngs::StdRng};
 
     fn full_tangent(theta: f64) -> f64 {
         let sign = if theta >= 0.0 { 1.0 } else { -1.0 };
         sign / (theta.abs() + (theta * theta + 1.0).sqrt())
-    }
-
-    fn parity_gap(left: &[f64], right: &[f64]) -> f64 {
-        let mut a = left.to_vec();
-        let mut b = right.to_vec();
-        a.sort_by(|x, y| x.total_cmp(y));
-        b.sort_by(|x, y| x.total_cmp(y));
-        a.iter()
-            .zip(&b)
-            .map(|(x, y)| (x - y).abs())
-            .fold(0.0, f64::max)
-    }
-
-    #[test]
-    fn parity_diff_sym_eig_jacobi() {
-        let tiny = 2f64.powi(-20);
-        let cases = [
-            array![[4.0]],
-            array![[0.0, 1.0], [1.0, 0.0]],
-            array![[1.0, tiny], [tiny, 1.0]],
-            array![[1.0, 1e-160, 0.0], [1e-160, 2.0, 0.5], [0.0, 0.5, 3.0]],
-            array![
-                [1.0, 2f64.powi(-8), 0.0],
-                [2f64.powi(-8), 2f64.powi(-10), 2f64.powi(-16)],
-                [0.0, 2f64.powi(-16), 2f64.powi(-20)]
-            ],
-            array![
-                [4.0, 1.0, 0.0, 0.0],
-                [1.0, 3.0, 1.0, 0.0],
-                [0.0, 1.0, 2.0, 1.0],
-                [0.0, 0.0, 1.0, 1.0]
-            ],
-        ];
-        let mut worst = 0.0_f64;
-        for matrix in cases {
-            let n = matrix.nrows();
-            let (old, _) = sym_eig_jacobi(matrix.clone());
-            let flat: Vec<f64> = matrix.iter().copied().collect();
-            let new = crate::jacobi_symmetric(&flat, n).expect("symmetric solve");
-            assert!(old.iter().all(|value| value.is_finite()));
-            worst = worst.max(parity_gap(old.as_slice().unwrap(), &new.values));
-        }
-        eprintln!("parity-diff sym_eig_jacobi {worst:?}");
     }
 
     #[test]
@@ -1417,15 +1347,15 @@ mod tests {
     #[test]
     fn jacobi_rotates_a_1e_160_coupling_next_to_a_unit_gap() {
         // theta for the (0, 1) pair is (2 - 1) / 2e-160 = 5e159.
-        let a = array![[1.0, 1e-160, 0.0], [1e-160, 2.0, 0.5], [0.0, 0.5, 3.0]];
-        let (evals, evecs) = sym_eig_jacobi(a);
+        let a = [1.0, 1e-160, 0.0, 1e-160, 2.0, 0.5, 0.0, 0.5, 3.0];
+        let eig = crate::jacobi_symmetric(&a, 3).expect("symmetric solve");
         let r = 0.5_f64.sqrt();
-        for (got, want) in evals.iter().zip([1.0, 2.5 - r, 2.5 + r]) {
-            assert!((got - want).abs() <= 1e-15, "eigenvalues {evals:?}");
+        for (got, want) in eig.values.iter().zip([1.0, 2.5 - r, 2.5 + r]) {
+            assert!((got - want).abs() <= 1e-15, "eigenvalues {:?}", eig.values);
         }
         // The first rotation tilts the unit eigenvector by -1e-160,
         // against a first-order tilt of -8/7 * 1e-160.
-        let tilt = evecs[(1, 0)] / evecs[(0, 0)];
+        let tilt = eig.vectors[1 * 3] / eig.vectors[0];
         assert!(tilt < -5e-161 && tilt > -2e-160, "tilt = {tilt:e}");
     }
 

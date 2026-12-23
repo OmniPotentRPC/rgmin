@@ -246,104 +246,19 @@ pub fn tridiag_eigh(diag: &[f64], offdiag: &[f64]) -> Result<TridiagEigh> {
     if !all_finite(diag) || !all_finite(offdiag) {
         return Err(slq_err("tridiagonal matrix contains non-finite entries"));
     }
-    let mut d = diag.to_vec();
-    let mut e = vec![0.0; m];
-    e[..m - 1].copy_from_slice(offdiag);
-
-    // Column-major accumulation for cache-friendly Givens rotations; transposed
-    // to row-major at return.
-    let mut z = vec![0.0; m * m];
-    for i in 0..m {
-        z[i * m + i] = 1.0;
-    }
-
-    if m > 1 {
-        let max_iter = 60usize;
-        for l in 0..m {
-            let mut iter = 0usize;
-            loop {
-                // Find smallest index mm >= l with negligible e[mm].
-                let mut mm = l;
-                while mm + 1 < m {
-                    let dd = d[mm].abs() + d[mm + 1].abs();
-                    if e[mm].abs() <= f64::EPSILON * dd {
-                        break;
-                    }
-                    mm += 1;
-                }
-                if mm == l {
-                    break;
-                }
-                if iter >= max_iter {
-                    return Err(slq_err("tridiagonal QL did not converge"));
-                }
-                iter += 1;
-
-                // Wilkinson shift from leading 2x2 block at (l, l+1).
-                let mut g = (d[l + 1] - d[l]) / (2.0 * e[l]);
-                let r = g.hypot(1.0);
-                let signed_r = if g >= 0.0 { r } else { -r };
-                g = d[mm] - d[l] + e[l] / (g + signed_r);
-
-                let mut s = 1.0;
-                let mut c = 1.0;
-                let mut p = 0.0;
-                let mut broke_underflow = false;
-
-                for i in (l..mm).rev() {
-                    let f = s * e[i];
-                    let b = c * e[i];
-                    let r = f.hypot(g);
-                    e[i + 1] = r;
-                    if r == 0.0 {
-                        d[i + 1] -= p;
-                        e[mm] = 0.0;
-                        broke_underflow = true;
-                        break;
-                    }
-                    s = f / r;
-                    c = g / r;
-                    g = d[i + 1] - p;
-                    let t = (d[i] - g) * s + 2.0 * c * b;
-                    p = s * t;
-                    d[i + 1] = g + p;
-                    g = c * t - b;
-
-                    let col_i = i * m;
-                    let col_next = (i + 1) * m;
-                    for k in 0..m {
-                        let zi = z[col_i + k];
-                        let zn = z[col_next + k];
-                        z[col_next + k] = s * zi + c * zn;
-                        z[col_i + k] = c * zi - s * zn;
-                    }
-                }
-                if !broke_underflow {
-                    d[l] -= p;
-                    e[l] = g;
-                    e[mm] = 0.0;
-                }
-            }
+    match crate::tridiagonal_eig(diag, offdiag, crate::TridiagVectors::All) {
+        Ok(eig) => Ok(TridiagEigh {
+            values: eig.values,
+            vectors: eig.vectors.unwrap_or_default(),
+        }),
+        Err(crate::SmallEigenError::NotConverged) => {
+            Err(slq_err("tridiagonal QL did not converge"))
         }
-    }
-
-    if !all_finite(&d) || !all_finite(&z) {
-        return Err(slq_err("tridiagonal QL produced non-finite output"));
-    }
-
-    let mut order: Vec<usize> = (0..m).collect();
-    order.sort_by(|&a, &b| d[a].total_cmp(&d[b]));
-
-    let mut values = Vec::with_capacity(m);
-    let mut vectors = vec![0.0; m * m];
-    for (new_col, &old_col) in order.iter().enumerate() {
-        values.push(d[old_col]);
-        let src = old_col * m;
-        for row in 0..m {
-            vectors[row * m + new_col] = z[src + row];
+        Err(crate::SmallEigenError::NotFinite) => {
+            Err(slq_err("tridiagonal QL produced non-finite output"))
         }
+        Err(_) => Err(slq_err("tridiagonal QL did not converge")),
     }
-    Ok(TridiagEigh { values, vectors })
 }
 
 /// Dense symmetric eigendecomposition via Householder tridiagonalization and
@@ -378,108 +293,21 @@ pub fn sym_eigh(a: &[f64], m: usize) -> Result<TridiagEigh> {
         });
     }
 
-    // Symmetrize into a working copy (row-major).
-    let mut q = vec![0.0; cells];
-    for i in 0..m {
-        q[i * m + i] = a[i * m + i];
-        for j in (i + 1)..m {
-            let s = 0.5 * (a[i * m + j] + a[j * m + i]);
-            q[i * m + j] = s;
-            q[j * m + i] = s;
+    match crate::symmetric_tridiagonalized(a, m) {
+        Ok(eig) => Ok(TridiagEigh {
+            values: eig.values,
+            vectors: eig.vectors,
+        }),
+        Err(crate::SmallEigenError::NotConverged) => {
+            Err(slq_err("tridiagonal QL did not converge"))
         }
+        Err(crate::SmallEigenError::NotFinite) => {
+            Err(slq_err("tridiagonal QL produced non-finite output"))
+        }
+        Err(_) => Err(slq_err(
+            "dense symmetric matrix contains non-finite entries",
+        )),
     }
-
-    // Householder reduction to tridiagonal form (tred2).
-    let mut diag = vec![0.0; m];
-    let mut off = vec![0.0; m];
-    for i in (1..m).rev() {
-        let l = i - 1;
-        let mut h = 0.0;
-        if l > 0 {
-            let scale = crate::vecops::sum_iter((0..=l).map(|k| q[i * m + k].abs()));
-            if scale == 0.0 {
-                off[i] = q[i * m + l];
-            } else {
-                let mut h_acc = Acc::new();
-                for k in 0..=l {
-                    let v = q[i * m + k] / scale;
-                    q[i * m + k] = v;
-                    h_acc.add_prod(v, v);
-                }
-                h = h_acc.value();
-                let f = q[i * m + l];
-                let g = if f >= 0.0 { -h.sqrt() } else { h.sqrt() };
-                off[i] = scale * g;
-                h -= f * g;
-                q[i * m + l] = f - g;
-                let mut f_acc = Acc::new();
-                for j in 0..=l {
-                    q[j * m + i] = q[i * m + j] / h;
-                    let mut g_acc = Acc::new();
-                    for k in 0..=j {
-                        g_acc.add_prod(q[j * m + k], q[i * m + k]);
-                    }
-                    for k in (j + 1)..=l {
-                        g_acc.add_prod(q[k * m + j], q[i * m + k]);
-                    }
-                    off[j] = g_acc.value() / h;
-                    f_acc.add_prod(off[j], q[i * m + j]);
-                }
-                let hh = f_acc.value() / (h + h);
-                for j in 0..=l {
-                    let f_j = q[i * m + j];
-                    let g_j = off[j] - hh * f_j;
-                    off[j] = g_j;
-                    for k in 0..=j {
-                        q[j * m + k] -= f_j * off[k] + g_j * q[i * m + k];
-                    }
-                }
-            }
-        } else {
-            off[i] = q[i * m + l];
-        }
-        diag[i] = h;
-    }
-    diag[0] = 0.0;
-    off[0] = 0.0;
-
-    // Accumulate Householder transformations into Q.
-    for i in 0..m {
-        if diag[i] != 0.0 {
-            for j in 0..i {
-                let mut g = Acc::new();
-                for k in 0..i {
-                    g.add_prod(q[i * m + k], q[k * m + j]);
-                }
-                let g = g.value();
-                for k in 0..i {
-                    q[k * m + j] -= g * q[k * m + i];
-                }
-            }
-        }
-        diag[i] = q[i * m + i];
-        q[i * m + i] = 1.0;
-        for j in 0..i {
-            q[j * m + i] = 0.0;
-            q[i * m + j] = 0.0;
-        }
-    }
-
-    let tri = tridiag_eigh(&diag, &off[1..m])?;
-    let mut vectors = vec![0.0; cells];
-    for row in 0..m {
-        for col in 0..m {
-            let mut sum = Acc::new();
-            for k in 0..m {
-                sum.add_prod(q[row * m + k], tri.vectors[k * m + col]);
-            }
-            vectors[row * m + col] = sum.value();
-        }
-    }
-    Ok(TridiagEigh {
-        values: tri.values,
-        vectors,
-    })
 }
 
 /// Extend a Lanczos tridiagonal `(diag, offdiag)` of size `m` with last
@@ -2914,63 +2742,6 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn parity_gap(left: &[f64], right: &[f64]) -> f64 {
-        let mut a = left.to_vec();
-        let mut b = right.to_vec();
-        a.sort_by(|x, y| x.total_cmp(y));
-        b.sort_by(|x, y| x.total_cmp(y));
-        a.iter()
-            .zip(&b)
-            .map(|(x, y)| (x - y).abs())
-            .fold(0.0, f64::max)
-    }
-
-    #[test]
-    fn parity_diff_tridiag_and_sym_eigh() {
-        let diag = vec![2.0; 8];
-        let off = vec![-1.0; 7];
-        let old = tridiag_eigh(&diag, &off).expect("ql");
-        let new = crate::tridiagonal_eig(&diag, &off, crate::TridiagVectors::All).expect("ql");
-        let tri = parity_gap(&old.values, &new.values);
-        assert_eq!(old.values, new.values, "tridiagonal gap {tri:?}");
-
-        let mut dense = vec![0.0; 64];
-        for i in 0..8 {
-            dense[i * 8 + i] = 2.0;
-            if i + 1 < 8 {
-                dense[i * 8 + i + 1] = -1.0;
-                dense[(i + 1) * 8 + i] = -1.0;
-            }
-        }
-        let graded = vec![
-            1.0,
-            2f64.powi(-8),
-            0.0,
-            0.0,
-            2f64.powi(-8),
-            2f64.powi(-10),
-            2f64.powi(-16),
-            0.0,
-            0.0,
-            2f64.powi(-16),
-            2f64.powi(-20),
-            2f64.powi(-24),
-            0.0,
-            0.0,
-            2f64.powi(-24),
-            2f64.powi(-30),
-        ];
-        let mut worst = tri;
-        for (n, matrix) in [(8usize, dense), (4usize, graded)] {
-            let old = sym_eigh(&matrix, n).expect("householder");
-            let new = crate::symmetric_tridiagonalized(&matrix, n).expect("householder");
-            let gap = parity_gap(&old.values, &new.values);
-            assert_eq!(old.values, new.values, "dense gap {gap:?}");
-            worst = worst.max(gap);
-        }
-        eprintln!("parity-diff tridiag_sym_eigh {worst:?}");
-    }
 
     fn dense_apply(a: &[f64], n: usize, x: &[f64], y: &mut [f64]) -> Result<()> {
         for i in 0..n {
