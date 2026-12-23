@@ -12,7 +12,7 @@ use ndarray::{Array1, ArrayView1, array};
 use rgmin::manifold::Euclidean;
 use rgmin::{
     Conjugacy, ConjugacyContext, Control, LineSearch, Method, Oracle, RcgBeta, RcgOptions,
-    minimize_method, minimize_rcg,
+    bb1_length, minimize_method, minimize_rcg,
 };
 
 const DIM: usize = 12;
@@ -86,6 +86,11 @@ fn conjugate_gradients_take_the_same_path_in_any_unit() {
             "{method:?}"
         );
     }
+}
+
+#[test]
+fn barzilai_borwein_takes_the_same_path_in_any_unit() {
+    assert_eq!(run(&Method::Bb, 1e2, UNIT), run(&Method::Bb, 1e2, 1.0));
 }
 
 #[test]
@@ -185,5 +190,26 @@ fn a_curvature_within_the_rounding_of_its_terms_restarts() {
         for formula in [Conjugacy::ConjugateDescent, Conjugacy::LiuStorey] {
             assert_eq!(formula.beta(&context), 0.0, "{formula:?} at 2^{exponent}");
         }
+        let pair = array![1.0, -1.0, rest] * unit;
+        assert_eq!(bb1_length(ones.view(), pair.view()), None);
     }
+}
+
+#[test]
+fn the_spectral_length_is_the_inverse_curvature_along_the_move() {
+    for exponent in [-200, -45, 0, 45, 200] {
+        let unit = 2.0_f64.powi(exponent);
+        // H = diag(2, 8): s . s / (s . H s) = 2 / 10.
+        let (s, y) = (array![1.0, 1.0] * unit, array![2.0, 8.0] * unit);
+        assert_eq!(bb1_length(s.view(), y.view()), Some(0.2), "2^{exponent}");
+        assert_eq!(bb1_length(s.view(), (-&y).view()), None, "2^{exponent}");
+    }
+    let (zero, one) = (array![0.0, 0.0], array![1.0, 1.0]);
+    assert_eq!(bb1_length(zero.view(), one.view()), None);
+    assert_eq!(bb1_length(one.view(), zero.view()), None);
+    let bad = array![f64::NAN, 1.0];
+    assert_eq!(bb1_length(one.view(), bad.view()), None);
+    assert_eq!(bb1_length(bad.view(), one.view()), None);
+    let huge = array![1e300, 0.0];
+    assert_eq!(bb1_length(huge.view(), one.view()), None);
 }

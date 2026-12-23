@@ -168,7 +168,9 @@ const GOLDEN: &[&str] = &[
     "morse/fire steps=152 status=Tolerance value=c000ff6a3210c7a6 grad=3e3e7933aa99f074 coords=2a7fab6f0569044a",
     "rosenbrock/fire steps=120 status=Budget value=3fc3a3e83acee374 grad=3fe1061c66a06a64 coords=139f7e3cc489b210",
     "morse/bb steps=11 status=Tolerance value=c000ff6a3210c7a6 grad=3e3dca7ce399bd97 coords=3de655618a789903",
-    "rosenbrock/bb steps=120 status=Budget value=3d8f6b9b9d22ef1b grad=3f158ee7d6af00bb coords=b0c87987670dc83c",
+    // The spectral length holds down to the shortest moves, so this run
+    // ends at its tolerance.
+    "rosenbrock/bb steps=103 status=Tolerance value=3bb3a2a763194000 grad=3dd0327f4ae093c3 coords=5b527b68c2cd276b",
     "morse/quickmin steps=90 status=Tolerance value=c000ff6a3210c7a6 grad=3e0cf6115665b5f2 coords=94cd82a47b12376c",
     "rosenbrock/quickmin steps=120 status=Budget value=40068b124c5f37f4 grad=3fffe25abcb6dad3 coords=4b4a184bda861de8",
     "morse/ode12r steps=10 status=Tolerance value=c000ff6a3210c7a6 grad=3e2fbacbee924d80 coords=b6dd03eacd57f112",

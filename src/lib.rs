@@ -193,6 +193,7 @@ pub mod vecops;
 pub use aaa::{AaaParams, Barycentric, Pole, aaa, chebyshev_pade_poles};
 pub use accept::Accept;
 pub use adam::minimize_adam;
+pub use bb::bb1_length;
 pub use cell_filter::{CellCoordinates, CellFilter, CellFilterError, CellSample};
 pub use certificate::{
     AdjointFunctionalBar, CertificateError, KantorovichBall, MorseGap, adjoint_functional_bar,
