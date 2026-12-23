@@ -219,6 +219,11 @@ pub enum ChordMeasure {
     /// [`ChordProblem::correction_norm`] of the correction from the factor in
     /// use. The estimated error `‖Δ‖ / (1 - Θ)` must not exceed the
     /// tolerance. A trial that the factor does not fit is damped further.
+    ///
+    /// `Θ` counts as zero until the factor has taken a full step, so the
+    /// first correction itself is compared with the tolerance. A solve that
+    /// ends there with a coarse or carried factor of contraction `Θ` has an
+    /// error up to `1 / (1 - Θ)` times the tolerance.
     Correction,
 }
 
@@ -343,9 +348,12 @@ pub struct ChordSolution<V, F> {
     pub attempts: usize,
     /// Jacobians factored or taken over, without the secant updates.
     pub factorizations: usize,
-    /// Contraction `Θ₀` of the first accepted full step, which is what a
-    /// continuation step length is chosen from. `None` when no full step was
-    /// taken.
+    /// Contraction `Θ₀` at the starting point, which is what a continuation
+    /// step length is chosen from: the measure after the full step over the
+    /// measure before it, with the factor of the first accepted step. It is
+    /// at least one when that step had to be damped, and infinite when the
+    /// full step was refused or has no finite measure. `None` when the
+    /// solve took no step.
     pub contraction: Option<f64>,
     /// The factor in use at the end, if any. It belongs to an earlier iterate
     /// unless no step was taken since it was built.
@@ -568,6 +576,7 @@ pub fn chord_newton<P: ChordProblem + ?Sized>(
         let learns = problem.learns();
         let mut damping = 1.0;
         let mut after = measure;
+        let mut full = f64::INFINITY;
         let mut accepted = None;
         for halving in 0..=options.backtracks {
             if halving > 0 {
@@ -597,6 +606,9 @@ pub fn chord_newton<P: ChordProblem + ?Sized>(
                 next = Some(step);
             } else {
                 after = f64::INFINITY;
+            }
+            if halving == 0 && admissible && after.is_finite() {
+                full = after / measure;
             }
             if admissible && after < measure {
                 accepted = Some((trial, there, next));
@@ -637,12 +649,8 @@ pub fn chord_newton<P: ChordProblem + ?Sized>(
         };
 
         let theta = after / measure;
-        if damping == 1.0 {
-            contraction = contraction.or(Some(theta));
-            rate = Some(theta);
-        } else {
-            rate = None;
-        }
+        rate = (damping == 1.0).then_some(theta);
+        contraction = contraction.or(Some(full));
         let step: Vec<f64> = trial.iter().zip(&x).map(|(new, old)| new - old).collect();
         let before = std::mem::replace(&mut at, there);
         if ladder.can_raise() {
@@ -842,6 +850,57 @@ mod tests {
             .expect("a contracting Jacobian");
         let theta = solved.contraction.expect("a full first step");
         assert!((theta - 0.2).abs() < 1e-6, "contraction {theta}");
+    }
+
+    #[test]
+    fn the_first_contraction_belongs_to_the_starting_point() {
+        // Newton for `atan x = 0` overshoots from 3/2 and takes half a step.
+        struct Arctangent {
+            admits: fn(f64) -> bool,
+        }
+        impl ChordProblem for Arctangent {
+            type Evaluation = f64;
+            type Factor = f64;
+            type Error = &'static str;
+            fn evaluate(&mut self, x: &[f64]) -> Result<f64, Self::Error> {
+                Ok(x[0].atan())
+            }
+            fn residual_norm(&self, at: &f64) -> f64 {
+                at.abs()
+            }
+            fn factor(
+                &mut self,
+                x: &[f64],
+                _: &f64,
+                _: usize,
+            ) -> Result<Option<(f64, JacobianSource)>, Self::Error> {
+                Ok(Some((1.0 / (1.0 + x[0] * x[0]), JacobianSource::Measured)))
+            }
+            fn correction(
+                &mut self,
+                j: &f64,
+                _: &[f64],
+                at: &f64,
+            ) -> Result<Vec<f64>, Self::Error> {
+                Ok(vec![-at / j])
+            }
+            fn admissible(&mut self, _: &[f64], trial: &[f64]) -> bool {
+                (self.admits)(trial[0])
+            }
+        }
+        let first = |start: f64, admits: fn(f64) -> bool| {
+            let options = ChordOptions::default().with_refresh_above(0.05);
+            chord_newton(&mut Arctangent { admits }, vec![start], None, &options)
+                .expect("the root")
+                .contraction
+        };
+        let start = 1.5_f64;
+        let full = start - start.atan() * (1.0 + start * start);
+        let expected = full.atan().abs() / start.atan();
+        assert!(expected > 1.0);
+        assert_eq!(first(start, |_| true), Some(expected));
+        assert_eq!(first(start, |x| x > -1.0), Some(f64::INFINITY));
+        assert_eq!(first(0.0, |_| true), None);
     }
 
     #[test]
