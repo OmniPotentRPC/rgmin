@@ -2963,6 +2963,37 @@ impl Solver {
         }
     }
 
+    /// Move every stored L-BFGS pair from `from` to `to`. A flat manifold
+    /// has the identity transport, so the copy is skipped. A point that
+    /// did not move leaves the pairs where they are.
+    fn transport_stored_pairs(&mut self, from: &Array1<f64>, to: &Array1<f64>) {
+        if self.manifold.is_flat() || from.len() != to.len() {
+            return;
+        }
+        if from.iter().zip(to.iter()).all(|(a, b)| a == b) {
+            return;
+        }
+        let pairs = match &self.inner {
+            Inner::Lbfgs(solver) => solver.copied_pairs(),
+            _ => return,
+        };
+        if pairs.is_empty() {
+            return;
+        }
+        let moved = pairs
+            .into_iter()
+            .map(|(s, y)| {
+                (
+                    self.transport_vec(from, to, &s),
+                    self.transport_vec(from, to, &y),
+                )
+            })
+            .collect();
+        if let Inner::Lbfgs(solver) = &mut self.inner {
+            solver.replace_pairs(moved);
+        }
+    }
+
     fn project_level_set_vec(&self, grad: &Array1<f64>, v: &Array1<f64>) -> Result<Array1<f64>> {
         if self.level_set.is_none() {
             return Ok(v.clone());
@@ -4994,6 +5025,12 @@ impl Solver {
             obj.value_and_gradient(x.view())
         };
         grad = self.horizontal_grad(x, &grad);
+        if !cached
+            && !self.manifold.is_flat()
+            && let Some(previous) = self.last_pos.clone()
+        {
+            self.transport_stored_pairs(&previous, x);
+        }
         let gnorm = self.stationarity_norm(x, &grad);
         if self
             .control
@@ -5076,6 +5113,9 @@ impl Solver {
                 }
                 grad = self.horizontal_grad(x, &grad);
                 self.remember(x, value, &grad);
+                if !self.manifold.is_flat() {
+                    self.transport_stored_pairs(&old, x);
+                }
                 let pair = if x.iter().zip(old.iter()).any(|(a, b)| a != b) {
                     let (s, y) = self.lbfgs_sy(&old, x, &gold, &grad);
                     Some((s, y, l2(&grad)))
@@ -5123,6 +5163,9 @@ impl Solver {
         }
         grad = self.horizontal_grad(x, &grad);
         self.remember(x, value, &grad);
+        if !self.manifold.is_flat() {
+            self.transport_stored_pairs(&old, x);
+        }
         let pair = if x.iter().zip(old.iter()).any(|(a, b)| a != b) {
             let (s, y) = self.lbfgs_sy(&old, x, &gold, &grad);
             Some((s, y, l2(&grad)))
@@ -6143,8 +6186,9 @@ impl Solver {
             if !cached && let Some(previous) = self.last_pos.clone() {
                 let last_grad = self.last_grad.clone();
                 let (s, y) = self.lbfgs_sy(&previous, x, &last_grad, &grad);
+                let manifold = self.manifold.clone();
                 if let Inner::Lbfgs(solver) = &mut self.inner {
-                    solver.transport(|v| crate::manifold::Sphere.transport(&previous, x, v));
+                    solver.transport(|v| manifold.transport(&previous, x, v));
                     solver.push_pair(s, y, Some(l2(&grad)));
                 }
             }
@@ -6175,6 +6219,13 @@ impl Solver {
                     self.free_len(obj.bounds()),
                 ),
             ));
+        }
+
+        if !cached
+            && !self.manifold.is_flat()
+            && let Some(previous) = self.last_pos.clone()
+        {
+            self.transport_stored_pairs(&previous, x);
         }
 
         let raw_gradient = match self.inner {
@@ -7121,6 +7172,9 @@ impl Solver {
             }
         }
 
+        if !self.manifold.is_flat() {
+            self.transport_stored_pairs(&start, x);
+        }
         let pair = if matches!(self.inner, Inner::Lbfgs(_))
             && x.iter().zip(start.iter()).any(|(a, b)| a != b)
         {
