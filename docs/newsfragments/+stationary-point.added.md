@@ -1,0 +1,1 @@
+`StationaryPoint` records a point from a session report: value, gradient with its Euclidean norm and largest component, stop, evaluations, and the solver with its settings (`Solver::stationary_point`). The caller adds the lowest mode and the certified number of negative eigenvalues it computed there. Building the record does not evaluate the objective.

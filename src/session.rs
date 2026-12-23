@@ -64,6 +64,7 @@ use crate::quickmin::{
 };
 use crate::report::{Report, Status, StopReason};
 use crate::rigid::{RigidMode, RigidWorkspace, project_out_rot_trans};
+use crate::stationary::{PathSettings, SolverIdentity, StationaryError, StationaryPoint};
 use crate::step::{
     Taken, apply_caps, cap_alpha, cap_displacement_atom, clip_owned, l2, max_atom_displacement,
     nlcg_opening_alpha, qn_istep, scale_displacement_to_atom_cap, take_step_with_options,
@@ -747,6 +748,9 @@ struct TangentModel {
 /// Long-lived solver. Algorithm memory lives here; `x` stays with the caller.
 pub struct Solver {
     dim: usize,
+    /// Method passed to [`Self::new`]. The path it takes also depends on
+    /// the settings [`Self::path_settings`] copies.
+    method: Method,
     control: Control,
     linesearch: LineSearch,
     line_options: LineSearchOptions,
@@ -1063,6 +1067,7 @@ impl Solver {
         let inner = Inner::from_method(&method, dim, istep);
         let mut solver = Self {
             dim,
+            method: method.clone(),
             control,
             linesearch,
             line_options,
@@ -1250,6 +1255,53 @@ impl Solver {
         } else {
             crate::OptimizerFamily::QuasiNewton
         }
+    }
+
+    /// Method this session was built with.
+    pub fn method(&self) -> &Method {
+        &self.method
+    }
+
+    /// Settings that decide the accepted path, copied from this session.
+    ///
+    /// [`PathSettings::control`] carries the stop norm the session compares,
+    /// including a norm set after construction. [`PathSettings`] names the
+    /// settings of a session it has no field for.
+    pub fn path_settings(&self) -> PathSettings {
+        let mut control = self.control.clone();
+        control.stop_norm = self.stop_norm;
+        PathSettings {
+            control,
+            linesearch: self.linesearch,
+            line_options: self.line_options,
+            atom_maxmove: self.atom_maxmove,
+            qn_step: self.qn_step,
+            accept: self.accept,
+            rigid_mode: self.rigid_mode,
+            project_rigid: self.project_rigid,
+            frozen: self.frozen.clone(),
+            pbc: self.pbc,
+            manifold: self.manifold.clone(),
+        }
+    }
+
+    /// Method and path settings of this session.
+    pub fn solver_identity(&self) -> SolverIdentity {
+        SolverIdentity::new(self.method.clone(), self.path_settings())
+    }
+
+    /// Record of the point in `report`, with this session as its solver.
+    ///
+    /// The value, point, gradient, stop and evaluation count come from
+    /// `report`, and the objective is not evaluated. The spectrum starts as
+    /// not computed; [`StationaryPoint::with_lowest_mode`] and
+    /// [`StationaryPoint::with_shifted_certificate`] add what the caller
+    /// computed at that point.
+    pub fn stationary_point(
+        &self,
+        report: &Report,
+    ) -> std::result::Result<StationaryPoint, StationaryError> {
+        StationaryPoint::from_report(report, self.solver_identity())
     }
 
     /// Install one geometry preconditioner.
