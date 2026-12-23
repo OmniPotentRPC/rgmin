@@ -15,6 +15,7 @@
 *** Changed
 
 - Upgrade ~rgsafemath-core~ to ~0.10.1~ and delegate ~vecops::nrm2_scaled~ to ~rgsafemath_core::blue_norm2~, adding runtime-detected x86_64 FMA scalar EFT helpers (~two_prod_fma3~, ~dot_ordered_fma~, ~dot3_fma~, ~dot_iter_fma~, ~dot_short_fma~, ~diff_sq_short_fma~) gated on the ~simd~ feature, ~RGMIN_SIMD~, and ~force_simd_path("scalar")~, plus compensated reductions and numerical hardening across ~minres~, ~rcg~, ~inverse_laplace~, ~laplace_quad~, and hyperbolic/unitary manifolds.
+- The portable bodies of ~vecops::dot~, ~sum~ and ~nrm2_diff~ are separate functions, compiled once each. rustc 1.100.1 crashes in its SLP vectorizer on a release build when the body of ~nrm2_diff~ is expanded in every scalar arm of the dispatch. The results keep the same bits.
 
 *** Fixed
 

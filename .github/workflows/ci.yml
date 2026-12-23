@@ -157,7 +157,9 @@ jobs:
       - run: cargo doc --locked --no-deps --features periodic-product
 
   # rustc 1.93 and 1.94 ship LLVM 21, whose loop vectorizer segfaulted on
-  # an f64::max reduction in session/drive.rs. Debug builds skip it.
+  # an f64::max reduction in session/drive.rs. The SLP vectorizer of rustc
+  # 1.100.1 segfaulted on vecops::nrm2_diff. Debug builds skip both passes,
+  # so stable is built in release mode here too.
   # `--all-features` on this line links SLEPc, PRIMME, ChASE and libkrylov,
   # so the job builds the default feature set, which contains scale_cap.
   release:
@@ -166,7 +168,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        toolchain: [1.93.0, 1.94.1]
+        toolchain: [1.93.0, 1.94.1, stable]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
