@@ -163,3 +163,15 @@
             assert!((v2[i] - rpv[i]).abs() < 1e-8, "{i} {} {}", v2[i], rpv[i]);
         }
     }
+
+    #[test]
+    fn a_short_mass_table_leaves_the_vector_unchanged() {
+        let pos = array![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let original = array![0.3, -0.1, 0.2, -0.4, 0.5, 0.1, 0.2, -0.3, 0.4];
+        let mut v = original.clone();
+        let masses = [12.0, 1.0];
+        project_horizontal(&mut v, pos.view(), Some(&masses), true);
+        for (a, b) in v.iter().zip(original.iter()) {
+            assert_eq!(*a, *b, "a short mass table changed the vector");
+        }
+    }

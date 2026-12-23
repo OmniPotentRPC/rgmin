@@ -2,6 +2,8 @@
 
 mod chart;
 mod constrained;
+#[cfg(test)]
+mod defects;
 pub(crate) mod drive;
 pub(crate) mod field;
 

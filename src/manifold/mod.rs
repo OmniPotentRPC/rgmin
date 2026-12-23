@@ -65,7 +65,7 @@ macro_rules! with_kind {
                 $body
             }
             ManifoldKind::MwRigid => {
-                let $f = MwRigid;
+                let $f = MwRigid::new();
                 $body
             }
             ManifoldKind::Grassmann => {
