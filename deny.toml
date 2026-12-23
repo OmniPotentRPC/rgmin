@@ -1,0 +1,53 @@
+# Dependency policy for cargo-deny, for Cargo.lock and python/Cargo.lock.
+# Run with: cargo deny check
+#           cargo deny --manifest-path python/Cargo.toml check
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+# Remove an entry when its crate moves. The two pyo3 entries belong to
+# python/Cargo.lock, the other two to Cargo.lock.
+ignore = [
+    { id = "RUSTSEC-2025-0143", reason = "capnp 0.20, behind `conf`: safe code can only reach it by building a constant or a schema by hand, which neither rgmin nor rgconf does. The fix is in capnp 0.24, which rgconf 0.6 to 0.8 do not accept." },
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1 through rgconf 0.6, behind `conf`: only its AVX-512 backend is affected, and 4.1 builds that backend with nightly compilers only." },
+    { id = "RUSTSEC-2026-0176", reason = "pyo3 0.24: only `nth` and `nth_back` of the iterators over lists and tuples are affected, which the binding does not call. The fix is in pyo3 0.29." },
+    { id = "RUSTSEC-2026-0177", reason = "pyo3 0.24: only `PyCFunction::new_closure` is affected, which the binding does not call. The fix is in pyo3 0.29." },
+]
+
+[licenses]
+version = 2
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Zlib",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+]
+# Both come with the feature `periodic-product` only. A binary that links
+# them has to meet the terms of the LGPL.
+exceptions = [
+    { allow = ["LGPL-3.0-or-later"], crate = "gmp-mpfr-sys" },
+    { allow = ["LGPL-3.0-or-later"], crate = "rug" },
+]
+confidence-threshold = 0.8
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
