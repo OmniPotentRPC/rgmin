@@ -319,6 +319,55 @@ fn the_remainder_weighs_a_coupling_by_the_blocks_it_joins() {
 }
 
 #[test]
+fn the_weights_of_a_graded_matrix_stay_in_the_exponent_range() {
+    // [1e200, e; e, 1e-200] has the determinant 1 - e^2, as [1, e; e, 1] has,
+    // although the ratio of its two scales overflows.
+    let e = 0.1;
+    let coupling = [0.0, e, e, 0.0];
+    let bound = log_det_change(&[1e-200, 0.0, 0.0, 1e200], &coupling, &coupling, 2);
+    let bound = bound.expect("a small coupling");
+    let y = e * 2.0_f64.sqrt();
+    // Six roundings of an entry, two of the norm, two of y and one each of
+    // the two entries of the inverse.
+    assert!((bound.relative - y).abs() <= 12.0 * U * y);
+    assert!(bound.total >= -(-e * e).ln_1p());
+}
+
+#[test]
+fn a_bound_outside_the_exponent_range_is_not_returned() {
+    // 1 / 1e-310 and 1e200 * 1e200 overflow.
+    assert!(matches!(
+        block_inverse_bounds(&[1e-310], &[0.0]),
+        Err(CertificateError::InvalidMajorant {
+            input: "block_inverse_bounds",
+            ..
+        })
+    ));
+    assert!(matches!(
+        partitioned_inverse_bounds(&[1e200], &[1e200], &[1.0], 1, 1),
+        Err(CertificateError::InvalidMajorant {
+            input: "partitioned_inverse_bounds",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn an_order_whose_square_wraps_does_not_fit_an_empty_table() {
+    let n = 1_usize << (usize::BITS / 2);
+    let refusal = |input| CertificateError::Dimension {
+        input,
+        len: 0,
+        expected: usize::MAX,
+    };
+    assert_eq!(log_det_change(&[], &[], &[], n), Err(refusal("inverse")));
+    assert_eq!(
+        partitioned_inverse_bounds(&[], &[], &[], n, n),
+        Err(refusal("leading"))
+    );
+}
+
+#[test]
 fn unusable_tables_are_refused() {
     let short = block_inverse_bounds(&[1.0, 1.0], &[0.0; 3]).expect_err("three entries");
     assert_eq!(

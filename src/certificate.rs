@@ -11,8 +11,10 @@
 //! quantity is the nearest estimate of the corresponding analytical majorant
 //! rather than a machine-rigorous enclosure. Products of three or more majorants
 //! keep their binary exponents apart until one final scaling, so a bound
-//! underflows or overflows only when its exact value does, and a non-finite
-//! bound is returned as [`CertificateError::InvalidMajorant`].
+//! underflows or overflows only when its exact value does. The exceptions are
+//! the matrix products in [`partitioned_inverse_bounds`] and
+//! [`log_det_change`], which run from left to right. A non-finite bound is
+//! returned as [`CertificateError::InvalidMajorant`].
 //!
 //! References:
 //! - L. V. Kantorovich and G. P. Akilov, *Functional Analysis*, 2nd ed.,
@@ -417,8 +419,15 @@ pub struct LogDetChange {
     pub relative: f64,
 }
 
-/// Check a table of `expected` nonnegative norms.
-fn norms(input: &'static str, table: &[f64], expected: usize) -> Result<(), CertificateError> {
+/// Check a `rows x columns` table of nonnegative norms.
+fn norms(
+    input: &'static str,
+    table: &[f64],
+    rows: usize,
+    columns: usize,
+) -> Result<(), CertificateError> {
+    // No slice has `usize::MAX` entries of this type.
+    let expected = rows.saturating_mul(columns);
     if table.len() != expected {
         return Err(CertificateError::Dimension {
             input,
@@ -430,6 +439,14 @@ fn norms(input: &'static str, table: &[f64], expected: usize) -> Result<(), Cert
         nonnegative(input, value)?;
     }
     Ok(())
+}
+
+/// The table of bounds, when every one of them is finite.
+fn finite(input: &'static str, bounds: Vec<f64>) -> Result<Vec<f64>, CertificateError> {
+    match bounds.iter().find(|bound| !bound.is_finite()) {
+        Some(&value) => Err(CertificateError::InvalidMajorant { input, value }),
+        None => Ok(bounds),
+    }
 }
 
 /// `A B` of row-major nonnegative tables, `rows x inner` and `inner x columns`.
@@ -470,7 +487,7 @@ pub fn block_inverse_bounds(
     coupling: &[f64],
 ) -> Result<Vec<f64>, CertificateError> {
     let n = smallest.len();
-    norms("coupling", coupling, n * n)?;
+    norms("coupling", coupling, n, n)?;
     let mut m: Vec<f64> = coupling.iter().map(|&c| -c).collect();
     for (i, &mu) in smallest.iter().enumerate() {
         m[i * n + i] = positive("smallest", mu)?;
@@ -494,7 +511,7 @@ pub fn block_inverse_bounds(
             }
         }
     }
-    Ok(m)
+    finite("block_inverse_bounds", m)
 }
 
 /// Norms of the blocks of `A^{-1}` for `A = [H, C; C^T, L]` from those of its
@@ -516,9 +533,9 @@ pub fn partitioned_inverse_bounds(
     n: usize,
     m: usize,
 ) -> Result<Vec<f64>, CertificateError> {
-    norms("leading", leading, n * n)?;
-    norms("coupling", coupling, n * m)?;
-    norms("schur", schur, m * m)?;
+    norms("leading", leading, n, n)?;
+    norms("coupling", coupling, n, m)?;
+    norms("schur", schur, m, m)?;
     let order = n + m;
     let mut bounds = vec![0.0; order * order];
     let solved = table_product(leading, coupling, n, n, m);
@@ -539,7 +556,7 @@ pub fn partitioned_inverse_bounds(
             bounds[(n + k) * order + n + l] = schur[k * m + l];
         }
     }
-    Ok(bounds)
+    finite("partitioned_inverse_bounds", bounds)
 }
 
 /// Bound on `log|det(A + E)| - log|det A|` for symmetric `A` and `E` in `n`
@@ -576,22 +593,25 @@ pub fn log_det_change(
     frobenius: &[f64],
     n: usize,
 ) -> Result<LogDetChange, CertificateError> {
-    norms("inverse", inverse, n * n)?;
-    norms("nuclear", nuclear, n * n)?;
-    norms("frobenius", frobenius, n * n)?;
+    norms("inverse", inverse, n, n)?;
+    norms("nuclear", nuclear, n, n)?;
+    norms("frobenius", frobenius, n, n)?;
     let first_order = crate::vecops::dot_slice(inverse, nuclear);
     let product = table_product(inverse, frobenius, n, n, n);
     let scale = (0..n)
-        .map(|i| positive("inverse", inverse[i * n + i]))
+        .map(|i| positive("inverse", inverse[i * n + i]).map(f64::sqrt))
         .collect::<Result<Vec<f64>, _>>()?;
-    let mut squares = crate::vecops::Acc::new();
-    for i in 0..n {
-        for j in 0..n {
-            let entry = product[i * n + j];
-            squares.add(entry * entry * (scale[j] / scale[i]));
+    // The entries of T^{-1} A^{-1} E T. The square roots and their reciprocals
+    // are finite, so an entry leaves the exponent range only by itself.
+    let mut weighted = product;
+    for (i, line) in weighted.chunks_exact_mut(n.max(1)).enumerate() {
+        for (entry, &column) in line.iter_mut().zip(&scale) {
+            if entry.is_finite() {
+                *entry = scaled_product([*entry, column, scale[i].recip()]);
+            }
         }
     }
-    let relative = squares.value().sqrt();
+    let relative = crate::vecops::nrm2_scaled(&weighted);
     if relative.is_nan() || relative >= 1.0 {
         return Err(CertificateError::LargePerturbation { relative });
     }
