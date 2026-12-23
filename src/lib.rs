@@ -186,6 +186,7 @@ mod sphere_lbfgs;
 /// Stabilized quasi-Newton steps for noisy gradients, free or under
 /// linear constraints.
 pub mod sqnm;
+mod stationary;
 mod step;
 /// One outer iteration. rgsaddle calls this; the host owns the loop.
 pub mod stepper;
@@ -368,6 +369,10 @@ pub use slq::{
     sym_eigh, tridiag_eigh,
 };
 pub use sqnm::{Sqnm, SqnmConfig, SqnmPlane, SqnmStep};
+pub use stationary::{
+    LowestCurvature, NegativeSpectrum, PathSettings, STATIONARY_FORMAT, SolverIdentity,
+    StationaryError, StationaryPoint,
+};
 pub use step::DEFAULT_ATOM_MAXMOVE;
 pub use stepper::Stepper;
 pub use trust::{RestrictedStep, TrustRegion};

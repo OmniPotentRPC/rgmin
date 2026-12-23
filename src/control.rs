@@ -102,7 +102,7 @@ impl NoiseFloor {
 /// assert_eq!(control.maxmove, Some(0.1));
 /// ```
 #[non_exhaustive]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Control {
     /// Iteration budget of [`crate::Solver::run`] and of the one-shot
     /// minimizers that take a control. One [`crate::Solver::step`] is one
