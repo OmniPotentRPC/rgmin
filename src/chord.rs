@@ -159,7 +159,8 @@ pub trait ChordProblem {
 
     /// Whether `trial`, one damped step from `x`, may be taken. A refused
     /// trial is damped further. It is not evaluated, unless the evaluator
-    /// [learns](Self::learns) from it.
+    /// [learns](Self::learns) from it. A trial with a NaN or an infinite
+    /// entry is refused before this call and never evaluated.
     fn admissible(&mut self, x: &[f64], trial: &[f64]) -> bool {
         let _ = (x, trial);
         true
@@ -307,8 +308,8 @@ pub struct ChordStep {
     pub damping: f64,
     /// Measure before the step.
     pub before: f64,
-    /// Measure at the last evaluated trial, or `before` when every trial was
-    /// inadmissible.
+    /// Measure at the last evaluated trial, or `before` when none was
+    /// evaluated.
     pub after: f64,
     /// Whether the last trial was taken.
     pub accepted: bool,
@@ -547,10 +548,17 @@ pub fn chord_newton<P: ChordProblem + ?Sized>(
             None => checked(problem.correction(&held.factor, &x, &at), x.len())?,
         };
         if !by_residual {
-            measure = problem.correction_norm(&correction);
-            if !measure.is_finite() {
+            let size = problem.correction_norm(&correction);
+            if !size.is_finite() {
+                // A level without a usable direction is left like one without
+                // a factor.
+                if ladder.can_raise() {
+                    ladder.raise();
+                    continue;
+                }
                 return Err(ChordError::NonFinite { steps });
             }
+            measure = size;
             if met(measure, rate) {
                 break ChordStatus::Converged;
             }
@@ -569,6 +577,11 @@ pub fn chord_newton<P: ChordProblem + ?Sized>(
                 .zip(&correction)
                 .map(|(x, dx)| x + damping * dx)
                 .collect();
+            // The correction of a singular or overflowed factor. The problem
+            // is not asked about a point that is none.
+            if !trial.iter().all(|value| value.is_finite()) {
+                continue;
+            }
             let admissible = problem.admissible(&x, &trial);
             if !(admissible || learns) {
                 continue;
@@ -1008,6 +1021,84 @@ mod tests {
         assert!((solved.x[0] - 1.0).abs() < 1e-14);
         assert_eq!(solved.steps, solved.attempts);
         assert_eq!(problem.evaluations, 1 + solved.steps);
+    }
+
+    /// `x = 2` with a given slope per level, which must not be evaluated at a
+    /// point that is not finite.
+    struct Line {
+        slopes: Vec<f64>,
+        asked: Vec<usize>,
+    }
+
+    impl ChordProblem for Line {
+        type Evaluation = f64;
+        type Factor = f64;
+        type Error = &'static str;
+
+        fn evaluate(&mut self, x: &[f64]) -> Result<f64, Self::Error> {
+            if x[0].is_finite() {
+                Ok(x[0] - 2.0)
+            } else {
+                Err("evaluated at a point that is not finite")
+            }
+        }
+
+        fn residual_norm(&self, at: &f64) -> f64 {
+            at.abs()
+        }
+
+        fn levels(&self) -> usize {
+            self.slopes.len()
+        }
+
+        fn factor(
+            &mut self,
+            _: &[f64],
+            _: &f64,
+            level: usize,
+        ) -> Result<Option<(f64, JacobianSource)>, Self::Error> {
+            self.asked.push(level);
+            Ok(Some((self.slopes[level], JacobianSource::Measured)))
+        }
+
+        fn correction(&mut self, j: &f64, _: &[f64], at: &f64) -> Result<Vec<f64>, Self::Error> {
+            Ok(vec![-at / j])
+        }
+
+        fn admissible(&mut self, _: &[f64], trial: &[f64]) -> bool {
+            assert!(trial[0].is_finite(), "asked about {}", trial[0]);
+            true
+        }
+    }
+
+    #[test]
+    fn a_correction_that_is_not_finite_is_never_evaluated() {
+        for measure in [ChordMeasure::Residual, ChordMeasure::Correction] {
+            let options = ChordOptions::default().with_measure(measure);
+            let run = |slopes: &[f64]| {
+                let mut problem = Line {
+                    slopes: slopes.to_vec(),
+                    asked: Vec::new(),
+                };
+                let solved = chord_newton(&mut problem, vec![1.0], None, &options);
+                (solved, problem.asked)
+            };
+            for bad in [0.0, f64::NAN] {
+                // The next level is asked for a direction.
+                let (solved, asked) = run(&[bad, 1.0]);
+                assert_eq!(solved.expect("an exact second level").x, [2.0]);
+                assert_eq!(asked, [0, 1]);
+                let refusal = run(&[bad]).0.err();
+                let expected = match measure {
+                    ChordMeasure::Residual => ChordError::Rejected {
+                        measure: 1.0,
+                        damping: 0.125,
+                    },
+                    ChordMeasure::Correction => ChordError::NonFinite { steps: 0 },
+                };
+                assert_eq!(refusal, Some(expected), "slope {bad}, {measure:?}");
+            }
+        }
     }
 
     /// Gradient of `(x² − 1)²/4 + x y/2 + y²`, stationary at
