@@ -1513,9 +1513,9 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-core"
-version = "0.4.0"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ef889650761d7301887d3e85c89c56d4ee193745152a74bfe504a9e7f20219c0"
+checksum = "7b63dc6f7a03edf2dd82e1c79d56fd5f1cfd413d38ea7e2f8c2278352dcea15e"
 dependencies = [
  "faer",
  "libm",
