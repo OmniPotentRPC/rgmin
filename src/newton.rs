@@ -1316,7 +1316,7 @@ impl BunchKaufman {
         rhs: &mut [f64],
         columns: usize,
     ) -> std::result::Result<(), LdlError> {
-        use crate::vecops::{axpy_slice, scale_slice};
+        use crate::vecops::axpy_slice;
 
         let n = self.n;
         if n.checked_mul(columns) != Some(rhs.len()) {
@@ -1351,7 +1351,11 @@ impl BunchKaufman {
                     if d == 0.0 {
                         return Err(LdlError::Singular { index });
                     }
-                    scale_slice(d.recip(), &mut x[index * columns..(index + 1) * columns]);
+                    // The reciprocal of a subnormal pivot can overflow where
+                    // the quotient does not.
+                    for value in &mut x[index * columns..(index + 1) * columns] {
+                        *value /= d;
+                    }
                 }
                 PivotBlock::Two {
                     index,
@@ -1359,16 +1363,17 @@ impl BunchKaufman {
                     d01,
                     d11,
                 } => {
-                    // Scaled by the off-diagonal entry, the largest of the
-                    // three, so that no product leaves the exponent range.
+                    // Scaled by the off-diagonal entry. The pivot rule keeps
+                    // `a b` below `\alpha^2`, so the determinant neither
+                    // cancels nor leaves the exponent range.
                     let (a, b) = (d00 / d01, d11 / d01);
-                    let scale = (d01 * (a * b - 1.0)).recip();
+                    let pivot = d01 * (a * b - 1.0);
                     let (first, second) =
                         x[index * columns..(index + 2) * columns].split_at_mut(columns);
                     for (y0, y1) in first.iter_mut().zip(second) {
                         let (b0, b1) = (*y0, *y1);
-                        *y0 = (b * b0 - b1) * scale;
-                        *y1 = (a * b1 - b0) * scale;
+                        *y0 = (b * b0 - b1) / pivot;
+                        *y1 = (a * b1 - b0) / pivot;
                     }
                 }
             }
@@ -2151,6 +2156,21 @@ mod tests {
             assert!((b[1] - 1.0).abs() <= 4.0 * f64::EPSILON);
             assert!((b[0] - 1.75).abs() <= 8.0 * f64::EPSILON);
         }
+    }
+
+    #[test]
+    fn subnormal_pivots_are_divided_by() {
+        // Their reciprocals overflow. Small multiples of a subnormal number
+        // are exact, and so are their quotients.
+        let s = 1e-310;
+        let one = BunchKaufman::factor(&[s], 1).expect("factor");
+        let mut b = [3.0 * s];
+        one.solve_in_place(&mut b, 1).expect("solve");
+        assert_eq!(b, [3.0]);
+        let two = BunchKaufman::factor(&[0.0, s, s, 0.0], 2).expect("factor");
+        let mut b = [s, 2.0 * s];
+        two.solve_in_place(&mut b, 1).expect("solve");
+        assert_eq!(b, [2.0, 1.0]);
     }
 
     #[test]
