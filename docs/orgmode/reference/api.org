@@ -16,6 +16,8 @@ The types a host works with:
 |---+---|
 | ~Solver~ | One stepper step. Hosts own the loop. |
 | ~Lbfgs~ | Persistent limited-memory quasi-Newton; ~minimize_box~ keeps iterates in bounds. |
+| ~Sqnm~ | Stabilized quasi-Newton steps, free or on planes that move with the iterate. |
+| ~bb1_length~ | Barzilai-Borwein length of a move, ~None~ where it measures no positive curvature. |
 | ~Method~ / ~Control~ / ~LineSearch~ | Which step, and how far. |
 | ~ManifoldKind~ | ~project~ / ~retract~ / ~transport~. |
 | ~RiemannianManifold~ | Stiefel, SPD and product handles; see the manifold page. |

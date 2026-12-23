@@ -33,6 +33,9 @@ python3 docs/figures/architecture/draw_hourglass.py
 
 - =Lbfgs= :: Persistent pair history, two-loop recursion, eOn cap by default. ~LbfgsStep::Wolfe~ opts into the line search.
   Hopping chains hold this type (anneal ~WarmLbfgs~ is a handle).
+- =Sqnm= :: Points and gradients of the last moves. One call is one
+  step on the planes the host gives. It is not a =Method= of =Solver=
+  and has no C entry.
 - =Solver= :: Method-agnostic session. One =step= is one outer
   iteration. The C type =rgmin_solver_t= is a pointer to this.
 - =StopReason= :: Typed stop on =Report=, beside =Status=.
