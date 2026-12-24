@@ -1,1 +1,0 @@
-`BfgsModel::eigh` returns its eigenvalues in ascending order. The rotations stop when each coupling is small against its own two diagonal entries, not against the largest entry of the matrix, so a small eigenvalue keeps its digits.

@@ -8,6 +8,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- towncrier release notes start -->
 
+## [2.1.0] - 2026-12-23
+
+### Added
+
+- `small_eigen` solves a small symmetric eigenproblem and the trust step `(B + λ I) s = -g`. Cyclic Jacobi returns eigenvalues in ascending order with eigenvectors and bounds on the residual and the loss of orthogonality. A symmetric tridiagonal matrix returns its eigenvalues and, on request, the first components or every eigenvector. The trust step includes the hard case and both signs of the null-space component.
+
+### Changed
+
+- `BfgsModel::eigh` returns its eigenvalues in ascending order. The rotations stop when each coupling is small against its own two diagonal entries, not against the largest entry of the matrix, so a small eigenvalue keeps its digits.
+
+### Fixed
+
+- The capped L-BFGS step, the L-BFGS step under a trust radius, the SR trust step and the Newton-CG step remove only the rigid motions that are symmetries of the session. With frozen coordinates, periodic axes, broken axes, the mass metric or mass-weighted coordinates they removed all three translations and all three rotations in unit mass. A slab with frozen atoms moved, although its frozen coordinates had no force, and a run could report convergence there; a cell could not turn its atoms, and a molecule in a field could not move along the field. A free molecule in unit mass keeps its steps bit for bit.
+
+
 ## [2.0.0] - 2026-12-23
 
 ### Added

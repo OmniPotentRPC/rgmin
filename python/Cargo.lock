@@ -592,7 +592,7 @@ dependencies = [
 
 [[package]]
 name = "rgmin"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "dlpk",
  "eindir-core",
@@ -606,7 +606,7 @@ dependencies = [
 
 [[package]]
 name = "rgmin-py"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ndarray",
  "pyo3",
