@@ -47,7 +47,7 @@ gauss-jacobi-quad = { version = "0.6.0", default-features = false, features = ["
 dlpk = { version = "0.1.5", features = ["ndarray"] }
 ndarray = "0.17"
 libm = "0.2.16"
-rgsafemath-core = "0.11"
+rgsafemath-core = "0.12"
 thiserror = "2"
 rand = "0.9"
 rayon = { version = "1.10", optional = true }
