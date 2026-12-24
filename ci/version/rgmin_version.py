@@ -15,7 +15,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
-VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
+_manifest = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+VERSION = _manifest["package"]["version"]
+RUST_VERSION = _manifest["package"]["rust-version"]
+_deps = _manifest["dependencies"]
+TUTORIAL_DEPS = (
+    f"rgmin@={VERSION} ndarray@{_deps['ndarray']} eindir-core@{_deps['eindir-core']['version']}"
+)
 
 _SEMVER = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", VERSION)
 if _SEMVER is None:

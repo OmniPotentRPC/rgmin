@@ -6,6 +6,7 @@ rust-version = "1.89"
 license = "MIT"
 description = "Local first-order minimization and Riemannian steppers."
 repository = "https://github.com/OmniPotentRPC/rgmin"
+documentation = "https://rgmin.rgoswami.me/"
 readme = "README.md"
 exclude = ["bench/"]
 keywords = ["optimization", "conjugate-gradient", "linesearch"]

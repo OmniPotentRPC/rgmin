@@ -3,18 +3,20 @@
 Quickstart
 ----------
 
-This tutorial minimizes the 2-D Rosenbrock banana from the classic start ``(-1.2, 1.0)`` with the default L-BFGS step, the line-search-free cap of 0.2.
+Minimize the two-dimensional Rosenbrock function from ``(-1.2, 1.0)``.
+The initial value is 24.2. Both squared terms vanish at ``(1, 1)``, so the minimum value is zero.
+The default L-BFGS step caps the displacement at 0.2 and takes no line search.
 
 What you will need
 ~~~~~~~~~~~~~~~~~~
 
-Rust 1.88 or newer, and a new Cargo project with the release from crates.io:
+Use Rust 1.89 or newer to create a project and install the release from crates.io.
 
 .. code:: bash
 
     cargo new rosenbrock
     cd rosenbrock
-    cargo add rgmin@0.9 ndarray@0.17 eindir-core@0.6
+    cargo add rgmin@=2.1.0 ndarray@0.17 eindir-core@0.6.0
 
 Each sample below is a whole program. Put it in ``src/main.rs`` and run it with ``cargo run``.
 The same programs are ``examples/tutorial_quickstart.rs`` and ``examples/tutorial_session.rs`` in the repository, and continuous integration runs both.
@@ -22,11 +24,11 @@ The same programs are ``examples/tutorial_quickstart.rs`` and ``examples/tutoria
 To follow the ``develop`` branch instead, take rgmin from git as :doc:`../howto/install` shows.
 ``eindir-core`` 0.6 still comes from crates.io, so the samples below compile on either route.
 
-Rust
-~~~~
+Minimize with a closure
+~~~~~~~~~~~~~~~~~~~~~~~
 
-A closure is enough.
-The stepper does not care who owns the potential.
+The closure returns the function value and the two partial derivatives.
+If a calculator gives forces, change their sign to obtain the gradient.
 
 .. code:: rust
 
@@ -51,11 +53,14 @@ The stepper does not care who owns the potential.
         assert!(x[0] > 0.9);
     }
 
-Session
-~~~~~~~
+The example exits silently when the assertion passes.
+To inspect the point and the value, add ``println!("{x:?} f={_f}");`` before the assertion.
+
+Take one step per call
+~~~~~~~~~~~~~~~~~~~~~~
 
 Hosts that already own an outer loop hold a ``Solver`` and call ``step`` once per iteration.
-The host also decides when to stop, here when the gradient norm drops below 1e-4:
+The loop stops when the gradient norm drops below 1e-4 or the step count reaches 200.
 
 .. code:: rust
 
@@ -91,11 +96,10 @@ The session uses the same line-search-free cap unless the caller sets ``LbfgsSte
 
 :doc:`Retract onto an embedded manifold <../howto/manifolds>` shows how ``set_manifold`` keeps each step on a sphere, a rigid-body quotient or another set.
 
-What just happened
-~~~~~~~~~~~~~~~~~~
+Check the result
+~~~~~~~~~~~~~~~~
 
-1. ``Lbfgs::minimize`` ran the two-loop recursion on the Rosenbrock banana from ``(-1.2, 1.0)``.
-
-2. The closure returned ``(f, g)``; the crate never needed a named potential type.
-
-3. The ``Solver`` session took one step per call, refused any step that raised the energy, and left the stop test to the caller.
+The last assertion checks that each coordinate lies within 0.001 of 1.
+Reaching the step limit alone says nothing about the gradient.
+Inspect ``rep.grad_norm`` on the last step before accepting a result from a different objective.
+The :doc:`stopping guide <../howto/stopping>` describes the other reasons a run can end.

@@ -67,6 +67,7 @@ html_extra_path = ["robots.txt", "../../llms.txt", "llms-full.txt"]
 html_theme_options = {
     "github_url": "https://github.com/OmniPotentRPC/rgmin",
     "accent_color": "indigo",
+    "show_ai_links": False,
     "dark_code": True,
     "globaltoc_expand_depth": 1,
     "light_logo": "_static/rgmin-notext-light.webp",
@@ -145,7 +146,7 @@ html_context = {
     "source_user": "OmniPotentRPC",
     "source_repo": "rgmin",
     "source_version": "main",
-    "source_docs_path": "/docs/source/",
+    "source_docs_path": "/",
 }
 
 html_sidebars = {
