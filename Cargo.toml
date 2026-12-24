@@ -43,7 +43,7 @@ periodic-product = ["dep:rug"]
 
 [dependencies]
 eindir-core = { version = "0.6.0", features = ["capi"] }
-gauss-jacobi-quad = { version = "0.6.0", default-features = false, features = ["spectral"] }
+gauss-jacobi-quad = { version = "0.6.1", default-features = false, features = ["spectral"] }
 dlpk = { version = "0.1.5", features = ["ndarray"] }
 ndarray = "0.17"
 libm = "0.2.16"
@@ -55,7 +55,7 @@ multiversion = { version = "=0.9.0", optional = true }
 highs = { version = "2.1", optional = true }
 highs-sys = { version = "1.12", optional = true }
 readcon-core = { version = "0.27.3", optional = true }
-rgdesc-core = { version = "0.4.0", optional = true }
+rgdesc-core = { version = "0.4.4", optional = true }
 rug = { version = "1.30.0", default-features = false, features = ["complex", "float"], optional = true }
 capnp = { version = "0.20", optional = true }
 # The three schemas that `conf` reads have the same fields from 0.6 to 0.8, so
