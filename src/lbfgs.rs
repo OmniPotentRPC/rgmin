@@ -1420,7 +1420,8 @@ impl Lbfgs {
                 Some(true)
             }
             EonSeed::Scale(h0) => {
-                if !(h0.is_finite() && h0 > 0.0 && max_atom.is_finite() && max_atom > 0.0) {
+                // Infinity is a cleared cap: no length to shorten to. NaN is not a cap.
+                if !(h0.is_finite() && h0 > 0.0 && max_atom > 0.0 && !max_atom.is_nan()) {
                     return None;
                 }
                 if self.compact_tr && !self.memory.is_empty() && self.install_compact(g, max_atom) {

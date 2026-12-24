@@ -56,7 +56,9 @@ The number is in the coordinate unit, so a geometry stored in
 angstroms is capped at 0.2 Å. ``scale_step_atom`` limits the largest
 per-atom displacement. It does not limit the Euclidean norm of the
 whole step. A positive argument replaces the default. A non-positive
-argument clears the cap, and that choice stays in force if
+or non-finite argument clears the cap. L-BFGS does not put the default
+length back, and a session that never calls the setter keeps that
+default. The cleared choice stays in force if
 ``set_maxmove`` or ``set_manifold`` is called later. A positive
 ``Control.maxmove``, with no call to ``set_atom_maxmove``, is the
 Euclidean step limit and leaves the per-atom default off. A
@@ -66,7 +68,11 @@ non-Cartesian manifold has no default.
 `quick-min <../explanation/quickmin.rst>`_. ``set_quickmin_adapt(false)``
 keeps the reference fixed time step. ``set_quickmin_cell(at)`` gives the
 atoms and the cell their own velocities. The displacement cap is the
-same ``set_atom_maxmove`` the other methods use.
+same ``set_atom_maxmove`` the other methods use. FIRE, FIRE 2.0 and
+quick-min refuse a trial that leaves the wide box an unbounded
+objective uses. The error says the step crosses the coordinate box,
+and the coordinates stay where they were. A tighter objective box
+still clips, and a coordinate box set on the session still clips.
 
 To run eOn's quick-min, or the per-atom variant, set the options after
 building the session:

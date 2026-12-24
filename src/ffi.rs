@@ -77,9 +77,10 @@ pub enum rgmin_status_t {
 fn status_from_error(e: &Error) -> rgmin_status_t {
     set_last_error(&e.to_string());
     match e {
-        Error::Oracle { .. } | Error::FireStalled { .. } | Error::AcceptStalled { .. } => {
-            rgmin_status_t::RGMIN_INTERNAL_ERROR
-        }
+        Error::Oracle { .. }
+        | Error::StepCrossesBox
+        | Error::FireStalled { .. }
+        | Error::AcceptStalled { .. } => rgmin_status_t::RGMIN_INTERNAL_ERROR,
         Error::EigenUnavailable { .. } => rgmin_status_t::RGMIN_UNAVAILABLE,
         Error::Constraint(c) => {
             LAST_CONSTRAINT.with(|kind| kind.set(constraint_kind(c)));
@@ -3247,7 +3248,9 @@ pub unsafe extern "C" fn rgmin_solver_lbfgs_trust_radius(solver: *const rgmin_so
 /// Ordinary starts use `0.1 I` and a five-value nonmonotone window.
 /// An installed exponential preconditioner replaces that scalar seed,
 /// including the steepest fallbacks. Newton and dogleg scale a saddle
-/// kick to this length. Non-positive or non-finite clears it.
+/// kick to this length. Non-positive or non-finite clears it. A cleared
+/// cap is no cap: the default eOn length is not written back. A session
+/// that never calls this keeps that default.
 ///
 /// # Safety
 /// `solver` is null or a live session from [`rgmin_solver_create`].
@@ -4415,6 +4418,11 @@ pub unsafe extern "C" fn rgmin_solver_evals(solver: *const rgmin_solver_t) -> us
 }
 
 /// One outer iteration. `x` is in/out. Callbacks live for this call only.
+/// FIRE, FIRE 2.0 and quick-min return `RGMIN_INTERNAL_ERROR` when the
+/// trial leaves the wide box an unbounded objective uses. The last error
+/// text is that of [`Error::StepCrossesBox`], and `x` stays at the last
+/// accepted point. A tighter objective box still clips, and a coordinate
+/// box set on the session still clips.
 ///
 /// # Safety
 /// `solver` is null or a live session from [`rgmin_solver_create`].

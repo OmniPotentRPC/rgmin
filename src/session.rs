@@ -1890,14 +1890,85 @@ impl Solver {
         self.apply_default_atom_cap();
     }
 
+    /// Per-atom length of the eOn or scaled L-BFGS step.
+    ///
+    /// Infinity is no limit. A cleared [`Self::set_atom_maxmove`] stores that,
+    /// and a negative or infinite Euclidean cap does the same when the
+    /// setter was never called. A session that never called the setter
+    /// keeps the length stored on the step, which is the eOn default.
+    fn motion_cap(&self) -> Result<f64> {
+        match self.lbfgs_step() {
+            LbfgsStep::Capped { max_atom } | LbfgsStep::Scaled { max_atom }
+                if max_atom > 0.0 && !max_atom.is_nan() =>
+            {
+                if !self.atom_maxmove_set
+                    && matches!(self.control.maxmove, Some(cap) if cap < 0.0 || cap.is_infinite())
+                {
+                    Ok(f64::INFINITY)
+                } else {
+                    Ok(max_atom)
+                }
+            }
+            _ => Err(Error::LbfgsCap {
+                what: "the cap is not positive",
+            }),
+        }
+    }
+
+    /// The unclipped trial leaves the wide box [`Oracle::unbounded`] builds.
+    ///
+    /// A tighter objective end still clips onto its wall. A session
+    /// coordinate box clips as well, so that case is not a refusal.
+    fn crosses_objective_box(
+        coordinate_box: bool,
+        low: ArrayView1<f64>,
+        high: ArrayView1<f64>,
+        trial: ArrayView1<f64>,
+    ) -> bool {
+        if coordinate_box {
+            return false;
+        }
+        // An end is wide when it is at or beyond the box `Oracle::unbounded`
+        // builds, or when that side has no finite end. A trial strictly
+        // past a wide finite end, and a non-finite trial on a wide side,
+        // would otherwise be accepted on the wall.
+        let past_wide = |t: f64, end: f64, low_side: bool| {
+            let wide = if low_side {
+                (end.is_infinite() && end.is_sign_negative()) || end <= crate::oracle::UNBOUNDED_LO
+            } else {
+                (end.is_infinite() && end.is_sign_positive()) || end >= crate::oracle::UNBOUNDED_HI
+            };
+            if !wide {
+                return false;
+            }
+            if !t.is_finite() {
+                return true;
+            }
+            if !end.is_finite() {
+                return false;
+            }
+            if low_side { t < end } else { t > end }
+        };
+        trial
+            .iter()
+            .zip(low.iter())
+            .zip(high.iter())
+            .any(|((&t, &lo), &hi)| past_wide(t, lo, true) || past_wide(t, hi, false))
+    }
+
     /// eOn `maxAtomMotionAppliedV`. Preferred over the Euclidean cap.
     ///
     /// A fresh Cartesian session holds [`crate::DEFAULT_ATOM_MAXMOVE`]
     /// when `Method::installs_default_atom_cap` is set. BFGS, dogleg,
     /// and FIRE 2.0 start without that cap. A positive `maxmove`
     /// replaces the value in force. A non-positive or non-finite value
-    /// clears the cap. The ASE line search still reads a finite
-    /// non-positive value as ASE's `maxstep`.
+    /// clears the cap. A cleared cap is no cap: an L-BFGS session does
+    /// not put the default eOn length back. A session that never calls
+    /// this keeps that default. The ASE line search still reads a finite
+    /// non-positive value as ASE's `maxstep`. FIRE, FIRE 2.0 and
+    /// quick-min refuse a trial that leaves the wide box an unbounded
+    /// objective uses. A tighter objective box still clips, and a
+    /// coordinate box set on the session still clips.
     pub fn set_atom_maxmove(&mut self, maxmove: f64) {
         self.atom_maxmove_set = true;
         self.atom_maxmove_request = Some(maxmove).filter(|cap| cap.is_finite());
@@ -1905,7 +1976,8 @@ impl Solver {
             .atom_maxmove_request
             .filter(|cap| crate::step::binding(*cap));
         if let Inner::Lbfgs(solver) = &mut self.inner {
-            let cap = self.atom_maxmove.unwrap_or(crate::lbfgs::EON_MAX_MOVE);
+            // None is a cleared cap. Infinity is no length limit.
+            let cap = self.atom_maxmove.unwrap_or(f64::INFINITY);
             match &mut solver.step {
                 LbfgsStep::Capped { max_atom } | LbfgsStep::Scaled { max_atom } => {
                     *max_atom = cap;
@@ -4738,11 +4810,7 @@ impl Solver {
             let gs: Vec<f64> = grad.iter().copied().collect();
             self.ensure_lindh(&xs, &gs, |p| obj.grad(ArrayView1::from(p)));
         }
-        let Some(cap) = self.lbfgs_step().capped_limit() else {
-            return Err(Error::LbfgsCap {
-                what: "the cap is not positive",
-            });
-        };
+        let cap = self.motion_cap()?;
         let mut txn = match &mut self.inner {
             Inner::Lbfgs(solver) => solver.begin_txn(),
             _ => {
@@ -7284,6 +7352,24 @@ impl Solver {
                                 );
                             }
                             let bounds = obj.bounds();
+                            // A step that leaves the wide box is refused.
+                            // Clipping it onto that wall would accept a point
+                            // the step never proposed. A tighter objective
+                            // box, and a session coordinate box, still clip.
+                            #[cfg(feature = "highs")]
+                            let coordinate_box = boxed;
+                            #[cfg(not(feature = "highs"))]
+                            let coordinate_box = false;
+                            if Self::crosses_objective_box(
+                                coordinate_box,
+                                bounds.low.view(),
+                                bounds.high.view(),
+                                trial.view(),
+                            ) {
+                                state.restore(saved);
+                                *x = start;
+                                return Err(Error::StepCrossesBox);
+                            }
                             if (bounds.low.iter().any(|v| v.is_finite())
                                 || bounds.high.iter().any(|v| v.is_finite()))
                                 && trial.iter().all(|v| v.is_finite())
@@ -8172,10 +8258,7 @@ impl Solver {
                 what: "requires an L-BFGS session",
             });
         }
-        let cap = self
-            .lbfgs_step()
-            .capped_limit()
-            .unwrap_or(crate::lbfgs::EON_MAX_MOVE);
+        let cap = self.motion_cap().unwrap_or(crate::lbfgs::EON_MAX_MOVE);
         self.trust = on;
         self.trust_delta = cap;
         self.trust_max = cap;
@@ -8795,7 +8878,26 @@ impl Solver {
                     } else {
                         apply_caps(x, &mut trial, self.atom_maxmove, self.control.maxmove_cap());
                     }
-                    trial = obj.bounds().clip(trial.view());
+                    let bounds = obj.bounds();
+                    // A step that leaves the wide box is refused. Clipping
+                    // it onto that wall would accept a point the step never
+                    // proposed. A tighter objective box, and a session
+                    // coordinate box, still clip.
+                    #[cfg(feature = "highs")]
+                    let coordinate_box = boxed;
+                    #[cfg(not(feature = "highs"))]
+                    let coordinate_box = false;
+                    if Self::crosses_objective_box(
+                        coordinate_box,
+                        bounds.low.view(),
+                        bounds.high.view(),
+                        trial.view(),
+                    ) {
+                        *state = saved_state;
+                        *session = saved_session;
+                        return Err(Error::StepCrossesBox);
+                    }
+                    trial = bounds.clip(trial.view());
                     if session.options.rescale_on_clamp {
                         quickmin_rescale_velocity(&mut state.vel, &dx, &(&trial - &*x));
                     }

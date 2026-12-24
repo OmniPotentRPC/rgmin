@@ -175,9 +175,7 @@ impl Solver {
         if self.scratch.len() != n {
             self.scratch = Array1::zeros(n);
         }
-        let cap = self.lbfgs_step().capped_limit().ok_or(Error::LbfgsCap {
-            what: "the cap is not positive",
-        })?;
+        let cap = self.motion_cap()?;
         let mut value = fill(x.view(), &mut self.last_grad);
         self.stops.seed(Some(value));
         let base = self.evals;

@@ -129,6 +129,11 @@ pub enum Error {
         /// What the host callback failed to produce.
         what: &'static str,
     },
+    /// The trial leaves the wide box an unbounded objective uses, and no
+    /// session coordinate box clips it back. A tighter objective box still
+    /// clips.
+    #[error("step crosses the coordinate box")]
+    StepCrossesBox,
     /// The dense QN family cannot resolve the requested trust radius.
     #[error("restricted QN step did not converge")]
     RestrictedStep,
