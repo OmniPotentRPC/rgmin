@@ -34,8 +34,9 @@
 //!
 //! An evaluator with noise has a residual floor. A step that fails from a
 //! fresh Jacobian below [`ChordOptions::floor`] ends the solve at the current
-//! point with [`ChordStatus::AtFloor`] instead of an error, because no
-//! Jacobian lowers the residual further (Tisseur 2001).
+//! point with [`ChordStatus::AtFloor`] instead of an error. Newton's method
+//! in floating point lowers the residual until a floor that a Jacobian
+//! error which still contracts does not remove (Tisseur 2001, Corollary 2.5).
 //!
 //! # Secant refresh
 //!
