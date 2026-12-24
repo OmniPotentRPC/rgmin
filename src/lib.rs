@@ -350,7 +350,10 @@ pub use rcg::{
     RCG_WOLFE_MAX_ITER, RcgBeta, RcgMin, RcgOptions, RcgTransport, minimize_rcg, scaled_transport,
 };
 pub use report::{Report, Status, StopReason};
-pub use rigid::{RigidMode, RigidRequest, RigidWorkspace, align_rigid};
+pub use rigid::{
+    RigidMode, RigidRequest, RigidWorkspace, SuperpositionError, align_rigid,
+    quaternion_from_spectrum, rigid_quaternion, rigid_rotation, rotation_about_origin,
+};
 pub use rlbfgs::{
     HUANG_ARMIJO, HUANG_BACKTRACK, HUANG_CAUTIOUS_SLOPE, HUANG_GRADIENT_RATIO,
     HUANG_LINESEARCH_MAX, HUANG_MEMORY, Rlbfgs, minimize_rlbfgs,
