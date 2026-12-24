@@ -575,6 +575,8 @@ pub(crate) struct NewtonCgRequest<'a> {
     /// Frozen coordinates. The trust step is zero there, so a negative
     /// curvature on a frozen coordinate is not a direction this attempt takes.
     pub frozen: Option<&'a [u8]>,
+    /// Rotation kept on a periodic cell. `None` drops every rotation there.
+    pub rotation_axis: Option<[f64; 3]>,
 }
 
 /// Point, radius, and the products this attempt spent.
@@ -938,7 +940,7 @@ where
     // onto the Euclidean trust sphere before the displacement cap.
     let mut p = p_cg.clone();
     if let Some(rigid) = &req.rigid {
-        project_out_rigid(&mut p, rigid)?;
+        project_out_rigid(&mut p, rigid, req.rotation_axis)?;
     }
     if let Some(mask) = crate::frozen::FrozenMask::new(req.frozen, p.len()) {
         mask.clear(&mut p);
@@ -1154,6 +1156,7 @@ where
                 seed: step as u64,
                 manifold: None,
                 frozen: None,
+                rotation_axis: None,
             },
             &action,
             caller_precond,

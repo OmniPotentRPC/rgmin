@@ -10,6 +10,7 @@ pub(crate) fn project_out_rot_trans(vec: &mut Array1<f64>, pos: ArrayView1<f64>)
 pub(crate) fn project_out_rigid(
     vec: &mut Array1<f64>,
     req: &RigidRequest<'_>,
+    axis: Option<[f64; 3]>,
 ) -> Result<(), crate::Error> {
     let Some(vs) = vec.as_slice_mut() else {
         return Ok(());
@@ -17,7 +18,13 @@ pub(crate) fn project_out_rigid(
     thread_local! {
         static WS: RefCell<RigidWorkspace> = RefCell::new(RigidWorkspace::new());
     }
-    WS.with(|ws| ws.borrow_mut().project(vs, req))
+    WS.with(|ws| {
+        let mut ws = ws.borrow_mut();
+        // The workspace is reused. Clearing the axis here stops one call
+        // from keeping a rotation the next call did not name.
+        ws.set_kept_rotation(axis);
+        ws.project(vs, req)
+    })
 }
 
 /// Horizontal space of `R^{3N}/SE(3)` or `R^{3N}/T(3)`.
@@ -46,7 +53,7 @@ pub(crate) fn project_horizontal(
     );
     req.masses = masses;
     req.mass_metric = masses.is_some();
-    project_out_rigid(vec, &req)
+    project_out_rigid(vec, &req, None)
 }
 
 /// Eckart projection in the chart `q_i = sqrt(m_i) x_i`.
@@ -76,5 +83,5 @@ pub(crate) fn project_chart(
     req.masses = masses;
     req.mass_weighted_coords = true;
     req.mass_metric = false;
-    project_out_rigid(vec, &req)
+    project_out_rigid(vec, &req, None)
 }

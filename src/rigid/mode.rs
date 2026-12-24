@@ -97,4 +97,7 @@ pub struct RigidWorkspace {
     n: usize,
     anchor_n: usize,
     rank: usize,
+    /// Unit axis kept when the coordinate rotations are not all built.
+    /// Periodicity drops those rotations; a wire still rotates about its axis.
+    kept_rotation: Option<[f64; 3]>,
 }

@@ -1,0 +1,1 @@
+`Solver::set_rigid_rotation_axis` and `RigidWorkspace::set_kept_rotation` name one axis whose rotation stays a rigid motion when a periodic cell has dropped the coordinate rotations. A wire along the diagonal of its cell has such an axis.

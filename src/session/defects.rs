@@ -397,3 +397,68 @@ fn a_flat_spectral_pair_stays_the_ambient_difference() {
         assert!((a - b).abs() <= 1e-12);
     }
 }
+
+fn spin_about(pos: &[f64], axis: [f64; 3]) -> Array1<f64> {
+    let nat = pos.len() / 3;
+    let mut com = [0.0; 3];
+    for i in 0..nat {
+        for d in 0..3 {
+            com[d] += pos[3 * i + d] / nat as f64;
+        }
+    }
+    let n = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+    let w = [axis[0] / n, axis[1] / n, axis[2] / n];
+    let mut g = Array1::zeros(pos.len());
+    for i in 0..nat {
+        let r = [
+            pos[3 * i] - com[0],
+            pos[3 * i + 1] - com[1],
+            pos[3 * i + 2] - com[2],
+        ];
+        g[3 * i] = r[1] * w[2] - r[2] * w[1];
+        g[3 * i + 1] = r[2] * w[0] - r[0] * w[2];
+        g[3 * i + 2] = r[0] * w[1] - r[1] * w[0];
+    }
+    g
+}
+
+fn nrm(v: &Array1<f64>) -> f64 {
+    v.iter().map(|a| a * a).sum::<f64>().sqrt()
+}
+
+#[test]
+fn a_wire_along_the_body_diagonal_keeps_that_rotation() {
+    let pos = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.2, 0.8, 0.1];
+    let x = Array1::from(pos.to_vec());
+    let along = spin_about(&pos, [1.0, 1.0, 1.0]);
+    let perp = spin_about(&pos, [1.0, -1.0, 0.0]);
+    let mut solver = Solver::new(Method::lbfgs(), Control::default(), pos.len());
+    solver.set_pbc_axes(true, true, true);
+    let mut open = along.clone();
+    solver.remove_rigid(&mut open, &x);
+    assert_eq!(
+        nrm(&open),
+        nrm(&along),
+        "a periodic cell drops every rotation"
+    );
+    solver.set_rigid_rotation_axis(1.0, 1.0, 1.0);
+    let mut closed = along.clone();
+    solver.remove_rigid(&mut closed, &x);
+    // The spin about the named axis is a rigid motion, so nothing but the
+    // rounding of the projection is left of it.
+    assert!(
+        nrm(&closed) <= 1e-12 * nrm(&along),
+        "the named axis stayed at {}",
+        nrm(&closed)
+    );
+    let mut side = perp.clone();
+    solver.remove_rigid(&mut side, &x);
+    // The perpendicular spin shares a component with the wire, so its
+    // norm falls, and it is not the motion that was removed.
+    let axial_drop = nrm(&along) - nrm(&closed);
+    let side_drop = nrm(&perp) - nrm(&side);
+    assert!(
+        side_drop < axial_drop,
+        "a perpendicular rotation is not the rigid motion: drop {side_drop} against {axial_drop}"
+    );
+}

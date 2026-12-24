@@ -58,30 +58,31 @@ impl RigidWorkspace {
             normalize_candidate(&mut self.cand[m * n..(m + 1) * n], own);
             m += 1;
         }
-        for d in 0..3 {
-            if !rot[d] {
-                continue;
+        let (axes, count) = rotation_axes(rot, self.kept_rotation);
+        let axes = &axes[..count];
+        let shape = if axes.is_empty() {
+            Shape::Point
+        } else {
+            shape_of(&req, nat, com, axes)
+        };
+        let lever = match shape {
+            Shape::Point => 0.0,
+            Shape::Line(_) | Shape::Body => packed_lever(&req, nat, com),
+        };
+        for (slot, omega) in axes.iter().enumerate() {
+            match &shape {
+                Shape::Point => break,
+                Shape::Line(line) if line.slot == slot => {
+                    m = self.push_line_rotation(&req, nat, com, line, m);
+                    continue;
+                }
+                _ => {}
             }
-            let w = [d == 0, d == 1, d == 2];
-            let omega = [
-                if w[0] { 1.0 } else { 0.0 },
-                if w[1] { 1.0 } else { 0.0 },
-                if w[2] { 1.0 } else { 0.0 },
-            ];
-            let mut lever = 0.0_f64;
-            let mut lever_scale = 0.0_f64;
             for i in 0..nat {
                 let rx = cart(&req, i, 0) - com[0];
                 let ry = cart(&req, i, 1) - com[1];
                 let rz = cart(&req, i, 2) - com[2];
-                let s = if weighted {
-                    atom_mass(&req, i).sqrt()
-                } else {
-                    1.0
-                };
-                for c in [rx, ry, rz] {
-                    accumulate_norm(&mut lever, &mut lever_scale, s * c);
-                }
+                let s = trans_amp(&req, i);
                 let cx = ry * omega[2] - rz * omega[1];
                 let cy = rz * omega[0] - rx * omega[2];
                 let cz = rx * omega[1] - ry * omega[0];
@@ -89,7 +90,6 @@ impl RigidWorkspace {
                 self.cand[m * n + 3 * i + 1] = s * cy;
                 self.cand[m * n + 3 * i + 2] = s * cz;
             }
-            let lever = lever_scale * lever.sqrt();
             normalize_candidate(&mut self.cand[m * n..(m + 1) * n], lever);
             m += 1;
         }

@@ -127,7 +127,9 @@
         for s in [1e-12, 1.0, 1e12] {
             let bent = scaled(&[0.0, 0.0, -1.0, 0.0, 1e-6, 0.0, 0.0, 0.0, 1.0], s);
             assert_eq!(rank_at(&bent), 6, "bent at scale {s:e}");
-            let straight = scaled(&[0.0, 0.0, -1.0, 0.0, 1e-13, 0.0, 0.0, 0.0, 1.0], s);
+            let nearly = scaled(&[0.0, 0.0, -1.0, 0.0, 1e-13, 0.0, 0.0, 0.0, 1.0], s);
+            assert_eq!(rank_at(&nearly), 6, "nearly straight at scale {s:e}");
+            let straight = scaled(&[0.0, 0.0, -1.0, 0.0, 1e-16, 0.0, 0.0, 0.0, 1.0], s);
             assert_eq!(rank_at(&straight), 5, "straight at scale {s:e}");
         }
     }

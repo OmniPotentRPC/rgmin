@@ -863,6 +863,8 @@ pub struct Solver {
     broken_translation: [bool; 3],
     /// Rotations the host says are not symmetries.
     broken_rotation: [bool; 3],
+    /// Unit axis kept when periodicity drops the coordinate rotations.
+    rigid_axis: Option<[f64; 3]>,
     /// Length `3N`. Nonzero freezes that coordinate.
     frozen: Option<Vec<u8>>,
     /// Cartesian mass inner product. Not the `MwRigid` chart.
@@ -1159,6 +1161,7 @@ impl Solver {
             pbc: [false; 3],
             broken_translation: [false; 3],
             broken_rotation: [false; 3],
+            rigid_axis: None,
             frozen: None,
             mass_metric: false,
             mass_weighted_coords: false,
@@ -2161,6 +2164,19 @@ impl Solver {
         }
     }
 
+    /// Rotation about `(x, y, z)` that stays a rigid motion when a periodic
+    /// cell has dropped the coordinate rotations. A wire along `(1, 1, 1)`
+    /// is that axis. A zero or non-finite vector clears it.
+    pub fn set_rigid_rotation_axis(&mut self, x: f64, y: f64, z: f64) {
+        let axis = [x, y, z];
+        let n = crate::vecops::nrm2_scaled(&axis);
+        self.rigid_axis = (n > 0.0 && n.is_finite()).then_some(axis);
+        self.rigid_ws.set_kept_rotation(self.rigid_axis);
+        if self.rigid_axis.is_some() {
+            self.declare_molecule();
+        }
+    }
+
     fn declare_molecule(&mut self) {
         self.rigid_before_pbc = None;
         self.rigid_declared = true;
@@ -2843,7 +2859,7 @@ impl Solver {
         if let (true, Some(pos)) = (self.project_rigid, x.as_slice()) {
             // A refused mass table leaves `dir` unchanged. Unit mass is not a
             // fallback.
-            let _ = project_out_rigid(dir, &self.rigid_request(pos));
+            let _ = project_out_rigid(dir, &self.rigid_request(pos), self.rigid_axis);
         }
     }
 
@@ -2868,6 +2884,7 @@ impl Solver {
         let pbc = self.pbc;
         let broken_t = self.broken_translation;
         let broken_r = self.broken_rotation;
+        ws.set_kept_rotation(self.rigid_axis);
         ws.set_anchor(x);
         let masses = self.masses.as_ref().and_then(|m| m.as_slice());
         let frozen = self.frozen.as_deref();
@@ -4455,6 +4472,7 @@ impl Solver {
                 seed: self.steps as u64,
                 manifold: (!self.manifold.is_flat()).then(|| self.manifold.clone()),
                 frozen: self.frozen_mask(pos.len()).map(|mask| mask.bytes()),
+                rotation_axis: self.rigid_axis,
             },
             action,
         )?;
