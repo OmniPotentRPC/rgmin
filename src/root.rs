@@ -5,8 +5,8 @@
 //! the caller has isolated. It stops when the bracket has no floating-point
 //! number strictly between its ends, or at an exact zero.
 //!
-//! [`brent`] mixes inverse quadratic interpolation with bisection. The
-//! steps are those of Brent, The Computer Journal 14, 422 (1971),
+//! [`brent`](crate::root::brent) mixes inverse quadratic interpolation with
+//! bisection. The steps are those of Brent, The Computer Journal 14, 422 (1971),
 //! <https://doi.org/10.1093/comjnl/14.4.422>, which is the root finder
 //! of Brent, Algorithms for Minimization without Derivatives, chapter 4
 //! (1973). A bisection is forced often enough that the search stays

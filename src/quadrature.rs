@@ -1,8 +1,9 @@
 //! Gauss–Legendre rules and Lobatto shape functions on `[-1, 1]`.
 //!
-//! [`gauss_legendre`] takes its rule from the `gauss-jacobi-quad` crate, where
-//! every node and weight is a double-double value rounded once. The rule
-//! integrates polynomials of degree `2n − 1` exactly.
+//! [`gauss_legendre`](crate::quadrature::gauss_legendre) takes its rule from
+//! the `gauss-jacobi-quad` crate, where every node and weight is a
+//! double-double value rounded once. The rule integrates polynomials of degree
+//! `2n − 1` exactly.
 //!
 //! The Lobatto shape functions of degree `p` are the two vertex hats
 //! `(1 ∓ ξ)/2` and the `p − 1` bubbles
