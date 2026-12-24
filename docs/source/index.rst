@@ -34,7 +34,7 @@ With Rust 1.89 or newer, add the tutorial dependencies in a Cargo project.
 
 .. code:: bash
 
-    cargo add rgmin@=2.2.0 ndarray@0.17 eindir-core@0.6.0
+    cargo add rgmin@=2.2.1 ndarray@0.17 eindir-core@0.6.0
 
 :doc:`howto/install` covers the build options, the Python packages and the LAMMPS plugin.
 For C and C++, start with :doc:`howto/c-abi`.

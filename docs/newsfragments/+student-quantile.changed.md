@@ -1,1 +1,0 @@
-`student_t_quantile` keeps its arguments and its two checks. The critical value is the certified Student quantile at half the tail probability. On 24 pairs, degrees of freedom 1, 2, 3, 5, 30 and 1000 and tails 0.5, 0.05, 1e-3 and 1e-8, the relative error against the 50-digit reference is at most 1e-14.

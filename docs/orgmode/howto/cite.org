@@ -17,7 +17,7 @@ This page gives a BibTeX entry for rgmin that names the version you ran.
 # cog.outl("Run it at the top of a checkout:")
 # ]]]
 ~CITATION.cff~ at the top of the repository is the citation record, in the Citation File Format (CFF).
-It names version 2.2.0, dated 24 December 2026.
+It names version 2.2.1, dated 24 December 2026.
 cffconvert turns it into BibTeX.
 Run it at the top of a checkout:
 # [[[end]]]
@@ -63,7 +63,7 @@ With the release from crates.io, it prints:
 # cog.outl("#+end_example")
 # ]]]
 #+begin_example
-rgmin v2.2.0
+rgmin v2.2.1
 #+end_example
 # [[[end]]]
 

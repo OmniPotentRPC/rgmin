@@ -8,6 +8,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- towncrier release notes start -->
 
+## [2.2.1] - 2026-12-24
+
+### Changed
+
+- GPMin, the Laplace bridge, the holonomic projector and the descriptor metric take their Cholesky factor from rgsafemath-core 0.12. GPMin adds no jitter, the Laplace bridge keeps its jitter ladder, and the multivariate Student density takes its log-gamma from the same library. A Laplace bridge whose inverse Hessian overflows returns `SingularHessian`.
+- `student_t_quantile` keeps its arguments and its two checks. The critical value is the certified Student quantile at half the tail probability. On 24 pairs, degrees of freedom 1, 2, 3, 5, 30 and 1000 and tails 0.5, 0.05, 1e-3 and 1e-8, the relative error against the 50-digit reference is at most 1e-14.
+
+### Fixed
+
+- The SPD manifold accepts a pivot that is positive and finite. A well-conditioned 2 by 2 matrix scaled by 1e-20 was refused by an absolute pivot floor of 1e-18; its solution now has a relative error of at most 1e-12. The retraction still tries the shifts 0, then 1e-14, times four, for 40 attempts.
+- `rgmin::aaa` and `Barycentric::poles` no longer refuse valid samples with "the pole iteration did not converge". The pole search asked for a smaller denominator than its own rounding allows, which failed in about one of a thousand searches; it now settles a pole within the rounding of that sum.
+- `rgmin::aaa` with cleanup ends its growth where the rounding of the samples decides the weights. The growth used to pass its best fit and run on to the support cap, and the cleaned result could miss a residual of 1e-12 for `cos(50 x)` when the samples changed in their last bit. The result is now as good as the samples allow and has the same bits on every host. `cos(50 x)` takes a hundredth and `cos(100 x)` a twentieth of the time.
+- `tridiagonal_eig` and the solvers built on it return the same bits on every host. Their rotations take the length of a pair from the `libm` crate and no longer from the math library of the host.
+
+
 ## [2.2.0] - 2026-12-24
 
 ### Added
