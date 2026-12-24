@@ -377,7 +377,7 @@ pub use slq::{
 pub use small_eigen::{
     SmallEigenError, SymmetricEig, TridiagVectors, TridiagonalEig, TrustStep, jacobi_symmetric,
     jacobi_symmetric_fixed, jacobi_symmetric_limited, symmetric_eigh, symmetric_tridiagonalized,
-    tridiagonal_eig, trust_region_step,
+    tridiagonal_eig, tridiagonal_eig_in_place, trust_region_step,
 };
 pub use sqnm::{Sqnm, SqnmConfig, SqnmPlane, SqnmStep};
 pub use stationary::{
