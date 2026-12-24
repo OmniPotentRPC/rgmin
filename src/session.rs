@@ -2102,6 +2102,13 @@ impl Solver {
     /// coordinates only. The basis is the rigid combinations that are
     /// already zero there. Empty clears the mask.
     pub fn set_frozen(&mut self, frozen: &[u8]) {
+        if self.frozen.as_deref().unwrap_or_default() != frozen
+            && let Inner::Pso { swarm, .. } = &mut self.inner
+        {
+            // Particles have no velocity along a frozen coordinate, so a
+            // swarm that outlives its mask would never search a freed one.
+            *swarm = None;
+        }
         if frozen.is_empty() {
             self.frozen = None;
             return;
@@ -7683,12 +7690,18 @@ impl Solver {
     where
         O: DifferentiableObjective<f64> + ?Sized,
     {
-        let bounds = obj.bounds();
-        let frozen_now = if self.chart.is_some() {
-            None
-        } else {
-            self.frozen.clone()
-        };
+        let origin = x.clone();
+        let frozen = self.frozen.clone();
+        let mask = crate::frozen::FrozenMask::new(frozen.as_deref(), origin.len());
+        // The box of a frozen coordinate has no width. No particle leaves
+        // the caller's value there, so every value the swarm compares
+        // belongs to a point the session may report.
+        let mut held = obj.bounds().clone();
+        if let Some(mask) = &mask {
+            mask.restore(&origin, &mut held.low);
+            mask.restore(&origin, &mut held.high);
+        }
+        let bounds = &held;
         let (n_particles, _inertia, _c1, _c2) = match &self.inner {
             Inner::Pso {
                 n_particles,
@@ -7699,11 +7712,19 @@ impl Solver {
             } => (*n_particles, *inertia, *c1, *c2),
             _ => unreachable!(),
         };
-        let origin = x.clone();
         let prior = match &self.inner {
             Inner::Pso { swarm, .. } => swarm.clone(),
             _ => None,
         };
+        // The values a swarm remembers belong to the frozen values it was
+        // drawn with. A caller that moves one starts another swarm.
+        if let (Some(mask), Inner::Pso { swarm, .. }) = (&mask, &mut self.inner)
+            && swarm
+                .as_ref()
+                .is_some_and(|state| !mask.agrees(&origin, &state.gbest_position))
+        {
+            *swarm = None;
+        }
         if match &self.inner {
             Inner::Pso { swarm, .. } => swarm.is_none(),
             _ => true,
@@ -7720,7 +7741,10 @@ impl Solver {
             let mut gbest_position = swarm[0].best_position.clone();
             let mut gbest_value = start_val;
             for _ in 1..n_particles {
-                let position = bounds.mkpoint(&mut rng);
+                let mut position = obj.bounds().mkpoint(&mut rng);
+                if let Some(mask) = &mask {
+                    mask.restore(&origin, &mut position);
+                }
                 let value = obj.eval(position.view());
                 let particle = Particle {
                     velocity: random_velocity(bounds, &mut rng),
@@ -7761,9 +7785,8 @@ impl Solver {
                 &mut state.rng,
             );
             *x = state.gbest_position.clone();
-            if let Some(mask) = crate::frozen::FrozenMask::new(frozen_now.as_deref(), x.len()) {
+            if let Some(mask) = &mask {
                 mask.restore(&origin, x);
-                mask.restore(&origin, &mut state.gbest_position);
             }
             let (value, grad) = obj.value_and_gradient(x.view());
             // gbest is the point this step would keep. A non-finite answer

@@ -6,6 +6,9 @@
 //! frozen coordinate can be nonzero. The same rule covers eigenmode
 //! following when the negative curvature sits on a frozen coordinate.
 
+use std::sync::Mutex;
+
+use eindir_core::{Bounds, DifferentiableObjective, Gradient, Objective};
 use ndarray::{Array1, Array2, ArrayView1, array};
 use rgmin::{
     Control, Error, ExpParams, HessianOracle, ManifoldKind, Method, Neighbours, Report, Solver,
@@ -408,4 +411,97 @@ fn eigenmode_following_leaves_negative_curvature_on_a_frozen_coordinate() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Bowl in a box with its minimum at `(3, 0, 0)`. It notes the first
+/// coordinate of every point it is asked about.
+struct NotedBowl {
+    bounds: Bounds<f64>,
+    first: Mutex<Vec<f64>>,
+}
+
+impl NotedBowl {
+    fn new() -> Self {
+        Self {
+            bounds: Bounds::new(Array1::from_elem(3, -4.0), Array1::from_elem(3, 4.0), 0.0),
+            first: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// First coordinates of the points since the last call.
+    fn take(&self) -> Vec<f64> {
+        std::mem::take(&mut self.first.lock().unwrap())
+    }
+}
+
+impl Objective<f64> for NotedBowl {
+    fn dim(&self) -> usize {
+        3
+    }
+
+    fn bounds(&self) -> &Bounds<f64> {
+        &self.bounds
+    }
+
+    fn eval(&self, x: ArrayView1<f64>) -> f64 {
+        self.value_and_gradient(x).0
+    }
+}
+
+impl Gradient<f64> for NotedBowl {
+    fn dim(&self) -> usize {
+        3
+    }
+
+    fn grad(&self, x: ArrayView1<f64>) -> Array1<f64> {
+        self.value_and_gradient(x).1
+    }
+}
+
+impl DifferentiableObjective<f64> for NotedBowl {
+    fn value_and_gradient(&self, x: ArrayView1<f64>) -> (f64, Array1<f64>) {
+        self.first.lock().unwrap().push(x[0]);
+        let shift = array![x[0] - 3.0, x[1], x[2]];
+        (0.5 * shift.dot(&shift), shift)
+    }
+}
+
+/// Every particle has the frozen value, so the best value of the swarm
+/// belongs to the point the step reports.
+#[test]
+fn a_swarm_searches_only_points_with_the_frozen_value() {
+    let bowl = NotedBowl::new();
+    let mut solver = Solver::new(Method::pso(), control(), 3);
+    solver.set_frozen(&[1, 0, 0]);
+    let mut x = array![0.25, 1.5, -1.0];
+
+    // The second value is another start: the caller moved the coordinate,
+    // and what the swarm remembers belongs to the first one.
+    for held in [0.25_f64, 1.0] {
+        x[0] = held;
+        let mut lowest = f64::INFINITY;
+        for step in 0..20 {
+            let report = solver.step(&bowl, &mut x).unwrap();
+            let first = bowl.take();
+            assert!(
+                !first.is_empty() && first.iter().all(|c| c.to_bits() == held.to_bits()),
+                "step {step} with {held} frozen asked about {first:?}"
+            );
+            assert_eq!(x[0].to_bits(), held.to_bits());
+            assert!(
+                report.value <= lowest,
+                "step {step} with {held} frozen went from {lowest} to {}",
+                report.value
+            );
+            lowest = report.value;
+        }
+    }
+
+    solver.set_frozen(&[]);
+    solver.step(&bowl, &mut x).unwrap();
+    let first = bowl.take();
+    assert!(
+        first.iter().any(|c| *c != 1.0),
+        "a freed coordinate is searched again: {first:?}"
+    );
 }

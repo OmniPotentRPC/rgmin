@@ -61,6 +61,14 @@ impl<'a> FrozenMask<'a> {
         }
     }
 
+    /// Whether `v` has the values of `origin` in every frozen slot.
+    pub(crate) fn agrees(&self, origin: &Array1<f64>, v: &Array1<f64>) -> bool {
+        self.bytes
+            .iter()
+            .zip(origin.iter().zip(v))
+            .all(|(byte, (a, b))| *byte == 0 || a == b)
+    }
+
     /// Drop frozen rows and columns and set those diagonal entries to one.
     ///
     /// The free block is unchanged. A negative eigenvalue on a frozen
