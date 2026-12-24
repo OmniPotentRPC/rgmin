@@ -1,0 +1,9 @@
+{% if page_source_suffix %}
+  {% set source = {
+    "changelog": "CHANGELOG.md",
+    "explanation/performance": "docs/render_performance.py",
+  }.get(pagename, "docs/orgmode/" ~ pagename ~ ".org") %}
+  <div class="edit-this-page">
+    <a href="{{ edit_source_link(source) }}">{{ _("View page source") }}</a>
+  </div>
+{% endif %}
