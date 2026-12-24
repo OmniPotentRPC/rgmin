@@ -2,6 +2,7 @@ use rand::{Rng, SeedableRng, rngs::StdRng};
 use rgsafemath_core::gamma;
 
 use super::*;
+use crate::align_rigid;
 
 /// Roundings between the clouds and a placed point: thirty Jacobi rotations of
 /// six roundings, and twelve in an entry of the rotation.
@@ -121,6 +122,32 @@ fn no_turn_lowers_the_residual_of_a_random_fit() {
 }
 
 #[test]
+fn alignment_places_a_cloud_as_its_rotation_says() {
+    let mut rng = StdRng::seed_from_u64(18);
+    for atoms in 1..40 {
+        let source = random_cloud(&mut rng, atoms);
+        let target = random_cloud(&mut rng, atoms);
+        let masses = random_masses(&mut rng, atoms);
+        for table in [None, Some(&masses[..])] {
+            let total = total_mass(table, atoms);
+            let (about, _) = centred(&source, table, total);
+            let (_, centre) = centred(&target, table, total);
+            let rotation = rigid_rotation(&source, &target, table).unwrap();
+            let goal = shifted(&placed(&rotation, &about), centre);
+            let mut aligned = source.clone();
+            let distance = align_rigid(&mut aligned, &target, table, [false; 3]);
+            let gap = widest(&aligned, &goal);
+            assert!(gap <= gamma(8) * 4.0, "{atoms} atoms: {gap:e}");
+            let squares: f64 = (0..3 * atoms)
+                .map(|i| mass_of(table, i / 3) * (aligned[i] - target[i]).powi(2))
+                .sum();
+            let expected = (squares / total).sqrt();
+            assert!((distance - expected).abs() <= gamma(3 * atoms + 16) * 4.0);
+        }
+    }
+}
+
+#[test]
 fn a_shift_does_not_turn_a_cloud_that_leaves_a_rotation_free() {
     let line = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.5, 0.0, 0.0, 4.0, 0.0, 0.0];
     let square = [
@@ -134,6 +161,10 @@ fn a_shift_does_not_turn_a_cloud_that_leaves_a_rotation_free() {
         // A product of quaternions that is the identity rounds within gamma_8.
         let gap = widest(rotation.as_flattened(), IDENTITY.as_flattened());
         assert!(gap <= gamma(8), "{name}: {rotation:?}");
+        let mut aligned = moved;
+        align_rigid(&mut aligned, &reference, None, [false; 3]);
+        let gap = widest(&aligned, &reference);
+        assert!(gap <= gamma(16) * 4.0, "{name} moved by {gap:e}");
     }
 }
 
@@ -162,6 +193,29 @@ fn a_chain_with_a_small_bend_is_turned_about_its_axis() {
         let (goal, _) = centred(&target, None, 3.0);
         let off = widest(&placed(&rotation, &source), &goal);
         assert!(off <= bound, "off by {off:e} with a bend of {bend:e}");
+    }
+}
+
+/// The clouds differ by a shift, so the identity fits to within its rounding.
+/// The bound is the one of the turned chain, for a chain of the same length.
+#[test]
+fn a_shifted_chain_with_a_small_bend_keeps_its_atoms() {
+    let mut rng = StdRng::seed_from_u64(21);
+    let bound = 3.0 * gamma(FIT_ROUNDINGS);
+    for bend in SMALL_BENDS {
+        for _ in 0..200 {
+            let chain = [
+                -1.5, 0.0, 0.0, -0.5, bend, 0.0, 0.5, 0.0, bend, 1.5, 0.0, 0.0,
+            ];
+            let axis = std::array::from_fn(|_| rng.random_range(-1.0..1.0));
+            let reference = turned(&chain, axis, rng.random_range(0.0..6.0));
+            let shift = std::array::from_fn(|_| rng.random_range(-1.0..1.0));
+            let mut aligned = shifted(&reference, shift);
+            let distance = align_rigid(&mut aligned, &reference, None, [false; 3]);
+            let gap = widest(&aligned, &reference);
+            assert!(gap <= bound, "off by {gap:e} with a bend of {bend:e}");
+            assert!(distance <= bound, "distance {distance:e} at {bend:e}");
+        }
     }
 }
 
