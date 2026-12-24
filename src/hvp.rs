@@ -28,7 +28,7 @@ use crate::control::Control;
 use crate::error::{Error, Result};
 use crate::manifold::ManifoldKind;
 use crate::report::Report;
-use crate::rigid::project_out_rot_trans;
+use crate::rigid::{RigidRequest, project_out_rigid};
 use crate::scg::DirectionalCurvature;
 use crate::step::{apply_caps, energy_noise_report, one_shot_report};
 use crate::stop::{Counted, StopRules, counted, stop_after};
@@ -555,7 +555,7 @@ where
 }
 
 /// One Steihaug outer step. The radius ceiling is Euclidean.
-pub(crate) struct NewtonCgRequest {
+pub(crate) struct NewtonCgRequest<'a> {
     /// Current trust radius.
     pub radius: f64,
     /// Euclidean ceiling. The helper also refuses to shrink below `radius`.
@@ -564,8 +564,8 @@ pub(crate) struct NewtonCgRequest {
     pub atom_cap: Option<f64>,
     /// Euclidean clip on the trial when no per-atom cap is set.
     pub euclid_cap: Option<f64>,
-    /// Project the step out of rigid translation and rotation.
-    pub project_rigid: bool,
+    /// Rigid motions that leave the step, at the point it starts from.
+    pub rigid: Option<RigidRequest<'a>>,
     /// Nyström-preconditioned CG. The trust ceiling stays Euclidean.
     pub precondition: bool,
     /// Rademacher seed for the sketch. Rebuilt every outer step.
@@ -845,7 +845,7 @@ pub(crate) fn newton_cg_step<O, A>(
     value: f64,
     grad: &Array1<f64>,
     fd_grad: &Array1<f64>,
-    req: &NewtonCgRequest,
+    req: &NewtonCgRequest<'_>,
     action: &A,
 ) -> Result<NewtonCgTaken>
 where
@@ -874,7 +874,7 @@ pub(crate) fn newton_cg_step_with<O, A, P>(
     value: f64,
     grad: &Array1<f64>,
     fd_grad: &Array1<f64>,
-    req: &NewtonCgRequest,
+    req: &NewtonCgRequest<'_>,
     action: &A,
     caller_precond: Option<&P>,
 ) -> Result<NewtonCgTaken>
@@ -917,8 +917,8 @@ where
     // PCG stops on the preconditioner sphere. Pull a long step back
     // onto the Euclidean trust sphere before the displacement cap.
     let mut p = p_cg.clone();
-    if req.project_rigid {
-        project_out_rot_trans(&mut p, x.view());
+    if let Some(rigid) = &req.rigid {
+        project_out_rigid(&mut p, rigid)?;
     }
     let pnorm = nrm2(p.view());
     if radius.is_finite() && pnorm > radius * (1.0 + 1e-10) && pnorm > 0.0 {
@@ -1118,7 +1118,7 @@ where
                 rmax,
                 atom_cap: None,
                 euclid_cap: control.maxmove_cap(),
-                project_rigid: false,
+                rigid: None,
                 precondition: false,
                 seed: step as u64,
                 manifold: None,
