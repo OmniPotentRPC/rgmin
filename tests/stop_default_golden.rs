@@ -15,7 +15,7 @@ use rgmin::{
     minimize_pso, minimize_scg,
 };
 
-use common::{MORSE_R0, morse_value_grad};
+use common::{MORSE_ALPHA, MORSE_CUTOFF, MORSE_D0, MORSE_R0, morse_pairs};
 
 struct MorseTrimer;
 
@@ -46,7 +46,25 @@ impl Gradient<f64> for MorseTrimer {
 
 impl DifferentiableObjective<f64> for MorseTrimer {
     fn value_and_gradient(&self, x: ArrayView1<f64>) -> (f64, Array1<f64>) {
-        morse_value_grad(x, [100.0, 100.0, 100.0])
+        // `libm::exp` gives every host the same bits, `f64::exp` does not.
+        let box_l = [100.0, 100.0, 100.0];
+        let pairs = morse_pairs(x, box_l);
+        let xc = libm::exp(-MORSE_ALPHA * (MORSE_CUTOFF - MORSE_R0));
+        let shift = MORSE_D0 * (xc * xc - 2.0 * xc);
+        let mut energy = 0.0;
+        let mut grad = Array1::<f64>::zeros(x.len());
+        for (i, j, diff, r2) in pairs {
+            let r = r2.sqrt();
+            let x = libm::exp(-MORSE_ALPHA * (r - MORSE_R0));
+            energy += MORSE_D0 * (x * x - 2.0 * x) - shift;
+            let slope = (2.0 * MORSE_D0 * MORSE_ALPHA * x * (1.0 - x)) / r;
+            for a in 0..3 {
+                let piece = slope * diff[a];
+                grad[3 * i + a] += piece;
+                grad[3 * j + a] -= piece;
+            }
+        }
+        (energy, grad)
     }
 }
 
@@ -155,7 +173,7 @@ const GOLDEN: &[&str] = &[
     "rosenbrock/lbfgs steps=27 status=Tolerance value=3b2313d13a000000 grad=3de00551cfca779b coords=faee2356d21a8679",
     "morse/pr steps=300 status=Budget value=c000ff6a3210c7a6 grad=3e5c0e56c87bdb53 coords=affd5abda9f0b255",
     "rosenbrock/pr steps=35 status=Tolerance value=3a917d6d00000000 grad=3d80338b8ad4f705 coords=bbcf59b7b1a272eb",
-    "morse/sd steps=300 status=Budget value=c000ff6a3210c7a6 grad=3e54271f7fe84c07 coords=42c75a34b1e9d91e",
+    "morse/sd steps=300 status=Budget value=c000ff6a3210c7a6 grad=3e54271f7fe84c07 coords=ef5bcd1fac6e488b",
     "rosenbrock/sd steps=48 status=Tolerance value=3c57b7f363b33040 grad=3e216912c1ceb763 coords=51110f6529c71418",
     "morse/bfgs steps=300 status=Budget value=c000ff6a3210c7a6 grad=3e582acc616d8041 coords=d25276efd92a4d25",
     "rosenbrock/bfgs steps=22 status=Tolerance value=3bd7a4a30f450000 grad=3e03ca4e4d812342 coords=8a72b1adc3718769",
@@ -163,19 +181,19 @@ const GOLDEN: &[&str] = &[
     "rosenbrock/sr1 steps=86 status=Tolerance value=3bca3f45a3ae8000 grad=3e3230854353b118 coords=fad9604ec70b3eb3",
     "morse/sr2 steps=15 status=Tolerance value=c000ff6a3210c7a6 grad=3e2c915aa6be6f39 coords=9e4758817d85c79e",
     "rosenbrock/sr2 steps=36 status=Tolerance value=3be065f1b0788000 grad=3e3b928c19b4fdf6 coords=656e2e11db4e0c71",
-    "morse/adam steps=300 status=Budget value=c000ff6a3210c784 grad=3e9bb52e9cb5fa6d coords=5687751f3773f521",
+    "morse/adam steps=300 status=Budget value=c000ff6a3210c798 grad=3e918f915dc2c4de coords=f32ec40aeab6a5a6",
     "rosenbrock/adam steps=120 status=Budget value=3e47a3c34cb49cef grad=3f2644249c01837f coords=b4e1be80a0591f0c",
-    "morse/fire steps=152 status=Tolerance value=c000ff6a3210c7a6 grad=3e3e7933aa99f074 coords=2a7fab6f0569044a",
+    "morse/fire steps=152 status=Tolerance value=c000ff6a3210c7a6 grad=3e3e7933aa99f074 coords=120b171064ee0c63",
     "rosenbrock/fire steps=120 status=Budget value=3fc3a3e83acee374 grad=3fe1061c66a06a64 coords=139f7e3cc489b210",
-    "morse/bb steps=11 status=Tolerance value=c000ff6a3210c7a6 grad=3e3dca7ce399bd97 coords=3de655618a789903",
+    "morse/bb steps=11 status=Tolerance value=c000ff6a3210c7a6 grad=3e3dca7ce399bd97 coords=3204dc18d05fd41c",
     // The spectral length holds down to the shortest moves, so this run
     // ends at its tolerance.
     "rosenbrock/bb steps=103 status=Tolerance value=3bb3a2a763194000 grad=3dd0327f4ae093c3 coords=5b527b68c2cd276b",
-    "morse/quickmin steps=90 status=Tolerance value=c000ff6a3210c7a6 grad=3e0cf6115665b5f2 coords=94cd82a47b12376c",
+    "morse/quickmin steps=90 status=Tolerance value=c000ff6a3210c7a6 grad=3e0cf60ded8e6aa2 coords=eabbcf842ab00da4",
     "rosenbrock/quickmin steps=120 status=Budget value=40068b124c5f37f4 grad=3fffe25abcb6dad3 coords=4b4a184bda861de8",
-    "morse/ode12r steps=10 status=Tolerance value=c000ff6a3210c7a6 grad=3e2fbacbee924d80 coords=b6dd03eacd57f112",
+    "morse/ode12r steps=10 status=Tolerance value=c000ff6a3210c7a6 grad=3e2fbacbee924d81 coords=83a39c3a2b40791c",
     "rosenbrock/ode12r steps=120 status=Budget value=3fac023a621a4625 grad=3fd791ab2b7b2af2 coords=c2d35da03f9e585c",
-    "morse/diis steps=21 status=Tolerance value=c000ff6a3210c7a6 grad=3e41cfff69b011e0 coords=26c06ec264c1510d",
+    "morse/diis steps=21 status=Tolerance value=c000ff6a3210c7a6 grad=3e41cfffbd467a6a coords=c70e0466fc169b42",
     "rosenbrock/diis steps=120 status=Budget value=3ed4d63044c3ad81 grad=3f620ae70557563e coords=a806eec26f3e9780",
     // Steihaug's boundary root uses the Citardauq form when the
     // metric derivative is nonnegative. Step counts stay put and both
@@ -183,7 +201,7 @@ const GOLDEN: &[&str] = &[
     "morse/newton-cg steps=8 status=Tolerance value=c000ff6a3210c7a6 grad=3cf4838b35a8ae65 coords=e4450fd98a10d2c3",
     "rosenbrock/newton-cg steps=35 status=Tolerance value=3a823d3a00000000 grad=3d90c10248f006cb coords=19b3ab943cc56127",
     "rosenbrock/pso steps=60 status=Budget value=3f5ce58875dd0e04 grad=3fb08df6f2c33386 coords=bb9028d813d76aeb",
-    "morse/scg steps=10 status=StepTolerance value=c000ff6a3210c6e4 grad=3eb2e6ec4a05c8df coords=f26e5f414b0c50a3",
+    "morse/scg steps=10 status=StepTolerance value=c000ff6a3210c6e4 grad=3eb2e6ec4a05c8df coords=505b2556532b89ec",
 ];
 
 #[test]

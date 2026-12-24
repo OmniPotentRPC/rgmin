@@ -1186,8 +1186,13 @@ mod tests {
     use super::*;
 
     fn chebyshev(count: usize) -> Vec<f64> {
+        // The cosine of the C library differs between hosts in the last bit
+        // of some nodes. `libm` gives every host the same nodes.
         (0..count)
-            .map(|index| ((index as f64 + 0.5) * std::f64::consts::PI / count as f64).cos())
+            .map(|index| {
+                let angle = (index as f64 + 0.5) * std::f64::consts::PI / count as f64;
+                libm::cos(angle)
+            })
             .collect()
     }
 
@@ -1403,7 +1408,7 @@ mod tests {
         assert_eq!(fit.support(), &[1.0]);
         assert_eq!(fit.max_residual(), 1.0);
         let nodes = [-1.0, -0.5, 0.0, 0.5, 1.0];
-        let values = nodes.map(|node: f64| (3.0 * node).sin());
+        let values = nodes.map(|node: f64| libm::sin(3.0 * node));
         let fit = aaa(&nodes, &values, AaaParams::new(1.0e-13, usize::MAX)).expect("aaa");
         assert!(fit.len() < nodes.len());
     }
@@ -1456,7 +1461,7 @@ mod tests {
     #[test]
     fn zero_weight_is_removed_and_the_weights_solved_again() {
         let t = chebyshev(40);
-        let g: Vec<f64> = t.iter().map(|node| node.exp()).collect();
+        let g: Vec<f64> = t.iter().map(|node| libm::exp(*node)).collect();
         let mut support = vec![0, 13, 27];
         let mut remain = vec![true; t.len()];
         for &index in &support {
@@ -1474,7 +1479,7 @@ mod tests {
 
     #[test]
     fn cos_50x_on_2000_chebyshev_nodes_converges() {
-        let f = |x: f64| (50.0 * x).cos();
+        let f = |x: f64| libm::cos(50.0 * x);
         let fit = fit(2000, f, AaaParams::default().with_max_support(200));
         assert!(fit.len() < 200, "support {}", fit.len());
         // Cleanup may lift the residual past `tol`; it stays within a decade.
@@ -1546,8 +1551,8 @@ mod tests {
 
     #[test]
     fn exp_is_fit_with_every_pole_away_from_the_interval() {
-        let fit = fit(1000, f64::exp, AaaParams::default());
-        assert!(grid_error(&fit, f64::exp) <= 1.0e-12);
+        let fit = fit(1000, libm::exp, AaaParams::default());
+        assert!(grid_error(&fit, libm::exp) <= 1.0e-12);
         for pole in fit.poles().expect("poles") {
             assert!(
                 interval_distance(C::new(pole.re, pole.im)) >= 0.5,
@@ -1560,10 +1565,10 @@ mod tests {
     fn cleanup_removes_froissart_doublets() {
         // A tolerance far below rounding is the paper's way to make doublets.
         let params = AaaParams::default().with_tol(1.0e-300).with_max_support(40);
-        let raw = fit(1000, f64::exp, params.with_cleanup(false));
+        let raw = fit(1000, libm::exp, params.with_cleanup(false));
         let raw_poles = raw.poles().expect("poles");
         assert!(raw_poles.iter().any(|pole| pole.doublet));
-        let clean = fit(1000, f64::exp, params);
+        let clean = fit(1000, libm::exp, params);
         assert!(clean.len() < raw.len());
         assert!(
             clean
@@ -1572,7 +1577,7 @@ mod tests {
                 .iter()
                 .all(|pole| !pole.doublet)
         );
-        assert!(grid_error(&clean, f64::exp) <= 1.0e-12);
+        assert!(grid_error(&clean, libm::exp) <= 1.0e-12);
     }
 
     #[test]
