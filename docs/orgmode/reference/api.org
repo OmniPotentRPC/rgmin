@@ -42,6 +42,7 @@ The types a host works with:
 | ~BandedSymmetric~ / ~BandedLogDet~ | Log-determinant and inertia of a banded matrix with a dense border (Haynsworth 1968). |
 | ~BunchKaufman~ | Factor, solves, inverse, log-determinant and inertia of a dense symmetric matrix (Bunch and Kaufman 1977). |
 | ~jacobi_symmetric~ / ~jacobi_symmetric_fixed~ | Eigenpairs of a small symmetric matrix, on the heap or on the stack (Demmel and Veselić 1992). |
+| ~tridiagonal_eig~ / ~tridiagonal_eig_in_place~ | Eigenpairs of a symmetric tridiagonal matrix, in new storage or in slices of the caller (Parlett 1998). |
 | ~rigid_rotation~ / ~rigid_quaternion~ / ~rotation_about_origin~ | The proper rotation that places one cloud of points on another (Horn 1987; Kabsch 1976). |
 | ~root::brent~ / ~root::bisect~ | A root of one variable inside a bracket (Brent 1971). |
 
