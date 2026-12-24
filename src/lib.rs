@@ -182,6 +182,8 @@ mod session;
 /// Matrix-free Krylov primitives: preconditioned CG, deflated thick-restart
 /// Lanczos, Gauss/Gauss-Radau Lanczos quadrature, and deflated SLQ log-determinant.
 pub mod slq;
+/// Small symmetric eigensolves and the secular trust step.
+pub mod small_eigen;
 mod sphere_lbfgs;
 /// Stabilized quasi-Newton steps for noisy gradients, free or under
 /// linear constraints.
@@ -367,6 +369,11 @@ pub use slq::{
     lanczos_extreme_pairs, lanczos_quadrature_fn, lanczos_quadrature_log, pcg_solve,
     slq_logdet_deflated, slq_logdet_deflated_with_cv, slq_logdet_hutchpp, student_t_quantile,
     sym_eigh, tridiag_eigh,
+};
+pub use small_eigen::{
+    SmallEigenError, SymmetricEig, TridiagVectors, TridiagonalEig, TrustStep, jacobi_symmetric,
+    jacobi_symmetric_limited, symmetric_eigh, symmetric_tridiagonalized, tridiagonal_eig,
+    trust_region_step,
 };
 pub use sqnm::{Sqnm, SqnmConfig, SqnmPlane, SqnmStep};
 pub use stationary::{

@@ -2176,57 +2176,19 @@ fn normalize(mut v: Array1<f64>) -> Array1<f64> {
     v
 }
 
+/// Ascending eigenvalues and column eigenvectors of a small symmetric matrix,
+/// or NaN in every place when it has no finite spectrum. `a` becomes the
+/// diagonal matrix of the values.
 fn jacobi_eigen(a: &mut [Vec<f64>]) -> (Vec<f64>, Vec<Vec<f64>>) {
     let n = a.len();
-    let mut v = vec![vec![0.0; n]; n];
-    for (i, row) in v.iter_mut().enumerate() {
-        row[i] = 1.0;
+    let flat: Vec<f64> = a.iter().flatten().copied().collect();
+    let (values, vectors) = crate::small_eigen::jacobi_spectrum(&flat, n);
+    for (i, row) in a.iter_mut().enumerate() {
+        row.fill(0.0);
+        row[i] = values[i];
     }
-    for _ in 0..64 {
-        let mut off = crate::vecops::Acc::new();
-        for i in 0..n {
-            for j in (i + 1)..n {
-                let aij = a[i][j];
-                off.add_prod(aij, aij);
-                if aij.abs() <= 1e-15 {
-                    continue;
-                }
-                let tau = (a[j][j] - a[i][i]) / (2.0 * aij);
-                let t = if tau >= 0.0 {
-                    1.0 / (tau + (1.0 + tau * tau).sqrt())
-                } else {
-                    -1.0 / (-tau + (1.0 + tau * tau).sqrt())
-                };
-                let c = 1.0 / (1.0 + t * t).sqrt();
-                let s = t * c;
-                let aii = a[i][i];
-                let ajj = a[j][j];
-                a[i][i] = c * c * aii - 2.0 * s * c * aij + s * s * ajj;
-                a[j][j] = s * s * aii + 2.0 * s * c * aij + c * c * ajj;
-                a[i][j] = 0.0;
-                a[j][i] = 0.0;
-                for k in 0..n {
-                    if k != i && k != j {
-                        let aik = a[i][k];
-                        let ajk = a[j][k];
-                        a[i][k] = c * aik - s * ajk;
-                        a[k][i] = a[i][k];
-                        a[j][k] = s * aik + c * ajk;
-                        a[k][j] = a[j][k];
-                    }
-                    let vki = v[k][i];
-                    let vkj = v[k][j];
-                    v[k][i] = c * vki - s * vkj;
-                    v[k][j] = s * vki + c * vkj;
-                }
-            }
-        }
-        if off.value().sqrt() <= 1e-14 {
-            break;
-        }
-    }
-    let evals: Vec<f64> = (0..n).map(|i| a[i][i]).collect();
-    (evals, v)
+    let vectors = (0..n).map(|row| vectors[row * n..(row + 1) * n].to_vec());
+    (values, vectors.collect())
 }
 
 #[cfg(test)]

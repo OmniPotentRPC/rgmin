@@ -83,8 +83,6 @@ const ARMIJO_C1: f64 = 1.0e-4;
 const BFGS_MAX_ITERS: usize = 80;
 /// Maximum Armijo backtracking halvings (`2^{-24} < ε_mach^{1/2}`).
 const ARMIJO_MAX_BACKTRACKS: usize = 24;
-/// Maximum Jacobi sweeps for dense `d × d` eigendecomposition.
-const JACOBI_MAX_SWEEPS: usize = 80;
 /// Coarse bracket-scan resolution for 1D mode initialization.
 const SCAN_1D_INTERVALS: usize = 48;
 
@@ -817,63 +815,14 @@ pub fn bridge_sampling_log_z(
     (log_z, re2.max(0.0).sqrt())
 }
 
-/// Jacobi symmetric eigensolve for small dense `d × d` matrices (zero external BLAS dependency).
-/// Returns `(eigenvalues, eigenvectors_col_major)` where column `j` is eigenvector `j`.
-fn jacobi_eigh(a: &[f64], d: usize) -> (Vec<f64>, Vec<f64>) {
-    let mut m = a.to_vec();
-    let mut v = vec![0.0; d * d];
-    for i in 0..d {
-        v[i * d + i] = 1.0;
+/// Eigenvalues and row-major eigenvectors of a small symmetric Hessian.
+/// Column `j` belongs to eigenvalue `j`.
+fn jacobi_eigh(a: &[f64], d: usize) -> Result<(Vec<f64>, Vec<f64>), LaplaceQuadError> {
+    let (values, vectors) = crate::small_eigen::jacobi_spectrum(a, d);
+    if values.iter().any(|value| value.is_nan()) {
+        return Err(LaplaceQuadError::NonFiniteTarget);
     }
-    for _sweep in 0..JACOBI_MAX_SWEEPS {
-        let mut max_off = 0.0_f64;
-        for p in 0..d {
-            for q in (p + 1)..d {
-                max_off = max_off.max(m[p * d + q].abs());
-            }
-        }
-        if max_off < EPS_TIGHT {
-            break;
-        }
-        for p in 0..d {
-            for q in (p + 1)..d {
-                let apq = m[p * d + q];
-                if apq.abs() < EPS {
-                    continue;
-                }
-                let app = m[p * d + p];
-                let aqq = m[q * d + q];
-                let tau = (aqq - app) / (2.0 * apq);
-                let t = if tau >= 0.0 {
-                    1.0 / (tau + (1.0 + tau * tau).sqrt())
-                } else {
-                    -1.0 / (-tau + (1.0 + tau * tau).sqrt())
-                };
-                let c = 1.0 / (1.0 + t * t).sqrt();
-                let s = t * c;
-                m[p * d + p] = app - t * apq;
-                m[q * d + q] = aqq + t * apq;
-                m[p * d + q] = 0.0;
-                m[q * d + p] = 0.0;
-                for r in 0..d {
-                    if r != p && r != q {
-                        let arp = m[r * d + p];
-                        let arq = m[r * d + q];
-                        m[r * d + p] = c * arp - s * arq;
-                        m[p * d + r] = m[r * d + p];
-                        m[r * d + q] = s * arp + c * arq;
-                        m[q * d + r] = m[r * d + q];
-                    }
-                    let vrp = v[r * d + p];
-                    let vrq = v[r * d + q];
-                    v[r * d + p] = c * vrp - s * vrq;
-                    v[r * d + q] = s * vrp + c * vrq;
-                }
-            }
-        }
-    }
-    let evals: Vec<f64> = (0..d).map(|i| m[i * d + i]).collect();
-    (evals, v)
+    Ok((values, vectors))
 }
 
 fn in_box(x: &[f64], lower: &[f64], upper: &[f64]) -> bool {
@@ -1473,7 +1422,7 @@ where
         (DynamicTier::SplitLaplace, fine, gap)
     } else {
         // Rue et al. (2009) §6.5 INLA CCD / axial quadrature in eigen-coordinates z
-        let (evals, evecs) = jacobi_eigh(&h_sym, d);
+        let (evals, evecs) = jacobi_eigh(&h_sym, d)?;
         let ev_floor = EPS.powf(0.75);
         let inv_sqrt_lam: Vec<f64> = evals
             .iter()

@@ -746,58 +746,17 @@ fn norm1(m: usize, a: &[f64]) -> f64 {
         .fold(0.0, f64::max)
 }
 
-/// Cyclic Jacobi eigendecomposition of a symmetric `p x p` matrix.
-/// Returns the eigenvalues and the eigenvectors as columns.
+/// Ascending eigenvalues and column-major eigenvectors of a symmetric `p x p`
+/// matrix, or NaN in every place when it has no finite spectrum.
 fn sym_eig(p: usize, a: &[f64]) -> (Vec<f64>, Vec<f64>) {
-    let mut a = a.to_vec();
-    let mut q = eye(p);
-    for _ in 0..100 {
-        let total = crate::vecops::dot_slice(&a, &a);
-        let mut off = crate::vecops::Acc::new();
-        for j in 0..p {
-            for i in 0..p {
-                if i != j {
-                    off.add_prod(a[i + p * j], a[i + p * j]);
-                }
-            }
-        }
-        let off = off.value();
-        if off == 0.0 || off <= f64::EPSILON * f64::EPSILON * total {
-            break;
-        }
-        for c in 1..p {
-            for r in 0..c {
-                let arc = a[r + p * c];
-                if arc == 0.0 {
-                    continue;
-                }
-                let tau = (a[c + p * c] - a[r + p * r]) / (2.0 * arc);
-                let t = if tau >= 0.0 {
-                    1.0 / (tau + (1.0 + tau * tau).sqrt())
-                } else {
-                    -1.0 / (-tau + (1.0 + tau * tau).sqrt())
-                };
-                let cs = 1.0 / (1.0 + t * t).sqrt();
-                let sn = t * cs;
-                for k in 0..p {
-                    let (akr, akc) = (a[k + p * r], a[k + p * c]);
-                    a[k + p * r] = cs * akr - sn * akc;
-                    a[k + p * c] = sn * akr + cs * akc;
-                }
-                for k in 0..p {
-                    let (ark, ack) = (a[r + p * k], a[c + p * k]);
-                    a[r + p * k] = cs * ark - sn * ack;
-                    a[c + p * k] = sn * ark + cs * ack;
-                }
-                for k in 0..p {
-                    let (qkr, qkc) = (q[k + p * r], q[k + p * c]);
-                    q[k + p * r] = cs * qkr - sn * qkc;
-                    q[k + p * c] = sn * qkr + cs * qkc;
-                }
-            }
+    let (values, rows) = crate::small_eigen::jacobi_spectrum(a, p);
+    let mut columns = vec![0.0; p * p];
+    for col in 0..p {
+        for row in 0..p {
+            columns[row + p * col] = rows[row * p + col];
         }
     }
-    ((0..p).map(|i| a[i + p * i]).collect(), q)
+    (values, columns)
 }
 
 /// `Q diag(d) Q^T`, exactly symmetric.
