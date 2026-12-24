@@ -42,6 +42,17 @@ pub(crate) fn rfo_step_and_shift(
         aug[(i, n)] = g[i] * a;
         aug[(n, i)] = g[i] * a;
     }
+    // An eigenvalue is at most the largest sum of a row in magnitude, so
+    // `n + 1` times the largest entry. Where that is above the largest number
+    // the matrix is solved at a smaller scale, which leaves its eigenvectors
+    // and the step as they are. The scale is a power of two, so no normal
+    // number is rounded.
+    let largest = aug.iter().fold(0.0_f64, |top, value| top.max(value.abs()));
+    let mut scale = 1.0;
+    if largest > f64::MAX / (n + 1) as f64 {
+        scale = 1.0 / (n + 1).next_power_of_two() as f64;
+        aug *= scale;
+    }
     let (evals, evecs) = sym_eig_jacobi(aug);
     let mut idxs: Vec<usize> = (0..=n).collect();
     idxs.sort_by(|&i, &j| {
@@ -62,7 +73,7 @@ pub(crate) fn rfo_step_and_shift(
     for i in 0..n {
         s[i] = evecs[(i, col)] * a / denom;
     }
-    (s, evals[col])
+    (s, evals[col] / scale)
 }
 
 /// Sella TrustRegion + RFO: \(\|s\|\le\delta\). Alpha lives in \(\[0,1\]\);
@@ -246,6 +257,25 @@ mod tests {
         let s = rfo_get_s(&h, &g, 0, 1.0);
         assert!(s[0] < 0.0, "s={s:?}");
         assert!(s[0].abs() > 1e-8);
+    }
+
+    /// The step has no unit of energy. In the last unit both outer eigenvalues
+    /// of the augmented matrix are above the largest number.
+    #[test]
+    fn the_step_does_not_depend_on_the_unit_of_the_energy() {
+        let h = array![[-0.5, 0.25], [0.25, 0.75]];
+        let g = array![1.5, -1.5];
+        for order in [0, 2] {
+            let step = rfo_get_s(&h, &g, order, 1.0);
+            assert!(step.iter().all(|value| value.is_finite()), "{step}");
+            let short = rfo_restricted(&h, &g, order, 0.25);
+            for exponent in [-900, 900, 1023] {
+                let unit = 2.0_f64.powi(exponent);
+                let (h, g) = (&h * unit, &g * unit);
+                assert_eq!(rfo_get_s(&h, &g, order, 1.0), step, "2^{exponent}");
+                assert_eq!(rfo_restricted(&h, &g, order, 0.25), short, "2^{exponent}");
+            }
+        }
     }
 
     #[test]
