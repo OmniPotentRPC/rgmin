@@ -7,6 +7,7 @@ whose precision is at least 256 bits.
 """
 
 import sys
+from typing import Any
 
 from mpmath import mp
 
@@ -14,7 +15,7 @@ STRIDE = 8
 GUARD_BITS = 128
 
 
-def working_precision(n):
+def working_precision(n: int) -> int:
     """Bits for the reference.
 
     The family spans `16 (n - 1)` bits from the largest diagonal entry to
@@ -25,7 +26,8 @@ def working_precision(n):
     return max(256, span + GUARD_BITS)
 
 
-def graded(n):
+def graded(n: int) -> Any:
+    """The matrix of the family at order `n`, as an mpmath matrix."""
     scale = [mp.power(2, -STRIDE * i) for i in range(n)]
     matrix = mp.matrix(n)
     for i in range(n):
@@ -35,8 +37,8 @@ def graded(n):
     return matrix
 
 
-def main():
-    cache = {}
+def main() -> None:
+    cache: dict[int, tuple[int, Any]] = {}
     print("n solver prec lambda_min reference rel_err nanos repeats")
     for line in sys.stdin:
         parts = line.split()

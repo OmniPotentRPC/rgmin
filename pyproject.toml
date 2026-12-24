@@ -134,7 +134,7 @@ disallow_untyped_defs = false
 disallow_incomplete_defs = false
 
 [[tool.mypy.overrides]]
-module = ["ase", "ase.*"]
+module = ["ase", "ase.*", "mpmath"]
 ignore_missing_imports = true
 
 [tool.pyright]
