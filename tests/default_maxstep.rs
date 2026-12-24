@@ -200,10 +200,9 @@ fn default_cap_keeps_lj38_bound_for_lbfgs() {
 
 #[test]
 fn explicit_clear_dissociates_and_a_larger_cap_overrides() {
-    // The default L-BFGS step is the eOn cap. Clearing the generic
-    // per-atom cap leaves that cap in place, so the first step stays
-    // at most 0.2. A wider explicit cap still cannot lengthen a step
-    // the curvature scale already made short.
+    // The first L-BFGS step is H0 times the force, with H0 from one
+    // curvature probe. From this start it moves no atom as far as 0.2,
+    // so neither a cleared nor a wider cap changes it.
     let lbfgs_cleared = first_move(Method::lbfgs(), Some(0.0));
     assert!(
         lbfgs_cleared > 0.0 && lbfgs_cleared <= CAP + 1e-9,

@@ -1298,6 +1298,9 @@ public:
     bool error_on_unmet() const noexcept { return error_on_unmet_; }
     bool backward_polish() const noexcept { return backward_polish_; }
     bool require_convergence() const noexcept { return control_.require_convergence; }
+    /// Install the options on a session. A non-positive \c maxstep
+    /// (or \c atom_maxmove) clears the per-atom cap, except on the
+    /// default L-BFGS step, where it restores 0.2.
     void apply(Solver& solver) const;
     /// Why a Euclidean session of this configuration ignores its line
     /// search, or an empty string when the session reads it or none is
@@ -1778,7 +1781,16 @@ inline void SolverConfig::apply(Solver& solver) const {
         solver.set_geometry_step(false);
     }
     if (accept_) solver.set_accept(*accept_);
-    if (atom_maxmove_) solver.set_atom_maxmove(*atom_maxmove_);
+    if (atom_maxmove_) {
+        solver.set_atom_maxmove(*atom_maxmove_);
+        // The setter clears the cap. The default L-BFGS step takes the
+        // eOn length instead, as the options document. A session that
+        // cannot run that step refuses it and stays without a cap.
+        if (*atom_maxmove_ <= 0.0 && method_ == Method::Lbfgs && !ase_ &&
+            linesearch_ != RGMIN_LINESEARCH_WOLFE) {
+            (void)solver.set_lbfgs_capped(*atom_maxmove_);
+        }
+    }
     if (neb_guards_) solver.set_lbfgs_neb_guards(*neb_guards_);
     if (fire_variant_) solver.set_fire_variant(*fire_variant_);
     if (linesearch_) {

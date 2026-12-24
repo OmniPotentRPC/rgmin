@@ -490,6 +490,21 @@ int maxmove_off() {
             return 45;
         }
     }
+    // The options restore the eOn length on the default L-BFGS step. The
+    // setter of the session clears it.
+    std::string const eon = cap_config("lbfgs", "maxstep", 0.2);
+    if (cap_config("lbfgs", "maxstep", 0.0) != eon) {
+        std::fprintf(stderr, "lbfgs maxstep 0 is not the eOn length\n");
+        return 52;
+    }
+    if (cap_session(rgmin::Method::Lbfgs, 0.0, false, 0.0, true, 0.0) == eon) {
+        std::fprintf(stderr, "lbfgs set_atom_maxmove(0) left the eOn length\n");
+        return 53;
+    }
+    if (cap_config("fire", "maxstep", 0.0) == cap_config("fire", "maxstep", 0.2)) {
+        std::fprintf(stderr, "fire maxstep 0 left a cap of 0.2\n");
+        return 54;
+    }
     std::printf("maxmove off ok\n");
     return 0;
 }
