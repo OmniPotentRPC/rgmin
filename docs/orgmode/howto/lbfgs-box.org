@@ -8,8 +8,8 @@ Use ~Lbfgs::minimize_box~ when some coordinates have bounds and the minimum may 
 It is limited-memory Broyden-Fletcher-Goldfarb-Shanno with bounds (L-BFGS-B), the method behind SciPy's ~method="L-BFGS-B"~.
 @@rst::doc:`../explanation/quasi-newton`@@ explains the step.
 
-You need ~rgmin~ from the ~develop~ branch (@@rst::doc:`install`@@) and ~ndarray~.
-No cargo feature is needed.
+Create a project as in @@rst::doc:`../tutorials/quickstart`@@ and use the released crate with its default features.
+Put the example in ~src/main.rs~ and run ~cargo run~.
 
 ** Relax inside the box
 
@@ -21,21 +21,25 @@ The objective returns the value and the gradient, or ~None~ to stop.
 use ndarray::{ArrayView1, array};
 use rgmin::Lbfgs;
 
-// The minimum (2, -1) is outside the box, which stops x[0] at 1.
-let fg = |x: ArrayView1<f64>| {
-    let f = (x[0] - 2.0).powi(2) + (x[1] + 1.0).powi(2);
-    Some((f, array![2.0 * (x[0] - 2.0), 2.0 * (x[1] + 1.0)]))
-};
-let lower = array![f64::NEG_INFINITY, f64::NEG_INFINITY];
-let upper = array![1.0, f64::INFINITY];
-let mut opt = Lbfgs::default();
-let (f, x, _) = opt.minimize_box(array![0.0, 0.0].view(), lower.view(), upper.view(), 100, fg);
-assert_eq!(x[0], 1.0);
-assert!((x[1] + 1.0).abs() < 1e-6 && (f - 1.0).abs() < 1e-12);
+fn main() {
+    // The minimum (2, -1) is outside the box, which stops x[0] at 1.
+    let fg = |x: ArrayView1<f64>| {
+        let f = (x[0] - 2.0).powi(2) + (x[1] + 1.0).powi(2);
+        Some((f, array![2.0 * (x[0] - 2.0), 2.0 * (x[1] + 1.0)]))
+    };
+    let lower = array![f64::NEG_INFINITY, f64::NEG_INFINITY];
+    let upper = array![1.0, f64::INFINITY];
+    let mut opt = Lbfgs::default();
+    let (f, x, _) = opt.minimize_box(array![0.0, 0.0].view(), lower.view(), upper.view(), 100, fg);
+    assert_eq!(x[0], 1.0);
+    assert!((x[1] + 1.0).abs() < 1e-6 && (f - 1.0).abs() < 1e-12);
+    println!("Point {x:?}, value {f}");
+}
 #+end_src
 
 ~minimize_box~ returns the value, the point and the evaluation count, as ~Lbfgs::minimize~ does.
-The same sample is the doctest of ~minimize_box~, so ~cargo test --doc~ runs it.
+The example prints a point near ~(1, -1)~ and a value near 1. The first coordinate stops at its upper bound.
+In a checkout, ~cargo test --doc~ checks the example in the documentation of ~minimize_box~.
 
 ** What the call does with the bounds
 
