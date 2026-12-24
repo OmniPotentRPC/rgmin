@@ -13,6 +13,7 @@
 //! A 3N cluster is not this packing. Length must be a square.
 
 use ndarray::{Array1, ArrayView1};
+use rgsafemath_core::{SpdFactor, StorageOrder};
 
 use crate::vecops;
 
@@ -60,80 +61,35 @@ fn symm(n: usize, a: &[f64]) -> Vec<f64> {
     s
 }
 
-fn prefix_dot(a: &[f64], b: &[f64]) -> f64 {
-    vecops::dot(ArrayView1::from(a), ArrayView1::from(b))
+/// Factor of a row-major matrix. A pivot is accepted when it is finite and
+/// positive, including when the entries themselves are small.
+fn factor_matrix(n: usize, a: &[f64]) -> Option<SpdFactor> {
+    SpdFactor::factor(a.to_vec(), n, StorageOrder::RowMajor).ok()
 }
 
-fn cholesky(n: usize, a: &[f64]) -> Option<Vec<f64>> {
-    let mut l = vec![0.0; n * n];
-    for i in 0..n {
-        for j in 0..=i {
-            let mut s = a[i * n + j];
-            if j > 0 {
-                s -= prefix_dot(&l[i * n..i * n + j], &l[j * n..j * n + j]);
-            }
-            if i == j {
-                if s.partial_cmp(&1e-18) != Some(std::cmp::Ordering::Greater) {
-                    return None;
-                }
-                l[i * n + i] = s.sqrt();
-            } else {
-                l[i * n + j] = s / l[j * n + j];
-            }
-        }
-    }
-    Some(l)
-}
-
-fn factor_spd(n: usize, x: &[f64]) -> Option<Vec<f64>> {
-    let xs = symm(n, x);
+/// Shifts for a retraction factor: `0`, then `1e-14`, then that value times
+/// four, for 40 attempts.
+fn retraction_shifts() -> Vec<f64> {
+    let mut shifts = Vec::with_capacity(40);
     let mut ridge = 0.0;
     for _ in 0..40 {
-        let mut a = xs.clone();
-        if ridge > 0.0 {
-            for i in 0..n {
-                a[i * n + i] += ridge;
-            }
-        }
-        if let Some(l) = cholesky(n, &a) {
-            return Some(l);
-        }
+        shifts.push(ridge);
         ridge = if ridge == 0.0 { 1e-14 } else { ridge * 4.0 };
     }
-    None
+    shifts
 }
 
-fn solve_chol(n: usize, l: &[f64], rhs: &[f64]) -> Vec<f64> {
-    let mut out = vec![0.0; n * n];
-    for col in 0..n {
-        let mut y: Vec<f64> = (0..n).map(|i| rhs[i * n + col]).collect();
-        for i in 0..n {
-            let s = if i == 0 {
-                y[0]
-            } else {
-                y[i] - prefix_dot(&l[i * n..i * n + i], &y[..i])
-            };
-            y[i] = s / l[i * n + i];
-        }
-        let mut x = vec![0.0; n];
-        for i in (0..n).rev() {
-            let mut s = y[i];
-            if i + 1 < n {
-                let mut lcol = Vec::with_capacity(n - i - 1);
-                let mut xtail = Vec::with_capacity(n - i - 1);
-                for k in (i + 1)..n {
-                    lcol.push(l[k * n + i]);
-                    xtail.push(x[k]);
-                }
-                s -= prefix_dot(&lcol, &xtail);
-            }
-            x[i] = s / l[i * n + i];
-        }
-        for i in 0..n {
-            out[i * n + col] = x[i];
-        }
-    }
-    out
+fn factor_spd(n: usize, x: &[f64]) -> Option<SpdFactor> {
+    let xs = symm(n, x);
+    let shifts = retraction_shifts();
+    SpdFactor::factor_with_shifts(&xs, n, StorageOrder::RowMajor, &shifts).ok()
+}
+
+/// Solves `A X = rhs` for `n` row-major right-hand sides.
+fn solve_spd(n: usize, factor: &SpdFactor, rhs: &[f64]) -> Option<Vec<f64>> {
+    let mut out = rhs.to_vec();
+    factor.solve(&mut out, n, StorageOrder::RowMajor).ok()?;
+    Some(out)
 }
 
 fn matmul(n: usize, a: &[f64], b: &[f64]) -> Vec<f64> {
@@ -164,7 +120,7 @@ fn is_spd_matrix(n: usize, a: &[f64]) -> bool {
             }
         }
     }
-    cholesky(n, a).is_some()
+    factor_matrix(n, a).is_some()
 }
 
 impl Manifold for Spd {
@@ -194,7 +150,10 @@ impl Manifold for Spd {
             let fallback: Vec<f64> = x.iter().zip(v.iter()).map(|(a, b)| a + b).collect();
             return pack(n, symm(n, &fallback));
         };
-        let z = solve_chol(n, &l, &eta);
+        let Some(z) = solve_spd(n, &l, &eta) else {
+            let fallback: Vec<f64> = x.iter().zip(v.iter()).map(|(a, b)| a + b).collect();
+            return pack(n, symm(n, &fallback));
+        };
         let mid = matmul(n, &eta, &z);
         let mut y_arr = pack(n, xm);
         vecops::axpy(1.0, v.view(), &mut y_arr);
@@ -230,13 +189,17 @@ impl Manifold for Spd {
         if u.len() != x.len() || v.len() != x.len() {
             return vecops::dot(u.view(), v.view());
         }
-        let Some(l) = cholesky(n, &xm) else {
+        let Some(l) = factor_matrix(n, &xm) else {
             return vecops::dot(u.view(), v.view());
         };
         let uv: Vec<f64> = u.iter().copied().collect();
         let vv: Vec<f64> = v.iter().copied().collect();
-        let a = solve_chol(n, &l, &uv);
-        let b = solve_chol(n, &l, &vv);
+        let Some(a) = solve_spd(n, &l, &uv) else {
+            return vecops::dot(u.view(), v.view());
+        };
+        let Some(b) = solve_spd(n, &l, &vv) else {
+            return vecops::dot(u.view(), v.view());
+        };
         let mut trace = crate::vecops::Acc::new();
         for i in 0..n {
             for j in 0..n {
@@ -272,6 +235,32 @@ impl Manifold for Spd {
 mod tests {
     use super::*;
     use ndarray::array;
+
+    #[test]
+    fn well_conditioned_matrix_scaled_by_1e_minus_20_keeps_the_solution() {
+        // A = 1e-20 * [[2, 0.2], [0.2, 3]], b = A [1, -2]. The solution does
+        // not depend on the scale, although the first pivot is 2e-20.
+        let scale = 1.0e-20;
+        let a_unit = [2.0, 0.2, 0.2, 3.0];
+        let x_true = [1.0, -2.0];
+        let mut b_unit = [0.0; 2];
+        for i in 0..2 {
+            for j in 0..2 {
+                b_unit[i] += a_unit[i * 2 + j] * x_true[j];
+            }
+        }
+        let a: Vec<f64> = a_unit.iter().map(|v| v * scale).collect();
+        let b: Vec<f64> = b_unit.iter().map(|v| v * scale).collect();
+        let factor = factor_matrix(2, &a).expect("scaled matrix is positive definite");
+        let mut x = b;
+        factor
+            .solve(&mut x, 1, StorageOrder::RowMajor)
+            .expect("solve");
+        for i in 0..2 {
+            let rel = (x[i] - x_true[i]).abs() / x_true[i].abs();
+            assert!(rel <= 1.0e-12, "x={x:?} rel={rel}");
+        }
+    }
 
     #[test]
     fn retract_stays_on_the_spd_set() {

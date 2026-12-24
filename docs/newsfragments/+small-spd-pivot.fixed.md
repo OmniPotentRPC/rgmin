@@ -1,0 +1,1 @@
+The SPD manifold accepts a pivot that is positive and finite. A well-conditioned 2 by 2 matrix scaled by 1e-20 was refused by an absolute pivot floor of 1e-18; its solution now has a relative error of at most 1e-12. The retraction still tries the shifts 0, then 1e-14, times four, for 40 attempts.
