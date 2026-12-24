@@ -148,6 +148,23 @@ fn metric_vector(precon: &Option<Slot>, v: &Array1<f64>) -> Result<Array1<f64>> 
     }
 }
 
+/// [`metric_vector`], then zero every frozen coordinate.
+///
+/// A preconditioner spreads a force on a free coordinate into a frozen
+/// one. The frozen slot is not a degree of freedom, so the direction
+/// that CG, FIRE and the ODE step follow is zero there.
+fn preconditioned(
+    precon: &Option<Slot>,
+    frozen: Option<&[u8]>,
+    v: &Array1<f64>,
+) -> Result<Array1<f64>> {
+    let mut z = metric_vector(precon, v)?;
+    if let Some(mask) = crate::frozen::FrozenMask::new(frozen, z.len()) {
+        mask.clear(&mut z);
+    }
+    Ok(z)
+}
+
 /// Remove rigid motion at the anchor stored on `ws`.
 #[allow(clippy::too_many_arguments)]
 fn eckart(
@@ -563,6 +580,7 @@ fn nlcg_with_probe<O>(
     grad: &mut Array1<f64>,
     ambient_x: Option<&Array1<f64>>,
     precon: &Option<Slot>,
+    frozen: Option<&[u8]>,
     metric_epoch: u64,
     accept: Accept,
     istep: f64,
@@ -588,7 +606,7 @@ fn nlcg_with_probe<O>(
 where
     O: DifferentiableObjective<f64> + ?Sized,
 {
-    let z_now = metric_vector(precon, grad)?;
+    let z_now = preconditioned(precon, frozen, grad)?;
     if !*initialized || *z_epoch != metric_epoch {
         if *initialized {
             *prev_alpha = 0.0;
@@ -669,7 +687,7 @@ where
     };
     *grad = ngrad;
     if moved {
-        let z_new = metric_vector(precon, &grad_for_dir)?;
+        let z_new = preconditioned(precon, frozen, &grad_for_dir)?;
         let ctx = ConjugacyContext {
             current_gradient: grad_for_dir.view(),
             previous_gradient: g_old.view(),
@@ -706,7 +724,7 @@ where
         *z_epoch = metric_epoch;
     } else {
         // The same conjugate direction would be probed and refused again.
-        let z_new = metric_vector(precon, &grad_for_dir)?;
+        let z_new = preconditioned(precon, frozen, &grad_for_dir)?;
         *dir = z_new.mapv(|z| -z);
         project_search_direction(manifold, x, dir);
         g_old.assign(&grad_for_dir);
@@ -1947,9 +1965,10 @@ impl Solver {
         }
     }
 
-    /// Length `3N`. A nonzero byte freezes that coordinate. The basis is
-    /// the rigid combinations that are already zero there. Empty clears
-    /// the mask.
+    /// Length `3N`. A nonzero byte freezes that coordinate. The step
+    /// leaves its bits unchanged, and a stop scores the other
+    /// coordinates only. The basis is the rigid combinations that are
+    /// already zero there. Empty clears the mask.
     pub fn set_frozen(&mut self, frozen: &[u8]) {
         if frozen.is_empty() {
             self.frozen = None;
@@ -1957,6 +1976,42 @@ impl Solver {
         }
         self.frozen = Some(frozen.to_vec());
         self.declare_molecule();
+    }
+
+    /// Active mask for a vector of length `n`. A chart steps in rescaled
+    /// coordinates, so the ambient mask does not apply there.
+    fn frozen_mask(&self, n: usize) -> Option<crate::frozen::FrozenMask<'_>> {
+        if self.chart.is_some() {
+            return None;
+        }
+        crate::frozen::FrozenMask::new(self.frozen.as_deref(), n)
+    }
+
+    /// Whether coordinate `k` is frozen in this session's own coordinates.
+    fn frozen_slot(&self, k: usize) -> bool {
+        self.chart.is_none() && crate::frozen::FrozenMask::holds(self.frozen.as_deref(), k)
+    }
+
+    /// Put the frozen bits of `origin` back on `x`, the report and the cache.
+    ///
+    /// A retraction and a rounding error both write a frozen coordinate.
+    /// The caller handed those bits in, and the next step reads them from
+    /// the cache, so both copies keep them.
+    fn pin_frozen(&mut self, origin: &Array1<f64>, x: &mut Array1<f64>, report: &mut Report) {
+        if self.frozen_mask(origin.len()).is_none() {
+            return;
+        }
+        let Some(bytes) = self.frozen.clone() else {
+            return;
+        };
+        let Some(mask) = crate::frozen::FrozenMask::new(Some(&bytes), origin.len()) else {
+            return;
+        };
+        mask.restore(origin, x);
+        mask.restore(origin, &mut report.coords);
+        if let Some(pos) = &mut self.last_pos {
+            mask.restore(origin, pos);
+        }
     }
 
     /// Axes that are not symmetries. The library does not infer them
@@ -2499,6 +2554,25 @@ impl Solver {
             self.overlay,
             Overlay::GromacsSteep(_) | Overlay::GromacsCg(_) | Overlay::GromacsLbfgs(_)
         ) && self.stop_norm == StopNorm::MaxAtom;
+        // A frozen coordinate is not part of the stop. Score a copy with
+        // those slots zero.
+        let mask = self.frozen_mask(grad.len());
+        let stored;
+        let grad = if let Some(mask) = &mask {
+            let mut cleared = grad.clone();
+            mask.clear(&mut cleared);
+            stored = cleared;
+            &stored
+        } else {
+            grad
+        };
+        let score = |g: ArrayView1<f64>| {
+            if gromacs_max_atom {
+                max_atom_norm_stable(g)
+            } else {
+                self.stop_norm.of(g)
+            }
+        };
         if self.box_stationarity()
             && let (Some(lo), Some(hi)) = (bound_low, bound_high)
         {
@@ -2512,17 +2586,12 @@ impl Solver {
                 // Distance clipping retains gradients smaller than an ulp of x.
                 projected[k] = grad[k].clamp(x[k] - hi_k, x[k] - lo_k);
             }
-            return if gromacs_max_atom {
-                max_atom_norm_stable(projected.view())
-            } else {
-                self.stop_norm.of(projected.view())
-            };
+            if let Some(mask) = &mask {
+                mask.clear(&mut projected);
+            }
+            return score(projected.view());
         }
-        if gromacs_max_atom {
-            max_atom_norm_stable(grad.view())
-        } else {
-            self.stop_norm.of(grad.view())
-        }
+        score(grad.view())
     }
 
     fn noted_free_len(&self) -> usize {
@@ -2530,9 +2599,11 @@ impl Solver {
             && let (Some(lo), Some(hi)) = (&self.bound_low, &self.bound_high)
         {
             let n = self.dim.min(lo.len()).min(hi.len());
-            return (0..n).filter(|&k| hi[k] > lo[k]).count();
+            return (0..n)
+                .filter(|&k| hi[k] > lo[k] && !self.frozen_slot(k))
+                .count();
         }
-        self.dim
+        (0..self.dim).filter(|&k| !self.frozen_slot(k)).count()
     }
 
     fn finish(
@@ -2579,9 +2650,11 @@ impl Solver {
             && !self.has_equalities()
         {
             let n = self.dim.min(bounds.low.len()).min(bounds.high.len());
-            return (0..n).filter(|&k| bounds.high[k] > bounds.low[k]).count();
+            return (0..n)
+                .filter(|&k| bounds.high[k] > bounds.low[k] && !self.frozen_slot(k))
+                .count();
         }
-        self.dim
+        (0..self.dim).filter(|&k| !self.frozen_slot(k)).count()
     }
 
     /// Active Eckart mode. Quotient manifolds project even when the
@@ -2765,6 +2838,9 @@ impl Solver {
             other => map(other, x, v),
         };
         self.kill_at_into(ws, x, &mut w);
+        if let Some(mask) = self.frozen_mask(w.len()) {
+            mask.clear(&mut w);
+        }
         w
     }
 
@@ -2924,6 +3000,19 @@ impl Solver {
         x: &Array1<f64>,
         grad: &Array1<f64>,
     ) -> Array1<f64> {
+        // A force on a frozen coordinate is not a Riemannian force. Clear
+        // it before the manifold map so it cannot leak into a free
+        // component. The projected result stays as the map wrote it: a
+        // second clear would drop the tangent part a free force needs.
+        let stored;
+        let grad = if let Some(mask) = self.frozen_mask(grad.len()) {
+            let mut cleared = grad.clone();
+            mask.clear(&mut cleared);
+            stored = cleared;
+            &stored
+        } else {
+            grad
+        };
         let mut g = match &self.manifold {
             ManifoldKind::MwRigid | ManifoldKind::RigidQuotient => grad.clone(),
             ManifoldKind::Product(product) if product.has_rigid() => {
@@ -3751,6 +3840,7 @@ impl Solver {
         let before = x.clone();
         let mut report = self.step_once(obj, x)?;
         self.finish_level_set(obj, x, &mut report)?;
+        self.pin_frozen(&before, x, &mut report);
         let bounds = self.step_bounds(obj.bounds(), Objective::dim(obj))?;
         let moved = bounded_step_moved(&bounds, &before, x);
         self.note_repeated_lbfgs_step(moved, &mut report);
@@ -3991,6 +4081,7 @@ impl Solver {
             }
         };
         self.finish_level_set(obj, x, &mut report)?;
+        self.pin_frozen(&before, x, &mut report);
         let bounds = self.step_bounds(obj.bounds(), Objective::dim(obj))?;
         Ok((report, bounded_step_moved(&bounds, &before, x)))
     }
@@ -4040,6 +4131,7 @@ impl Solver {
             self.step_newton_cg(obj, x, &action)?
         };
         self.finish_level_set(obj, x, &mut report)?;
+        self.pin_frozen(&before, x, &mut report);
         let bounds = self.step_bounds(obj.bounds(), Objective::dim(obj))?;
         Ok((report, bounded_step_moved(&bounds, &before, x)))
     }
@@ -4099,6 +4191,7 @@ impl Solver {
             let before = x.clone();
             let mut report = self.step_newton_cg(&counted, x, &HostAction(obj))?;
             self.finish_level_set(&counted, x, &mut report)?;
+            self.pin_frozen(&before, x, &mut report);
             let bounds = self.step_bounds(counted.bounds(), StepOracle::dim(&counted))?;
             Ok((report, bounded_step_moved(&bounds, &before, x)))
         })();
@@ -4232,6 +4325,7 @@ impl Solver {
                 precondition,
                 seed: self.steps as u64,
                 manifold: (!self.manifold.is_flat()).then(|| self.manifold.clone()),
+                frozen: self.frozen_mask(pos.len()).map(|mask| mask.bytes()),
             },
             action,
         )?;
@@ -4277,23 +4371,33 @@ impl Solver {
     /// `P^{-1} force` when an exponential preconditioner is installed.
     /// Otherwise `h0 * force`, the scalar geometry seed.
     fn geometry_seed_force(&self, force: &Array1<f64>, h0: f64) -> Array1<f64> {
-        if let Inner::Lbfgs(solver) = &self.inner
+        let mut out = if let Inner::Lbfgs(solver) = &self.inner
             && let Some(pre) = solver.exp_apply(force.view())
         {
-            return pre;
+            pre
+        } else {
+            h0 * force
+        };
+        if let Some(mask) = self.frozen_mask(out.len()) {
+            mask.clear(&mut out);
         }
-        h0 * force
+        out
     }
 
     /// `scale * P^{-1} force` when an exponential preconditioner is installed.
     /// Otherwise `scale * force`.
     fn geometry_scaled_force(&self, force: &Array1<f64>, scale: f64) -> Array1<f64> {
-        if let Inner::Lbfgs(solver) = &self.inner
+        let mut out = if let Inner::Lbfgs(solver) = &self.inner
             && let Some(pre) = solver.exp_apply(force.view())
         {
-            return scale * &pre;
+            scale * &pre
+        } else {
+            scale * force
+        };
+        if let Some(mask) = self.frozen_mask(out.len()) {
+            mask.clear(&mut out);
         }
-        scale * force
+        out
     }
 
     /// Adaptive Burdakov trust radius for session L-BFGS, starting at
@@ -4469,6 +4573,9 @@ impl Solver {
 
     fn shape_step(&mut self, x: &Array1<f64>, mut direction: Array1<f64>) -> Array1<f64> {
         if !self.project_rigid && matches!(self.manifold, ManifoldKind::Euclidean) {
+            if let Some(mask) = self.frozen_mask(direction.len()) {
+                mask.clear(&mut direction);
+            }
             return direction;
         }
         self.remove_rigid(&mut direction, x);
@@ -5043,10 +5150,19 @@ impl Solver {
             if gnorm > self.control.gtol || self.saddle_kicks >= 4 {
                 return;
             }
-            let hess = obj.hessian(x.view());
-            let Some(mode) = self.unstable_mode(&hess) else {
+            let mut hess = obj.hessian(x.view());
+            if let Some(mask) = self.frozen_mask(hess.nrows()) {
+                mask.hold_hessian(&mut hess);
+            }
+            let Some(mut mode) = self.unstable_mode(&hess) else {
                 return;
             };
+            if let Some(mask) = self.frozen_mask(mode.len()) {
+                mask.clear(&mut mode);
+                if crate::vecops::nrm2(mode.view()) == 0.0 {
+                    return;
+                }
+            }
             let cap = self
                 .atom_maxmove
                 .unwrap_or_else(|| self.control.istep.max(1.0e-8));
@@ -5140,7 +5256,10 @@ impl Solver {
         {
             return self.report_or_escape(obj, x, value, grad);
         }
-        let hess = obj.hessian(x.view());
+        let mut hess = obj.hessian(x.view());
+        if let Some(mask) = self.frozen_mask(hess.nrows()) {
+            mask.hold_hessian(&mut hess);
+        }
         if matches!(self.inner, Inner::Dogleg { .. }) {
             return self.step_dogleg(obj, x, value, grad, &hess);
         }
@@ -5187,7 +5306,10 @@ impl Solver {
                 }
                 other => other.ok(),
             };
-            if let Some(dir) = feasible {
+            if let Some(mut dir) = feasible {
+                if let Some(mask) = self.frozen_mask(dir.len()) {
+                    mask.clear(&mut dir);
+                }
                 let old = x.clone();
                 let gold = grad.clone();
                 let allow_gradient_fallback = !self.has_coordinate_box()
@@ -5506,13 +5628,12 @@ impl Solver {
                 norm
             };
 
-        // `project_vec` removes rigid modes that already vanish on frozen
-        // coordinates. It leaves the remaining frozen-atom force in this
-        // direction, in the stored pairs, and in the curvature, so a frozen
-        // atom moves. GROMACS writes zero into the stored search direction
-        // on frozen components (`minimize.cpp` 2023.3, lines 2205-2216 and
-        // 2654-2663) while keeping the raw force in `p`, `dg`, and `dgdg`
-        // (lines 2570-2598).
+        // The horizontal gradient is already zero on a frozen coordinate,
+        // and `project_vec` clears one that a rigid mode would write back.
+        // The direction, the stored pairs and the curvature therefore
+        // carry no frozen component. GROMACS writes zero into the stored
+        // search direction there (`minimize.cpp` 2023.3, lines 2205-2216
+        // and 2654-2663).
         let force = self.project_vec(x, &grad.mapv(|component| -component));
         let force_norm = crate::gromacs::euclidean_norm_stable(force.view());
         state.initialize(force.view(), force_norm)?;
@@ -5767,7 +5888,7 @@ impl Solver {
             unreachable!("GROMACS cg overlay");
         };
         self.refresh_exp(obj, x, &grad)?;
-        let z_now = metric_vector(&self.precon, &grad)?;
+        let z_now = preconditioned(&self.precon, self.frozen.as_deref(), &grad)?;
         let mut dir_vec = {
             let Inner::Nlcg {
                 dir,
@@ -6009,7 +6130,7 @@ impl Solver {
             new_grad = self.horizontal_grad(x, &new_grad);
         }
         self.steps += 1;
-        let z_new = metric_vector(&self.precon, &new_grad)?;
+        let z_new = preconditioned(&self.precon, self.frozen.as_deref(), &new_grad)?;
         if let Inner::Nlcg {
             conjugacy,
             restart,
@@ -6113,6 +6234,9 @@ impl Solver {
         let curved = !self.manifold.is_flat();
         let mut dir = self.dogleg_point(x, hess, &grad, radius);
         self.kill_at(x, &mut dir);
+        if let Some(mask) = self.frozen_mask(dir.len()) {
+            mask.clear(&mut dir);
+        }
         if curved {
             self.manifold.project_in_place(x, &mut dir);
         }
@@ -6619,6 +6743,7 @@ impl Solver {
                         &mut grad,
                         ambient_x,
                         &self.precon,
+                        self.frozen.as_deref(),
                         self.metric_epoch,
                         self.accept,
                         self.istep,
@@ -6654,7 +6779,7 @@ impl Solver {
                     prev_alpha,
                     prev_gd,
                 } => {
-                    let z_now = metric_vector(&self.precon, &grad)?;
+                    let z_now = preconditioned(&self.precon, self.frozen.as_deref(), &grad)?;
                     if !*initialized || *z_epoch != self.metric_epoch {
                         // A new or replaced P makes z_old belong to the old
                         // matrix. This iteration is steepest descent in the
@@ -6705,7 +6830,7 @@ impl Solver {
                     value = t.f;
                     grad = t.g;
                     if t.moved || self.accept != Accept::Step {
-                        let z_new = metric_vector(&self.precon, &grad)?;
+                        let z_new = preconditioned(&self.precon, self.frozen.as_deref(), &grad)?;
                         if !t.moved {
                             *dir = nlcg_steepest(&z_new, self.accept, self.istep);
                             g_old.assign(&grad);
@@ -6905,7 +7030,7 @@ impl Solver {
                         raw = project_tangent(grad.view(), &raw)?;
                     }
                     #[allow(unused_mut)]
-                    let mut steepest = metric_vector(&self.precon, &raw)?;
+                    let mut steepest = preconditioned(&self.precon, self.frozen.as_deref(), &raw)?;
                     rigid.force(&mut hold.ws, &mut steepest);
                     if level_set_on {
                         steepest = project_tangent(grad.view(), &steepest)?;
@@ -7115,7 +7240,8 @@ impl Solver {
                         let mut raw_new = grad.mapv(|g| -g);
                         rigid.force(&mut hold.ws, &mut raw_new);
                         #[allow(unused_mut)]
-                        let mut steep_new = metric_vector(&self.precon, &raw_new)?;
+                        let mut steep_new =
+                            preconditioned(&self.precon, self.frozen.as_deref(), &raw_new)?;
                         rigid.force(&mut hold.ws, &mut steep_new);
                         rigid.velocity(&mut hold.ws, &mut state.vel);
                         #[cfg(feature = "highs")]
@@ -7322,6 +7448,11 @@ impl Solver {
         O: DifferentiableObjective<f64> + ?Sized,
     {
         let bounds = obj.bounds();
+        let frozen_now = if self.chart.is_some() {
+            None
+        } else {
+            self.frozen.clone()
+        };
         let (n_particles, _inertia, _c1, _c2) = match &self.inner {
             Inner::Pso {
                 n_particles,
@@ -7388,7 +7519,12 @@ impl Solver {
                 (*inertia, *c1, *c2),
                 &mut state.rng,
             );
+            let origin = x.clone();
             *x = state.gbest_position.clone();
+            if let Some(mask) = crate::frozen::FrozenMask::new(frozen_now.as_deref(), x.len()) {
+                mask.restore(&origin, x);
+                mask.restore(&origin, &mut state.gbest_position);
+            }
             let (value, grad) = obj.value_and_gradient(x.view());
             self.steps += 1;
             return Ok(self.finish(
@@ -8514,7 +8650,7 @@ impl Solver {
                 #[allow(unused_mut)]
                 let mut force = grad.mapv(|g| -g);
                 #[allow(unused_mut)]
-                let mut steepest = metric_vector(&self.precon, &force)?;
+                let mut steepest = preconditioned(&self.precon, self.frozen.as_deref(), &force)?;
                 #[cfg(feature = "highs")]
                 if boxed {
                     crate::box_objective::project_tangent(obj.bounds(), x, &mut force);
@@ -8538,7 +8674,8 @@ impl Solver {
                 #[allow(unused_mut)]
                 let mut force_new = trial_grad.mapv(|g| -g);
                 #[allow(unused_mut)]
-                let mut steepest_new = metric_vector(&self.precon, &force_new)?;
+                let mut steepest_new =
+                    preconditioned(&self.precon, self.frozen.as_deref(), &force_new)?;
                 #[cfg(feature = "highs")]
                 if boxed {
                     crate::box_objective::project_tangent(obj.bounds(), &trial, &mut force_new);

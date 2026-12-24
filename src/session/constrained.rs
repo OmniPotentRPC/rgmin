@@ -1465,7 +1465,10 @@ impl Solver {
         if !start.cached {
             self.arrive_from_outside(&set, &start)?;
         }
-        let hess = obj.hessian(x.view());
+        let mut hess = obj.hessian(x.view());
+        if let Some(mask) = self.frozen_mask(hess.nrows()) {
+            mask.hold_hessian(&mut hess);
+        }
         let model = start.space.reduced(&set, &hess, &start.lambda, &start.gq)?;
         if matches!(self.inner, Inner::Dogleg { .. }) {
             return self.step_constrained_dogleg(&set, obj, x, start, &model);
@@ -1486,8 +1489,12 @@ impl Solver {
         };
         let space = &start.space;
         space.project(&mut dir_q)?;
-        let dir = space.by_root_w(&dir_q);
-        let steepest = space.by_root_w(&start.gq.mapv(|g| -g));
+        let mut dir = space.by_root_w(&dir_q);
+        let mut steepest = space.by_root_w(&start.gq.mapv(|g| -g));
+        if let Some(mask) = self.frozen_mask(dir.len()) {
+            mask.clear(&mut dir);
+            mask.clear(&mut steepest);
+        }
         let (mut value, mut raw) = (start.value, start.raw.clone());
         if let Outcome::Moved(trial, ft, gt) =
             self.accept_on(obj, space, value, &start.raw, &dir, &steepest, false)?
@@ -1675,7 +1682,10 @@ impl Solver {
             while self.stationarity_norm(x, &grad) <= self.control.gtol
                 && self.saddle_kicks < SADDLE_KICKS
             {
-                let hess = obj.hessian(x.view());
+                let mut hess = obj.hessian(x.view());
+                if let Some(mask) = self.frozen_mask(hess.nrows()) {
+                    mask.hold_hessian(&mut hess);
+                }
                 let (_, gq, _) = space.gradient(&raw)?;
                 let Model { k, basis, .. } = space.reduced(set, &hess, &lambda, &gq)?;
                 let Some(mode) = self.unstable_mode(&k) else {
@@ -1684,8 +1694,14 @@ impl Solver {
                 let cap = self
                     .atom_maxmove
                     .unwrap_or_else(|| self.control.istep.max(RADIUS_START));
-                let step =
+                let mut step =
                     scale_displacement_to_atom_cap(&space.by_root_w(&basis.dot2(&mode)), cap);
+                if let Some(mask) = self.frozen_mask(step.len()) {
+                    mask.clear(&mut step);
+                    if step.iter().all(|component| *component == 0.0) {
+                        break;
+                    }
+                }
                 let no_caps = Caps {
                     atom: None,
                     euclid: None,

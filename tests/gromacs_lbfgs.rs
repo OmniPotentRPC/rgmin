@@ -744,10 +744,11 @@ fn line_search_reset_continues_on_a_clean_correction_ring() {
     assert_eq!(pairs.len(), nbfgscorr);
 }
 
-/// A frozen atom still moves: the L-BFGS force keeps that atom's
-/// component. GROMACS zeros the stored search direction there instead.
+/// A frozen atom keeps the coordinates it started from. The search
+/// direction is zero there, so the step matches a gradient that was
+/// already zero on that atom. An unmasked session still moves it.
 #[test]
-fn frozen_atom_force_stays_in_the_lbfgs_step() {
+fn a_frozen_atom_stays_out_of_the_lbfgs_step() {
     let start = array![0.0, 0.0, 0.0, 1.2, 0.2, -0.4];
     let target = array![0.4, -0.3, 0.2, 1.0, 0.8, 0.1];
     let harmonic = Oracle::unbounded(6, {
@@ -769,34 +770,39 @@ fn frozen_atom_force_stays_in_the_lbfgs_step() {
         }
     });
 
+    let mask = [1_u8, 1, 1, 0, 0, 0];
     let mut frozen = Solver::new(Method::GromacsLbfgs, control(0.2, 0.0, 4), 6);
-    frozen.set_frozen(&[1, 1, 1, 0, 0, 0]);
+    frozen.set_frozen(&mask);
     let mut masked = start.clone();
     frozen.step(&harmonic, &mut masked).unwrap();
-    // The mask does not zero the frozen atom's force, so atom 0 moves on
-    // the first iteration. These coordinates pin that step.
-    assert_abs_diff_eq!(masked[0], 0.067_377_981_474_241_66, epsilon = 1e-12);
-    assert_abs_diff_eq!(masked[1], -0.050_533_486_105_681_25, epsilon = 1e-12);
-    assert_abs_diff_eq!(masked[2], 0.033_688_990_737_120_83, epsilon = 1e-12);
-    assert_abs_diff_eq!(masked[3], 1.160_559_230_356_541_5, epsilon = 1e-12);
-    assert_abs_diff_eq!(masked[4], 0.193_426_538_392_756_92, epsilon = 1e-12);
-    assert_abs_diff_eq!(masked[5], -0.386_853_076_785_513_84, epsilon = 1e-12);
+    for k in 0..3 {
+        assert_eq!(
+            masked[k].to_bits(),
+            start[k].to_bits(),
+            "frozen coordinate {k}"
+        );
+    }
 
+    // Same mask, and a gradient that is already zero on the frozen atom.
+    // `set_frozen` also declares the molecule, so the comparison session
+    // has to carry the mask too.
     let mut cleared = Solver::new(Method::GromacsLbfgs, control(0.2, 0.0, 4), 6);
+    cleared.set_frozen(&mask);
     let mut cleared_point = start.clone();
     cleared.step(&zeroed_gradient, &mut cleared_point).unwrap();
-    assert_eq!(cleared_point[0], 0.0);
-    assert!((masked[3] - cleared_point[3]).abs() > 1e-3);
+    assert_eq!(masked, cleared_point);
 
     let mut raw = Solver::new(Method::GromacsLbfgs, control(0.2, 0.0, 4), 6);
-    let mut raw_point = start;
+    let mut raw_point = start.clone();
     raw.step(&harmonic, &mut raw_point).unwrap();
-    assert!((masked[0] - raw_point[0]).abs() > 1e-3);
-    assert!((masked[3] - raw_point[3]).abs() > 1e-3);
+    assert_ne!(raw_point[0].to_bits(), start[0].to_bits());
 
     frozen.step(&harmonic, &mut masked).unwrap();
     cleared.step(&zeroed_gradient, &mut cleared_point).unwrap();
-    assert!((masked[3] - cleared_point[3]).abs() > 1e-3);
+    for k in 0..3 {
+        assert_eq!(masked[k].to_bits(), start[k].to_bits());
+    }
+    assert_eq!(masked, cleared_point);
 }
 
 struct LbfgsArgonRow {

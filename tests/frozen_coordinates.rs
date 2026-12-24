@@ -1,0 +1,411 @@
+//! A frozen coordinate keeps the bits it had when the step began.
+//!
+//! A nonzero byte from `set_frozen` is not a degree of freedom. A search
+//! direction drops it, a trial that would move it is put back, and a
+//! convergence report scores the free coordinates only. The force on a
+//! frozen coordinate can be nonzero. The same rule covers eigenmode
+//! following when the negative curvature sits on a frozen coordinate.
+
+use ndarray::{Array1, Array2, ArrayView1, array};
+use rgmin::{
+    Control, Error, ExpParams, HessianOracle, ManifoldKind, Method, Neighbours, Report, Solver,
+    Status, StopNorm,
+};
+
+const GTOL: f64 = 1e-10;
+const STEPS: usize = 8;
+const ISTEP: f64 = 0.5;
+
+fn control() -> Control {
+    Control::default()
+        .with_maxiter(STEPS)
+        .with_gtol(GTOL)
+        .with_istep(ISTEP)
+}
+
+fn methods() -> Vec<(&'static str, Method)> {
+    [
+        "lbfgs",
+        "bfgs",
+        "sr1",
+        "sr2",
+        "adam",
+        "sd",
+        "gromacs-steep",
+        "gpmin",
+        "gromacs-cg",
+        "gromacs-lbfgs",
+        "cg",
+        "pr-plus",
+        "eon-cg",
+        "fletcher-reeves",
+        "hestenes-stiefel",
+        "dai-yuan",
+        "conjugate-descent",
+        "hager-zhang",
+        "liu-storey",
+        "fr-pr",
+        "newton",
+        "rfo",
+        "pso",
+        "fire",
+        "fire2",
+        "bb",
+        "dogleg",
+        "quickmin",
+        "ode12r",
+        "diis",
+        "newton-cg",
+        "newton-pcg",
+        "rcg",
+    ]
+    .into_iter()
+    .map(|name| (name, Method::from_name(name).unwrap()))
+    .collect()
+}
+
+fn clear(mask: &[u8], grad: &mut Array1<f64>) {
+    for (component, &byte) in grad.iter_mut().zip(mask) {
+        if byte != 0 {
+            *component = 0.0;
+        }
+    }
+}
+
+fn bits_held(mask: &[u8], start: &Array1<f64>, now: &Array1<f64>) -> bool {
+    mask.iter()
+        .zip(start.iter().zip(now.iter()))
+        .all(|(&byte, (&before, &after))| byte == 0 || before.to_bits() == after.to_bits())
+}
+
+fn moved_frozen(mask: &[u8], start: &Array1<f64>, now: &Array1<f64>) -> String {
+    let mut out = String::new();
+    for (index, &byte) in mask.iter().enumerate() {
+        if byte == 0 || start[index].to_bits() == now[index].to_bits() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(',');
+        }
+        out.push_str(&format!("{index}:{}->{}", start[index], now[index]));
+    }
+    out
+}
+
+/// One session step. Newton, RFO and dogleg read the dense Hessian.
+fn one_step<F, H>(
+    solver: &mut Solver,
+    objective: &HessianOracle<F, H>,
+    x: &mut Array1<f64>,
+) -> Result<Report, Error>
+where
+    F: Fn(ArrayView1<f64>) -> (f64, Array1<f64>) + Send + Sync,
+    H: Fn(ArrayView1<f64>) -> Array2<f64> + Send + Sync,
+{
+    solver.step_hess(objective, x)
+}
+
+struct Outcome {
+    report: Result<Report, String>,
+    x: Array1<f64>,
+}
+
+fn drive<F, H>(
+    method: Method,
+    dim: usize,
+    mut prepare: impl FnMut(&mut Solver, &Array1<f64>),
+    x0: &Array1<f64>,
+    mask: &[u8],
+    objective: &HessianOracle<F, H>,
+) -> Outcome
+where
+    F: Fn(ArrayView1<f64>) -> (f64, Array1<f64>) + Send + Sync,
+    H: Fn(ArrayView1<f64>) -> Array2<f64> + Send + Sync,
+{
+    let mut solver = Solver::new(method, control(), dim);
+    solver.set_frozen(mask);
+    prepare(&mut solver, x0);
+    let mut x = x0.clone();
+    let mut last = None;
+    for _ in 0..STEPS {
+        match one_step(&mut solver, objective, &mut x) {
+            Ok(report) => {
+                if !bits_held(mask, x0, &x) {
+                    last = Some(Ok(report));
+                    break;
+                }
+                let stop = report.status != Status::Iterating;
+                last = Some(Ok(report));
+                if stop {
+                    break;
+                }
+            }
+            Err(err) => {
+                last = Some(Err(err.to_string()));
+                break;
+            }
+        }
+    }
+    Outcome {
+        report: last.unwrap_or_else(|| Err("no step".to_string())),
+        x,
+    }
+}
+
+fn judge(
+    label: &str,
+    mask: &[u8],
+    start: &Array1<f64>,
+    outcome: &Outcome,
+    at: impl Fn(ArrayView1<f64>) -> (f64, Array1<f64>),
+) -> Option<String> {
+    if !bits_held(mask, start, &outcome.x) {
+        return Some(format!(
+            "{label}: frozen moved {}",
+            moved_frozen(mask, start, &outcome.x)
+        ));
+    }
+    let Ok(report) = &outcome.report else {
+        return None;
+    };
+    let mut free = at(outcome.x.view()).1;
+    clear(mask, &mut free);
+    let free_norm = StopNorm::Two.of(free.view());
+    let mut notes = Vec::new();
+    if free_norm < GTOL && report.grad_norm >= GTOL {
+        notes.push(format!(
+            "free norm {free_norm} still scores {}",
+            report.grad_norm
+        ));
+    }
+    if free_norm < GTOL && !report.converged() {
+        notes.push(format!("free norm {free_norm} status {:?}", report.status));
+    }
+    if let Some(grad) = &report.grad {
+        let mut scored = grad.clone();
+        clear(mask, &mut scored);
+        let scored_norm = report.stop_norm.of(scored.view());
+        // A GROMACS session scales the three components of an atom before
+        // it squares them. Each form of the norm is good to 4 epsilon.
+        let rounding = 8.0 * f64::EPSILON * report.grad_norm;
+        if (scored_norm - report.grad_norm).abs() > rounding {
+            notes.push(format!(
+                "grad_norm {} scores the frozen coordinates (free part {scored_norm})",
+                report.grad_norm
+            ));
+        }
+    }
+    if notes.is_empty() {
+        None
+    } else {
+        Some(format!("{label}: {}", notes.join("; ")))
+    }
+}
+
+fn pair_energy(x: ArrayView1<f64>, pull_frozen: bool) -> (f64, Array1<f64>) {
+    let mut value = 0.5 * (x[3] - 2.0) * (x[3] - 2.0) + 0.5 * (x[4] * x[4] + x[5] * x[5]);
+    let mut grad = Array1::zeros(x.len());
+    grad[3] = x[3] - 2.0;
+    grad[4] = x[4];
+    grad[5] = x[5];
+    if pull_frozen {
+        let shift = x[0] - 3.0;
+        value += 0.5 * shift * shift;
+        grad[0] = shift;
+    }
+    (value, grad)
+}
+
+fn pair_hessian(x: ArrayView1<f64>, pull_frozen: bool) -> Array2<f64> {
+    let mut hess = Array2::zeros((x.len(), x.len()));
+    hess[[3, 3]] = 1.0;
+    hess[[4, 4]] = 1.0;
+    hess[[5, 5]] = 1.0;
+    if pull_frozen {
+        hess[[0, 0]] = 1.0;
+    }
+    hess
+}
+
+fn sphere_energy(x: ArrayView1<f64>, second_well: bool) -> (f64, Array1<f64>) {
+    let mut grad = Array1::zeros(x.len());
+    let first = x[0] - 0.9;
+    let mut value = 0.5 * first * first;
+    grad[0] = first;
+    if second_well {
+        let second = x[0] - 0.3;
+        value += 0.5 * second * second;
+        grad[0] += second;
+    }
+    (value, grad)
+}
+
+fn sphere_hessian(x: ArrayView1<f64>, second_well: bool) -> Array2<f64> {
+    let mut hess = Array2::zeros((x.len(), x.len()));
+    hess[[0, 0]] = if second_well { 2.0 } else { 1.0 };
+    hess
+}
+
+/// Negative curvature on the frozen coordinate, and the review well on the free atom.
+fn eigen_energy(x: ArrayView1<f64>) -> (f64, Array1<f64>) {
+    let (mut value, mut grad) = pair_energy(x, false);
+    value += -0.5 * x[0] * x[0];
+    grad[0] = -x[0];
+    (value, grad)
+}
+
+fn eigen_hessian(x: ArrayView1<f64>) -> Array2<f64> {
+    let mut hess = pair_hessian(x, false);
+    hess[[0, 0]] = -1.0;
+    hess
+}
+
+fn collect(failures: &mut Vec<String>, item: Option<String>) {
+    if let Some(item) = item {
+        failures.push(item);
+    }
+}
+
+#[test]
+fn a_frozen_coordinate_keeps_its_bits_for_every_session_method() {
+    let mask = [1_u8, 1, 1, 0, 0, 0];
+    let start = array![0.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let mut failures = Vec::new();
+    for pull in [false, true] {
+        let objective = HessianOracle::unbounded(
+            6,
+            move |x| pair_energy(x, pull),
+            move |x| pair_hessian(x, pull),
+        );
+        for (name, method) in methods() {
+            let outcome = drive(method, 6, |_, _| {}, &start, &mask, &objective);
+            let label = format!("{name} force={pull}");
+            if let Err(err) = &outcome.report {
+                failures.push(format!("{label}: {err}"));
+                continue;
+            }
+            collect(
+                &mut failures,
+                judge(&label, &mask, &start, &outcome, |x| pair_energy(x, pull)),
+            );
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn cg_with_the_exponential_preconditioner_holds_a_frozen_atom() {
+    let mask = [1_u8, 1, 1, 0, 0, 0];
+    let start = array![0.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let objective =
+        HessianOracle::unbounded(6, |x| pair_energy(x, false), |x| pair_hessian(x, false));
+    let mut neighbours = Neighbours::default();
+    neighbours.i.push(0);
+    neighbours.j.push(1);
+    neighbours.r.push(1.0);
+    let params = ExpParams::default();
+    let outcome = drive(
+        Method::from_name("cg").unwrap(),
+        6,
+        |solver, x| {
+            solver.set_exp(x.view(), &neighbours, &params).unwrap();
+        },
+        &start,
+        &mask,
+        &objective,
+    );
+    let mut failures = Vec::new();
+    if let Err(err) = &outcome.report {
+        failures.push(format!("cg exp: {err}"));
+    }
+    collect(
+        &mut failures,
+        judge("cg exp", &mask, &start, &outcome, |x| pair_energy(x, false)),
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn a_frozen_coordinate_on_the_sphere_keeps_its_bits() {
+    let mask = [1_u8, 0, 0, 0];
+    let start = array![0.5, 0.5, 0.5, 0.5];
+    let mut failures = Vec::new();
+    for second in [false, true] {
+        let objective = HessianOracle::unbounded(
+            4,
+            move |x| sphere_energy(x, second),
+            move |x| sphere_hessian(x, second),
+        );
+        for (name, method) in methods() {
+            let outcome = drive(
+                method,
+                4,
+                |solver, _| solver.set_manifold(ManifoldKind::Sphere),
+                &start,
+                &mask,
+                &objective,
+            );
+            let label = format!("{name} sphere second={second}");
+            if !bits_held(&mask, &start, &outcome.x) {
+                failures.push(format!(
+                    "{label}: frozen moved {}",
+                    moved_frozen(&mask, &start, &outcome.x)
+                ));
+                continue;
+            }
+            if outcome.report.is_err() {
+                continue;
+            }
+            collect(
+                &mut failures,
+                judge(&label, &mask, &start, &outcome, |x| {
+                    sphere_energy(x, second)
+                }),
+            );
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn eigenmode_following_leaves_negative_curvature_on_a_frozen_coordinate() {
+    let mask = [1_u8, 1, 1, 0, 0, 0];
+    // The free atom starts on its well, so a converged gradient lets a
+    // saddle kick follow the negative curvature on the frozen coordinate.
+    // The other start still has a free gradient, which RFO can mix with that mode.
+    let starts = [
+        array![0.0, 0.0, 0.0, 2.0, 0.0, 0.0],
+        array![0.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+    ];
+    let objective = HessianOracle::unbounded(6, eigen_energy, eigen_hessian);
+    let mut failures = Vec::new();
+    for (which, start) in starts.iter().enumerate() {
+        for name in ["newton", "rfo", "dogleg", "newton-cg", "newton-pcg"] {
+            let outcome = drive(
+                Method::from_name(name).unwrap(),
+                6,
+                |_, _| {},
+                start,
+                &mask,
+                &objective,
+            );
+            let label = format!("{name} start={which}");
+            if !bits_held(&mask, start, &outcome.x) {
+                failures.push(format!(
+                    "{label}: frozen moved {}",
+                    moved_frozen(&mask, start, &outcome.x)
+                ));
+                continue;
+            }
+            if let Err(err) = &outcome.report {
+                failures.push(format!("{label}: {err}"));
+                continue;
+            }
+            collect(
+                &mut failures,
+                judge(&label, &mask, start, &outcome, eigen_energy),
+            );
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
