@@ -10,8 +10,8 @@ Double-ended saddle searches need all three: two images relax while the distance
 Every step takes one evaluation and no line search.
 @@rst::doc:`../explanation/quasi-newton`@@ derives the step.
 
-You need ~rgmin~ from the ~develop~ branch (@@rst::doc:`install`@@) and ~ndarray~.
-No cargo feature is needed.
+Create a project as in @@rst::doc:`../tutorials/quickstart`@@ and use the released crate with its default features.
+The two examples are independent. Put each one in ~src/main.rs~ and run ~cargo run~.
 
 ** Take a free step
 
@@ -22,21 +22,25 @@ You hold the point, evaluate the surface and decide when to stop.
 use ndarray::{Array1, array};
 use rgmin::{Sqnm, SqnmConfig};
 
-let curvature = array![1.0, 4.0, 25.0];
-let surface = |x: &Array1<f64>| {
-    let gradient = &curvature * x;
-    (0.5 * x.dot(&gradient), gradient)
-};
-let mut sqnm = Sqnm::new(3, SqnmConfig::new(0.04))?;
-let mut x = array![1.0, -0.5, 0.2];
-for _ in 0..40 {
-    let (energy, gradient) = surface(&x);
-    if gradient.dot(&gradient).sqrt() < 1e-10 {
-        break;
+fn main() -> rgmin::Result<()> {
+    let curvature = array![1.0, 4.0, 25.0];
+    let surface = |x: &Array1<f64>| {
+        let gradient = &curvature * x;
+        (0.5 * x.dot(&gradient), gradient)
+    };
+    let mut sqnm = Sqnm::new(3, SqnmConfig::new(0.04))?;
+    let mut x = array![1.0, -0.5, 0.2];
+    for _ in 0..40 {
+        let (energy, gradient) = surface(&x);
+        if gradient.dot(&gradient).sqrt() < 1e-10 {
+            break;
+        }
+        x = sqnm.step(x.view(), energy, gradient.view())?.point();
     }
-    x = sqnm.step(x.view(), energy, gradient.view())?.point();
+    assert!(x.iter().all(|v| v.abs() < 1e-10));
+    println!("Point {x:?}");
+    Ok(())
 }
-assert!(x.iter().all(|v| v.abs() < 1e-10));
 #+end_src
 
 The step starts from ~SqnmStep::origin~.
@@ -53,22 +57,27 @@ This sample keeps a point at distance 1 from the origin with the tangent plane o
 use ndarray::{Array1, array};
 use rgmin::{Sqnm, SqnmConfig, SqnmPlane};
 
-let curvature = array![1.0, 4.0, 25.0];
-let mut sqnm = Sqnm::new(3, SqnmConfig::new(0.04).with_max_move(0.2))?;
-let mut x: Array1<f64> = array![0.6, 0.0, 0.8];
-for _ in 0..60 {
-    let gradient = &curvature * &x;
-    let normal = &x / x.dot(&x).sqrt();
-    let plane = SqnmPlane::new(normal.view(), 1.0);
-    x = sqnm
-        .step_constrained(x.view(), gradient.view(), &[plane], None)?
-        .point();
+fn main() -> rgmin::Result<()> {
+    let curvature = array![1.0, 4.0, 25.0];
+    let mut sqnm = Sqnm::new(3, SqnmConfig::new(0.04).with_max_move(0.2))?;
+    let mut x: Array1<f64> = array![0.6, 0.0, 0.8];
+    for _ in 0..60 {
+        let gradient = &curvature * &x;
+        let normal = &x / x.dot(&x).sqrt();
+        let plane = SqnmPlane::new(normal.view(), 1.0);
+        x = sqnm
+            .step_constrained(x.view(), gradient.view(), &[plane], None)?
+            .point();
+    }
+    // The lowest point of the sphere is the softest axis.
+    assert!((x[0] - 1.0).abs() < 1e-12 && x[2].abs() < 1e-12);
+    println!("Point {x:?}");
+    Ok(())
 }
-// The lowest point of the sphere is the softest axis.
-assert!((x[0] - 1.0).abs() < 1e-12 && x[2].abs() < 1e-12);
 #+end_src
 
-The samples are the doctests of the module and of ~step_constrained~, so ~cargo test --doc~ runs them.
+The free step approaches the origin. With the turning plane the point approaches ~(1, 0, 0)~ instead.
+In a checkout, ~cargo test --doc~ checks the module and ~step_constrained~ examples.
 
 A point farther from the planes than ~max_move~ goes that far and the history starts again.
 A host that has no energy can call ~step_constrained~ without planes for the free step.

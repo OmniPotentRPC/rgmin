@@ -24,7 +24,8 @@ sphinxcontrib-rust = ">=1.0.0, <2"
 sphinx-rustdoc-postprocess = ">=0.1.0, <0.2"
 
 [feature.docs.tasks]
-docs-export = { cmd = "emacs --batch -l export.el", cwd = "docs" }
+docs-readme = { cmd = "pandoc --sandbox -f org -t gfm --wrap=preserve README.org -o README.md" }
+docs-export = { cmd = "emacs --batch -l export.el", cwd = "docs", depends-on = ["docs-readme"] }
 docs-build = { cmd = "sphinx-build -b html -n docs/source docs/build", depends-on = ["docs-export"] }
 
 [feature.gate]

@@ -5,6 +5,15 @@
 - Documentation: https://rgmin.rgoswami.me/
 - Repository: https://github.com/OmniPotentRPC/rgmin
 
+## First calculation
+
+- [Installation](https://rgmin.rgoswami.me/howto/install.html)
+- [Minimize the Rosenbrock function in Rust](https://rgmin.rgoswami.me/tutorials/quickstart.html)
+- [Minimize a quadratic in Python](https://rgmin.rgoswami.me/tutorials/python.html)
+- [Check the stopping condition](https://rgmin.rgoswami.me/howto/stopping.html)
+- [C interface](https://rgmin.rgoswami.me/howto/c-abi.html)
+- [Python options and reports](https://rgmin.rgoswami.me/reference/python.html)
+
 ## Docs (org sources)
 
 - [index](https://github.com/OmniPotentRPC/rgmin/blob/develop/docs/orgmode/index.org)
