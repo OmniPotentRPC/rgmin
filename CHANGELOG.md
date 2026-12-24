@@ -8,6 +8,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- towncrier release notes start -->
 
+## [2.2.0] - 2026-12-24
+
+### Added
+
+- `Error::StepCrossesBox` says that FIRE, FIRE 2.0 or quick-min refused a trial outside the wide box of an unbounded objective. The C functions return `RGMIN_INTERNAL_ERROR` with the same text.
+- `Solver::set_rigid_rotation_axis` and `RigidWorkspace::set_kept_rotation` name one axis whose rotation stays a rigid motion when a periodic cell has dropped the coordinate rotations. A wire along the diagonal of its cell has such an axis.
+- `jacobi_symmetric_fixed` solves the leading block of a fixed-size symmetric matrix on the stack with the rotations of `jacobi_symmetric`.
+- `rigid_rotation` and `rigid_quaternion` return the proper rotation that places one cloud of points on another, with or without masses (Horn 1987). `rotation_about_origin` subtracts no centre, for mass-weighted coordinates. When several rotations fit equally well, they take the one closest to the identity. `quaternion_from_spectrum` makes the same choice from the spectrum of a Horn matrix, with the tolerance below which the caller counts two eigenvalues as equal, so that a derivative of the quaternion can use the same one. `SuperpositionError` names what is wrong with the input.
+- `root::brent` finds a bracketed root by inverse quadratic interpolation with a forced bisection. A value that is not finite and a search that reaches its limit are errors, the latter with the last bracket.
+- `tridiagonal_eig_in_place` returns every eigenpair of a symmetric tridiagonal matrix in slices of the caller and allocates nothing. A loop that solves one small matrix per iteration keeps its storage between the solves.
+
+### Changed
+
+- The README comes from README.org. The documentation build checks the copy used by Cargo and the release task refreshes the dependency versions.
+- The manual uses Snapper's WebAssembly sentence splitter when readers choose one sentence per line.
+- `gauss_legendre` takes its rule from the `gauss-jacobi-quad` crate. Up to 200 points every node and every weight is the double nearest to the exact value. Nodes were off by up to 4.5 units in the last place and weights by up to 9.3e-13 of their value. A rule below 64 points takes 1 to 13 microseconds longer, and one with 200 points a third of the time. More than `i32::MAX` points give the new `QuadratureError::TooManyNodes`.
+
+### Fixed
+
+- A Barzilai-Borwein direction keeps every positive finite spectral length. A curvature of 1e13 used to be shortened to the floor 1e-12. A pair that measures no positive curvature still uses the fixed step.
+- A cleared per-atom cap is no cap. `set_atom_maxmove` with a non-positive value used to write the default eOn length back into an L-BFGS session, so the step stayed capped. The default remains only when the setter was never called. The options of a Python or C++ `SolverConfig` keep their rule: on the default L-BFGS step a non-positive `maxstep` restores 0.2, and a negative `maxmove` takes the cap off. FIRE, FIRE 2.0 and quick-min refuse a trial that leaves the wide box an unbounded objective uses, with `Error::StepCrossesBox`, and leave the last accepted point in place. A tighter objective box still clips, and a coordinate box set on the session still clips.
+- A linear or nearly linear molecule loses its rigid motions and nothing else. The three coordinate rotations share one lever, and a pivot below 1e-10 of the leading column was dropped, so the small rotation about the axis of a slightly bent chain stayed in the gradient. With two atoms of a straight chain pinned, the rotation about the chain is only rounding; it was counted as a motion, and the projection removed part of the force on the free atoms. When the atoms lie within 1e-3 of the lever from a line, the rotation about that line is now built by itself and kept when it exceeds the rounding of the coordinates. Any other molecule without pinned atoms keeps the bits of its projection.
+- A nonzero byte from `Solver::set_frozen` keeps that coordinate at the bits the step started from. The force on it can be nonzero, and a Newton, RFO, dogleg or Newton-CG step no longer follows a negative curvature there. The convergence report scores the free coordinates only. A particle swarm evaluates only points with the frozen value, and a product with weights other than one keeps it too.
+- A step that would keep a non-finite value or gradient returns `Error::Oracle` (`oracle: non-finite value or gradient`) and leaves the last finite point in place. A line search, FIRE's halving and the default L-BFGS force retry still try a shorter step first, and a Barzilai-Borwein step is refused without an error when a shorter one inside the step cap has a finite answer. `Accept::Step`, `Accept::Energy` and `Accept::Nonmonotone` refuse such a trial as they did, without `Error::Oracle`.
+- The Rust installation commands in the README, manual and first example follow the crate version and minimum Rust version. The Python tutorial starts both calculations at the same point and checks the result of the first step.
+- The box and moving-plane examples run as complete programs against the released crate.
+- The manual links each page to its Org source. The changelog links to the release notes and the performance page to the script that reads the benchmark tables.
+- The rigid motions that leave pinned atoms in place are exact to rounding. The small eigenproblem behind them stopped after 48 rotations, converged or not, so up to 1e-7 of the rotation about two pinned atoms stayed in the gradient, and in rare geometries all of it.
+- The stabilized quasi-Newton length is described beside the rule it follows. Schaefer, Ghasemi, Roy and Goedecker multiply the unmeasured length by 1.1 when the cosine of the angle between the gradient and the preconditioned gradient is above 0.2, and by 0.85 otherwise. `Sqnm` uses the length from the reference program of the COMPASS paper: 1.05 while successive gradients agree and the step was not capped, 0.99 when they agree after a cap, and 0.85 otherwise.
+- `align_rigid` places an almost straight chain without an arbitrary turn about its line. A chain of four atoms 1e-8 off a line that was only shifted came back up to 2.6e-8 away from its reference, because the rounding of the squared coordinates decided that turn. It comes back within 3e-15 now. When several rotations fit equally well, the one closest to the identity is taken.
+- `rfo_get_s`, `rfo_restricted` and `prfo_restricted` return the step where an eigenvalue of the augmented matrix is above the largest number. The step was NaN there since 2.1.0.
+
+
 ## [2.1.0] - 2026-12-23
 
 ### Added

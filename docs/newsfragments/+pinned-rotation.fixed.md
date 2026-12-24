@@ -1,1 +1,0 @@
-The rigid motions that leave pinned atoms in place are exact to rounding. The small eigenproblem behind them stopped after 48 rotations, converged or not, so up to 1e-7 of the rotation about two pinned atoms stayed in the gradient, and in rare geometries all of it.

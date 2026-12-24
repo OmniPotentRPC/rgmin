@@ -3,7 +3,7 @@
 Install rgmin
 -------------
 
-rgmin 2.1.0 is a Rust crate with a C ABI.
+rgmin 2.2.0 is a Rust crate with a C ABI.
 It needs Rust 1.89 or newer, the ``rust-version`` in ``Cargo.toml``.
 This page covers the crate, the C library from cargo-c or Meson, the two Python packages and the LAMMPS plugin.
 
@@ -16,7 +16,7 @@ The second prints the version Cargo selected.
 
 .. code:: bash
 
-    cargo add rgmin@=2.1.0 ndarray@0.17 eindir-core@0.6.0
+    cargo add rgmin@=2.2.0 ndarray@0.17 eindir-core@0.6.0
     cargo tree -p rgmin --depth 0
 
 If Rust rejects a trait implementation for an objective, run ``cargo tree -d``.
@@ -57,7 +57,7 @@ To add the HiGHS solver to that release, enable the feature on the same dependen
 
 .. code:: bash
 
-    cargo add rgmin@=2.1.0 --features highs
+    cargo add rgmin@=2.2.0 --features highs
 
 The ``slepc``, ``primme``, ``chase`` and ``libkrylov`` features each look for a library.
 They try pkg-config first.

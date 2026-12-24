@@ -21,7 +21,7 @@ Use Rust 1.89 or newer to create a project and install the release from crates.i
 ``` bash
 cargo new rosenbrock
 cd rosenbrock
-cargo add rgmin@=2.1.0 ndarray@0.17 eindir-core@0.6.0
+cargo add rgmin@=2.2.0 ndarray@0.17 eindir-core@0.6.0
 ```
 
 Save this program as `src/main.rs` and run `cargo run`.

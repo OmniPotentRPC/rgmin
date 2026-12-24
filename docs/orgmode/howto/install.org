@@ -11,7 +11,7 @@
 # cog.outl(f"It needs Rust {v.RUST_VERSION} or newer, the ~rust-version~ in ~Cargo.toml~.")
 # cog.outl("This page covers the crate, the C library from cargo-c or Meson, the two Python packages and the LAMMPS plugin.")
 # ]]]
-rgmin 2.1.0 is a Rust crate with a C ABI.
+rgmin 2.2.0 is a Rust crate with a C ABI.
 It needs Rust 1.89 or newer, the ~rust-version~ in ~Cargo.toml~.
 This page covers the crate, the C library from cargo-c or Meson, the two Python packages and the LAMMPS plugin.
 # [[[end]]]
@@ -30,7 +30,7 @@ The second prints the version Cargo selected.
 # cog.outl("#+end_src")
 # ]]]
 #+begin_src bash
-cargo add rgmin@=2.1.0 ndarray@0.17 eindir-core@0.6.0
+cargo add rgmin@=2.2.0 ndarray@0.17 eindir-core@0.6.0
 cargo tree -p rgmin --depth 0
 #+end_src
 # [[[end]]]
@@ -65,7 +65,7 @@ To add the HiGHS solver to that release, enable the feature on the same dependen
 # cog.outl("#+end_src")
 # ]]]
 #+begin_src bash
-cargo add rgmin@=2.1.0 --features highs
+cargo add rgmin@=2.2.0 --features highs
 #+end_src
 # [[[end]]]
 
