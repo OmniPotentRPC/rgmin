@@ -5,121 +5,28 @@
 </p>
 
 rgmin finds a local minimum of a smooth function from its value and gradient.
-Start with the [Rust quickstart](https://rgmin.rgoswami.me/tutorials/quickstart.html)
-or [minimize a quadratic in Python](https://rgmin.rgoswami.me/tutorials/python.html).
-The [manual](https://rgmin.rgoswami.me/) covers C, C++, ASE and LAMMPS too.
+Start with the [Rust quickstart](https://rgmin.rgoswami.me/tutorials/quickstart.html) or [minimize a quadratic in Python](https://rgmin.rgoswami.me/tutorials/python.html).
+The [manual](https://rgmin.rgoswami.me/) also covers C, C++, ASE and LAMMPS.
 
-It is built for geometry optimization.
-There, a host program such as eOn owns the loop, and a `Solver` takes one step per call.
-The step can stay on a manifold, such as the unit sphere or Cartesians with the rigid-body motions removed.
-`Lbfgs::minimize` runs a whole minimization from a Rust closure (example below).
-Algorithms live only in Rust, over [`eindir`](https://github.com/HaoZeke/eindir) `DifferentiableObjective`s.
-Saddle, band, and intrinsic reaction coordinate (IRC) sessions live in [`rgsaddle`](https://github.com/OmniPotentRPC/rgsaddle).
-
-Releases are tagged `vX.Y.Z` on `main` and published to crates.io and PyPI.
-This is the Rust rewrite; the C++ xtensor history is `0.0.1` on the previous `main`.
-
-C and C++ reach the Rust solvers through the C application binary interface (ABI) in `include/rgmin.h` (`rgmin_solver_t` / `rgmin_minimize`).
-Vectors cross that boundary as DLPack `DLManagedTensorVersioned` tensors from the [`dlpk`](https://crates.io/crates/dlpk) crate.
-`include/rgmin/optimize.hpp` is the C++ resource-acquisition-is-initialization (RAII) wrap (`namespace rgmin`).
-`include/xts.h` and `include/xts/optimize.hpp` are compatibility aliases for old hosts.
-There is no second solver implementation in C++.
-
-`cargo cinstall --prefix=/usr/local --features capi` installs that
-header, the C++ wrappers, and `dlpack/dlpack.h`. The pkg-config name
-is `rgmin`. Version macros are `RGMIN_H_MAJOR`, `RGMIN_H_MINOR`, and
-`RGMIN_H_PATCH`.
-The C ABI also accepts an `eindir_objective_t*` directly through
-`rgmin_minimize_eindir`, or `rgmin_minimize_eindir_opts` for the
-`error_on_unmet` and `backward_polish` flags. The caller supplies the `eindir_abi_stamp_t`, retains
-ownership of the objective, and gets the same CPU f64 DLPack optimization path.
-This lets rgpot's first-member `eindir_objective_t` embedding reach xtsci
-without a callback shim in each consumer.
-
-CPU f64 is wired now. A non-CPU tensor returns `RGMIN_UNSUPPORTED_DEVICE`
-so a CUDA path does not change the ABI.
-
-The production unconstrained local method is `Lbfgs` with the eOn cap.
-That step is the default, `LbfgsStep::Capped` at 0.2, and it runs no
-line search: the longest atom move is at most 0.2, the first step probes
-curvature, and a longer proposal clears the memory.
-`LbfgsStep::Wolfe` opts into the strong Wolfe line search.
-`LbfgsStep::Scaled` shortens the quasi-Newton step and keeps the pairs.
-The [`anneal`](https://github.com/HaoZeke/anneal) crate's `WarmLbfgs`
-holds an `Lbfgs`, so basin hopping does not need a second two-loop.
-Feature `highs` keeps the two-loop direction and projects it with
-HiGHS (`Q = I`) onto a box, trust region, or equalities.
-Constrained quadratic programming (QP) uses the HiGHS interior point method (IPM), IPX or HiPO, with crossover off.
-The C ABI pins the engine (`rgmin_highs_solver_t`).
-
-A session can retract onto an embedded manifold (`set_manifold`), such
-as the sphere, SO(3), SE(3), Stiefel `St(n,1)`, SPD, or a cluster with
-the rigid-body motions removed. Euclidean is the default.
-[`docs/orgmode/howto/manifolds.org`](https://github.com/OmniPotentRPC/rgmin/blob/main/docs/orgmode/howto/manifolds.org)
-lists every `ManifoldKind`.
-
-Conjugacy: Fletcher-Reeves, Polak-Ribiere, Polak-Ribiere-plus,
-Hestenes-Stiefel, Dai-Yuan, conjugate descent, Hager-Zhang, Liu-Storey,
-FR-PR, and `Conjugacy::Hybrid`, the max or min of two of these.
-Line search: Brent, Armijo backtracking, Goldstein, strong Wolfe with zoom.
-Methods: nonlinear conjugate gradients (NLCG), Riemannian conjugate gradients (`rcg`), BFGS, L-BFGS, SR1, SR2, Newton, RFO, Adam, steepest descent, PSO, FIRE and FIRE 2.0, quick-min, Barzilai-Borwein, ODE12r, DIIS, Powell dogleg, Steihaug-Toint Newton-CG (`newton-cg`, `newton-pcg`).
-Newton, RFO and the dogleg also take a Hessian from the host.
-`Solver::set_exp` installs the exponential preconditioner of
-Packwood et al., J. Chem. Phys. 144, 164109 (2016).
-`rgmin_linesearch` (ABI minor 37) takes a caller-supplied energy and gradient.
-`rgmin_lbfgs_direction` (ABI minor 38) applies a caller-supplied initial inverse Hessian.
-`rgmin_lowest_eigenpairs` (ABI minor 39) is block LOBPCG for the k lowest pairs.
-A session's line search defaults to strong Wolfe. Steepest descent,
-NLCG, BFGS, Adam, DIIS, and L-BFGS after `LbfgsStep::Wolfe` use it; the
-default L-BFGS step does not search a line. Each search starts from the
-value and gradient the session holds and bounds trials by the
-displacement cap (`LineSearch::search_from`). FIRE 2.0 as Guénolé et al. 2020 publish it
-is `Solver::set_fire_variant(FireVariant::Guenole2020)`. Quick-min
-(`Method::QuickMin`) runs eOn's step with
-`Solver::set_quickmin_options(QuickMinOptions::eon())` and one
-projection per atom with `QuickMinOptions::per_atom()`.
-`bench/atomistic` counts force calls on rgpot potentials.
-`bench/gate` (`python -m rggate`, pixi task `gate`) is the censored CSV
-gate: same stationary point, Kaplan-Meier, BCa, and a confidence sequence.
-`validation/` holds the sympy checks behind the interpolation, the
-two-loop map and FIRE 2.0 (`uv run --with sympy python validation/<file>.py`).
-`Solver::set_precon` installs Exp, Lindh, or the bonded metric.
-L-BFGS uses the matrix as the initial inverse Hessian. FIRE and
-nonlinear CG use it as the metric. `select_precon` picks Exp for a
-bulk or a surface of at least 100 atoms, Lindh for a molecule or a
-cluster whose elements are in the Lindh tables, the bonded metric
-when that caller has a force field, and the identity otherwise.
-The Python package `rgmin` is a free-threaded nanobind module
-(`rgmin._core`) plus `rgmin.ase.Optimizer`, and `python/` is the maturin
-ASE drop-in (`rgmin.optimize`: `BFGS`, `LBFGS`, `FIRE`, and the other
-gradient methods, plus `lowest_eigenpairs`). ASE is an extra.
-[`docs/orgmode/howto/ase-migration.org`](https://github.com/OmniPotentRPC/rgmin/blob/main/docs/orgmode/howto/ase-migration.org)
-is the import change.
-
-Narrative docs live in [`docs/orgmode/`](https://github.com/OmniPotentRPC/rgmin/blob/main/docs/orgmode/index.org)
-(Diataxis); the explanation quadrant derives the math behind each
-solver, and every derivation's exact algebra is pinned by the Lean
-(Mathlib) development under [`proofs/lean/`](https://github.com/OmniPotentRPC/rgmin/tree/main/proofs/lean), indexed in
-[`docs/orgmode/reference/proofs.org`](https://github.com/OmniPotentRPC/rgmin/blob/main/docs/orgmode/reference/proofs.org).
-C ABI HTML is Doxygen plus
-[doxyYoda](https://github.com/HaoZeke/doxyYoda):
-`scripts/get_doxyyoda.sh` then `doxygen docs/source/Doxyfile_doxyyoda.cfg`.
-The Sphinx bibliography is the `rgmin-docs` ookcite collection
-exported to `docs/source/references.bib` and cited from orgmode
-with `sphinxcontrib-bibtex` (`docs/orgmode/reference/bibliography.org`).
-The mark is documented in [`branding/logo/`](https://github.com/OmniPotentRPC/rgmin/blob/main/branding/logo/README.md).
+Use `Lbfgs::minimize` when a Rust closure can supply both the value and gradient.
+Use a `Solver` when a host program such as eOn owns the loop and needs one step per call.
+A step can stay on a manifold such as the unit sphere or a cluster with its rigid motions removed.
+The solvers use the `DifferentiableObjective` interface from [eindir](https://github.com/HaoZeke/eindir).
+For saddles, bands and intrinsic reaction coordinates, see [rgsaddle](https://github.com/OmniPotentRPC/rgsaddle).
 
 ## Minimize the Rosenbrock function in Rust
 
-<!-- [[[cog
-import rgmin_version as v
-cog.outl(f"With Rust {v.RUST_VERSION} or newer, run `cargo add {v.TUTORIAL_DEPS}` in a new Cargo project.")
-]]] -->
-With Rust 1.89 or newer, run `cargo add rgmin@=2.1.0 ndarray@0.17 eindir-core@0.6.0` in a new Cargo project.
-<!-- [[[end]]] -->
+Use Rust 1.89 or newer to create a project and install the release from crates.io.
+
+``` bash
+cargo new rosenbrock
+cd rosenbrock
+cargo add rgmin@=2.1.0 ndarray@0.17 eindir-core@0.6.0
+```
+
 Save this program as `src/main.rs` and run `cargo run`.
 
-```rust
+``` rust
 use ndarray::array;
 use rgmin::Lbfgs;
 
@@ -135,36 +42,94 @@ fn main() {
 ```
 
 The starting value is 24.2. Look for a point near `[1, 1]` and a value close to zero.
-The [installation guide](https://rgmin.rgoswami.me/howto/install.html) covers the build options, the `develop` branch, the C library from cargo-c or Meson, the Python packages and the LAMMPS plugin.
+For bounds, see [box-constrained L-BFGS](https://rgmin.rgoswami.me/howto/lbfgs-box.html). For changing linear constraints, see [SQNM on moving planes](https://rgmin.rgoswami.me/howto/sqnm.html).
 
-The optional `periodic-product` feature pulls in `rug` and `gmp-mpfr-sys`, which are LGPL-3.0 or later rather than MIT and build GMP, MPFR and MPC from source with autotools, so they need `m4`, `make`, `diffutils` and a C compiler.
-When `capi` is also enabled, including under `--all-features`, the module is left out so the C static library does not link GMP. `--features periodic-product` is the build that includes it.
+## Choose a step
 
-## Python
+The default L-BFGS step limits the longest atomic move to 0.2.
+It probes curvature on the first step and clears the stored pairs when a proposal exceeds the cap.
+`LbfgsStep::Scaled` shortens the step and keeps the pairs.
+`LbfgsStep::Wolfe` uses a strong Wolfe line search.
+The `WarmLbfgs` adapter in [anneal](https://github.com/HaoZeke/anneal) reuses the same solver during basin hopping.
 
-Install the nanobind package from PyPI, with ASE for `rgmin.ase` or without it:
+With the `highs` feature, a quadratic program projects the two-loop direction onto a box, a trust region or equality constraints.
+It uses the identity Hessian and an interior point method with crossover off.
+The C ABI selects IPX or HiPO through `rgmin_highs_solver_t`.
+For embedded constraints, install a manifold with `set_manifold`.
+The [manifold guide](https://rgmin.rgoswami.me/howto/manifolds.html) lists the sphere, SO(3), SE(3), Stiefel and positive definite matrix options.
 
-```bash
+## Solver reference
+
+- The [solver reference](https://rgmin.rgoswami.me/reference/api.html) covers steepest descent, nonlinear and Riemannian conjugate gradients, BFGS, L-BFGS, SR1, SR2, Newton, RFO, Adam, PSO, FIRE, quick-min, Barzilai-Borwein, ODE12r, DIIS, Powell dogleg and Steihaug-Toint Newton-CG.
+  Newton, RFO and the dogleg can take a Hessian from the host.
+- Conjugacy choices include Fletcher-Reeves, Polak-Ribiere, Polak-Ribiere-plus, Hestenes-Stiefel, Dai-Yuan, conjugate descent, Hager-Zhang, Liu-Storey and FR-PR.
+  `Conjugacy::Hybrid` takes the maximum or minimum of two choices.
+- Line searches include Brent, Armijo backtracking, Goldstein and strong Wolfe with zoom.
+  `LineSearch::search_from` starts from the stored value and gradient and bounds trials by the displacement cap.
+- `Solver::set_fire_variant(FireVariant::Guenole2020)` selects FIRE 2.0.
+  For quick-min use `QuickMinOptions::eon()` or `QuickMinOptions::per_atom()` with `Solver::set_quickmin_options`.
+- `Solver::set_precon` installs the exponential, Lindh or bonded metric.
+  L-BFGS takes it as the initial inverse Hessian. FIRE and nonlinear CG use it as the metric.
+  `select_precon` considers the system size, the elements in the Lindh tables and the availability of a force field.
+  `Solver::set_exp` implements the exponential preconditioner of Packwood et al., J. Chem. Phys. 144, 164109 (2016).
+
+## Use C or C++
+
+The [installation guide](https://rgmin.rgoswami.me/howto/install.html) covers cargo-c and Meson.
+With cargo-c, `cargo cinstall --prefix=/usr/local --features capi` installs `include/rgmin.h`, the C++ wrappers and `dlpack/dlpack.h`.
+Use `pkg-config` with the name `rgmin`. Check `RGMIN_H_MAJOR`, `RGMIN_H_MINOR` and `RGMIN_H_PATCH` for the header version.
+
+The C ABI exposes `rgmin_solver_t` and `rgmin_minimize`.
+The C++ RAII wrapper lives in `include/rgmin/optimize.hpp` in the `rgmin` namespace.
+Older hosts can include `xts.h` and `xts/optimize.hpp`.
+CPU f64 vectors cross the ABI as DLPack `DLManagedTensorVersioned` tensors from [dlpk](https://crates.io/crates/dlpk).
+A non-CPU tensor returns `RGMIN_UNSUPPORTED_DEVICE`.
+
+The caller of `rgmin_minimize_eindir` supplies the `eindir_abi_stamp_t` and keeps ownership of the `eindir_objective_t`.
+Use `rgmin_minimize_eindir_opts` for `error_on_unmet` and `backward_polish`.
+`rgmin_linesearch` takes the value and gradient (ABI minor 37).
+`rgmin_lbfgs_direction` accepts an initial inverse Hessian (38).
+`rgmin_lowest_eigenpairs` computes the lowest eigenpairs by block LOBPCG (39).
+
+The `periodic-product` feature builds GMP, MPFR and MPC from source through `rug` and `gmp-mpfr-sys` (LGPL-3.0 or later).
+Install `m4`, `make`, `diffutils` and a C compiler.
+Build with `--features periodic-product`. The `capi` feature excludes this module, including under `--all-features`.
+
+## Python and ASE
+
+Install the nanobind package from PyPI. Choose the second command for the ASE optimizer.
+
+``` bash
 python -m pip install rgmin
 python -m pip install "rgmin[ase]"
 ```
 
-There are wheels for Linux (`manylinux_2_28`) on x86_64 and aarch64, macOS 14 or newer on arm64 and x86_64, and Windows on x86_64.
-CPython 3.10 and 3.11 each have a wheel, one abi3 wheel serves 3.12 and newer, and the free-threaded 3.14t and 3.15t each have a wheel.
-Anywhere else pip builds the sdist, which needs Rust 1.89 or newer, CMake 3.15 or newer and a C++17 compiler.
-The maturin ASE drop-in under `python/` (`rgmin.optimize`) is not on PyPI and builds from a checkout, as the install guide above shows.
+The wheel contains `rgmin._core` and `rgmin.ase.Optimizer`.
+The [installation guide](https://rgmin.rgoswami.me/howto/install.html) lists supported interpreters and platforms.
+A source build requires Rust, CMake 3.15 or newer and a C++17 compiler.
+The [ASE drop-in](https://rgmin.rgoswami.me/howto/ase-migration.html) in `python/` builds separately with maturin.
+It provides `rgmin.optimize` with `BFGS`, `LBFGS`, `FIRE` and `lowest_eigenpairs`.
 
 ## LAMMPS
 
-`lammps/` builds `min_style rgmin`, a LAMMPS plugin that runs rgmin's L-BFGS, FIRE, FIRE 2.0, steepest descent and Barzilai-Borwein sessions through the C ABI.
-After `plugin load rgminplugin.so`, change `min_style cg` to `min_style rgmin` and keep the rest of the input; it needs LAMMPS 22Jul2025 or later and runs under MPI.
-[`docs/orgmode/howto/lammps-migration.org`](https://github.com/OmniPotentRPC/rgmin/blob/main/docs/orgmode/howto/lammps-migration.org) covers the build, the stopping rules and the differences from LAMMPS's minimizers, and the benchmark from `benches/lammps_minstyle.py` ([`benches/lammps_minstyle/results.md`](https://github.com/OmniPotentRPC/rgmin/blob/main/benches/lammps_minstyle/results.md)).
+The plugin in `lammps/` runs L-BFGS, FIRE, FIRE 2.0, steepest descent and Barzilai-Borwein through the C ABI.
+It requires LAMMPS 22Jul2025 or later and runs under MPI.
+After `plugin load rgminplugin.so`, change `min_style cg` to `min_style rgmin`.
+See the [migration guide](https://rgmin.rgoswami.me/howto/lammps-migration.html) for the build and stopping rules and the [benchmark results](https://github.com/OmniPotentRPC/rgmin/blob/main/benches/lammps_minstyle/results.md) for the comparison.
 
-## Citation
+## Verify and contribute
 
-If you use rgmin in published work, cite it with [`CITATION.cff`](https://github.com/OmniPotentRPC/rgmin/blob/main/CITATION.cff) and add the version or commit you ran.
-[`docs/orgmode/howto/cite.org`](https://github.com/OmniPotentRPC/rgmin/blob/main/docs/orgmode/howto/cite.org) gives a BibTeX entry and shows where to find the version.
+- `bench/atomistic` counts force calls on rgpot potentials. The `gate` Pixi task uses `bench/gate` to compare runs at the same stationary point with censoring.
+- `validation/` checks the algebra of interpolation, the two-loop map and FIRE 2.0 with SymPy.
+  The [proof index](https://rgmin.rgoswami.me/reference/proofs.html) links to the formal statements in [proofs/lean](https://github.com/OmniPotentRPC/rgmin/tree/main/proofs/lean).
+- Edit `README.org` and the chapters in `docs/orgmode/`. Run `pixi run -e docs docs-export` to generate this page and the Sphinx sources.
+  `docs/source/references.bib` supplies the [bibliography](https://rgmin.rgoswami.me/reference/bibliography.html).
+- For the C reference, run `scripts/get_doxyyoda.sh` and then `doxygen docs/source/Doxyfile_doxyyoda.cfg`.
+  See [doxyYoda](https://github.com/HaoZeke/doxyYoda) for the theme and [branding](https://github.com/OmniPotentRPC/rgmin/blob/main/branding/logo/README.md) for the mark.
 
-## License
+## Citation and license
 
-MIT.
+Use [CITATION.cff](https://github.com/OmniPotentRPC/rgmin/blob/main/CITATION.cff) and include the version or commit you ran.
+The [citation guide](https://rgmin.rgoswami.me/howto/cite.html) includes a BibTeX entry.
+Releases carry `vX.Y.Z` tags on `main`. The C++ xtensor implementation is archived at `0.0.1`.
+The Rust library uses the MIT license.

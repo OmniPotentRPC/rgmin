@@ -5,7 +5,7 @@
 # Regenerate: uvx --from cogapp==3.6.0 cog -I ci/version -r @ci/version/files.txt
 # Check:      uvx --from cogapp==3.6.0 cog -I ci/version --check @ci/version/files.txt
 CITATION.cff
-README.md
+README.org
 meson.build
 python/Cargo.toml
 python/pyproject.toml
