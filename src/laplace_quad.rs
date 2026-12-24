@@ -35,6 +35,8 @@
 use core::f64::consts::PI;
 use thiserror::Error;
 
+use rgsafemath_core::{SpdFactor, StorageOrder, ln_gamma_certified};
+
 use crate::quadrature::{QuadratureError, gauss_legendre};
 
 // ---------------------------------------------------------------------------
@@ -400,123 +402,64 @@ impl Xoshiro256 {
     }
 }
 
-/// Log-Gamma via Lanczos approximation (`< 1e-14` accuracy for `x > 0`).
-fn lgamma(x: f64) -> f64 {
-    const COEFFS: [f64; 9] = [
-        0.999_999_999_999_809_9,
-        676.520_368_121_885_1,
-        -1_259.139_216_722_402_8,
-        771.323_428_777_653_1,
-        -176.615_029_162_140_6,
-        12.507_343_278_686_905,
-        -0.138_571_095_265_720_12,
-        9.984_369_578_019_572e-6,
-        1.505_632_735_149_311_6e-7,
-    ];
-    let z = x - 1.0;
-    let mut a = COEFFS[0];
-    for (i, &c) in COEFFS.iter().enumerate().skip(1) {
-        a += c / (z + i as f64);
-    }
-    let t = z + 7.5;
-    0.5 * (2.0 * PI).ln() + (z + 0.5) * t.ln() - t + a.ln()
-}
-
 fn log_sum_exp(xs: &[f64]) -> f64 {
     rgsafemath_core::log_sum_exp_certified(xs)
 }
 
-/// Lower-triangular Cholesky factorization `A = L L^T` of a symmetric `d × d`
-/// row-major matrix, returning `None` if `A` is not positive definite.
-fn cholesky_lower(a: &[f64], d: usize) -> Option<Vec<f64>> {
-    let mut l = vec![0.0; d * d];
-    for i in 0..d {
-        for j in 0..=i {
-            let mut acc = crate::vecops::Acc::from_value(a[i * d + j]);
-            for k in 0..j {
-                acc.sub_prod(l[i * d + k], l[j * d + k]);
-            }
-            let sum = acc.value();
-            if i == j {
-                if !(sum > 0.0 && sum.is_finite()) {
-                    return None;
-                }
-                l[i * d + j] = sum.sqrt();
-            } else {
-                l[i * d + j] = sum / l[j * d + j];
-            }
-        }
-    }
-    Some(l)
-}
-
-/// Cholesky factor with diagonal jitter escalation derived from `f64::EPSILON`.
-/// The second value is the diagonal jitter actually added (`0` if `A` was SPD).
-fn cholesky_with_jitter(a: &[f64], d: usize) -> Option<(Vec<f64>, f64)> {
-    if let Some(l) = cholesky_lower(a, d) {
-        return Some((l, 0.0));
-    }
+/// Shifts tried, in order, when a covariance or a Hessian is not positive definite.
+///
+/// The first shift is zero. The rest start at [`cholesky_init_jitter`] and grow
+/// by ten until [`cholesky_max_jitter`]. The scale is at least one, so the
+/// shifts of a small matrix are absolute.
+fn jitter_shifts(a: &[f64]) -> Vec<f64> {
     let scale = a.iter().copied().map(f64::abs).fold(1.0_f64, f64::max);
+    let mut shifts = vec![0.0];
     let mut jitter = cholesky_init_jitter(scale);
     let max_jitter = cholesky_max_jitter(scale);
-    while jitter <= max_jitter {
-        let mut aj = a.to_vec();
-        for i in 0..d {
-            aj[i * d + i] += jitter;
-        }
-        if let Some(l) = cholesky_lower(&aj, d) {
-            return Some((l, jitter));
-        }
+    while jitter.is_finite() && jitter <= max_jitter {
+        shifts.push(jitter);
         jitter *= 10.0;
     }
-    None
+    shifts
+}
+
+/// Factor of `A`, shifted by the first entry of [`jitter_shifts`] that makes it
+/// positive definite. [`SpdFactor::shift`] is that entry.
+fn factor_with_jitter(a: &[f64], d: usize) -> Option<SpdFactor> {
+    let shifts = jitter_shifts(a);
+    SpdFactor::factor_with_shifts(a, d, StorageOrder::RowMajor, &shifts).ok()
 }
 
 /// Solve `L y = b` for lower-triangular `L` (`d × d` row-major).
 fn solve_lower(l: &[f64], b: &[f64], d: usize) -> Vec<f64> {
     let mut y = vec![0.0; d];
     for i in 0..d {
-        let mut acc = b[i];
+        let mut acc = crate::vecops::Acc::from_value(b[i]);
         for j in 0..i {
-            acc -= l[i * d + j] * y[j];
+            acc.sub_prod(l[i * d + j], y[j]);
         }
-        y[i] = acc / l[i * d + i];
+        y[i] = acc.value() / l[i * d + i];
     }
     y
 }
 
-/// Compute `L_cov` such that `L_cov L_cov^T = H^{-1}` given `H = L_h L_h^T`.
-fn invert_cholesky_to_cov_chol(l_h: &[f64], d: usize) -> Vec<f64> {
-    let mut l_inv = vec![0.0; d * d];
-    for j in 0..d {
-        let mut e = vec![0.0; d];
-        e[j] = 1.0;
-        let col = solve_lower(l_h, &e, d);
-        for i in j..d {
-            l_inv[i * d + j] = col[i];
-        }
+/// Lower triangle of the Cholesky factor of `H^{-1}`.
+///
+/// The inverse is factored on the same jitter ladder as `H`. Where every shift
+/// fails, the diagonal holds `sqrt(max(H^{-1}_{ii}, eps^{3/4}))`, so a sampler
+/// still has a scale. An inverse that overflows is an error.
+fn covariance_lower(h: &SpdFactor) -> Result<Vec<f64>, LaplaceQuadError> {
+    let d = h.dimension();
+    let sigma = h.inverse().map_err(|_| LaplaceQuadError::SingularHessian)?;
+    if let Some(factor) = factor_with_jitter(&sigma, d) {
+        return Ok(factor.lower(StorageOrder::RowMajor));
     }
-    let mut sigma = vec![0.0; d * d];
+    let floor = EPS.powf(0.75);
+    let mut diag = vec![0.0; d * d];
     for i in 0..d {
-        for j in 0..=i {
-            let mut acc = 0.0;
-            for k in i.max(j)..d {
-                acc += l_inv[k * d + i] * l_inv[k * d + j];
-            }
-            sigma[i * d + j] = acc;
-            sigma[j * d + i] = acc;
-        }
+        diag[i * d + i] = sigma[i * d + i].max(floor).sqrt();
     }
-    cholesky_with_jitter(&sigma, d)
-        .map(|(l, _)| l)
-        .unwrap_or_else(|| {
-            let floor = EPS.powf(0.75);
-            let mut diag = vec![0.0; d * d];
-            for i in 0..d {
-                diag[i * d + i] = sigma[i * d + i].max(floor).sqrt();
-            }
-            diag
-        })
+    Ok(diag)
 }
 
 /// Log density of the `d`-dimensional multivariate Student-`t(df = nu, loc, Sigma)`
@@ -538,8 +481,8 @@ pub fn log_mv_student_t_density(x: &[f64], loc: &[f64], cov_chol: &[f64], nu: f6
     let quad: f64 = y.iter().map(|v| v * v).sum();
     let log_det_half: f64 = (0..d).map(|i| cov_chol[i * d + i].ln()).sum();
     let df = d as f64;
-    lgamma(0.5 * (nu + df))
-        - lgamma(0.5 * nu)
+    ln_gamma_certified(0.5 * (nu + df))
+        - ln_gamma_certified(0.5 * nu)
         - 0.5 * df * (nu * PI).ln()
         - log_det_half
         - 0.5 * (nu + df) * (quad / nu).ln_1p()
@@ -1320,16 +1263,16 @@ where
             h_sym[i * d + j] = 0.5 * (hessian_row_major[i * d + j] + hessian_row_major[j * d + i]);
         }
     }
-    let (l_h, h_jitter) =
-        cholesky_with_jitter(&h_sym, d).ok_or(LaplaceQuadError::SingularHessian)?;
+    let h_factor = factor_with_jitter(&h_sym, d).ok_or(LaplaceQuadError::SingularHessian)?;
+    let h_jitter = h_factor.shift();
     if h_jitter > 0.0 {
         for i in 0..d {
             h_sym[i * d + i] += h_jitter;
         }
     }
-    let log_det_hessian: f64 = 2.0 * (0..d).map(|i| l_h[i * d + i].ln()).sum::<f64>();
+    let log_det_hessian = h_factor.log_det();
     let log_z_laplace = 0.5 * (d as f64) * (2.0 * PI).ln() - 0.5 * log_det_hessian + l_map;
-    let cov_chol = invert_cholesky_to_cov_chol(&l_h, d);
+    let cov_chol = covariance_lower(&h_factor)?;
 
     // Tier 1: Deterministic Laplace quadrature
     let (tier1_kind, log_c_deterministic, deterministic_gap) = if d == 1 {
@@ -1589,8 +1532,8 @@ where
 
     // Center Bridge proposal at empirical MCMC moments (Gronau et al. 2020)
     let br_loc = &posterior_mean;
-    let br_chol_base = cholesky_with_jitter(&emp_cov, d)
-        .map(|(l, _)| l)
+    let br_chol_base = factor_with_jitter(&emp_cov, d)
+        .map(|factor| factor.lower(StorageOrder::RowMajor))
         .unwrap_or_else(|| cov_chol.clone());
     let br_chol: Vec<f64> = br_chol_base
         .iter()
@@ -1727,6 +1670,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_small_negative_pivot_takes_the_first_positive_shift() {
+        let a = vec![1.0, 0.0, 0.0, -1.0e-18];
+        assert!(SpdFactor::factor(a.clone(), 2, StorageOrder::RowMajor).is_err());
+        let factor = factor_with_jitter(&a, 2).expect("first jitter");
+        assert_eq!(factor.shift(), cholesky_init_jitter(1.0));
+    }
+
+    #[test]
+    fn the_jitter_ladder_ends_for_every_scale() {
+        for scale in [0.0, 1.0, 1.0e300, f64::MAX, f64::INFINITY] {
+            let shifts = jitter_shifts(&[scale]);
+            assert_eq!(shifts[0], 0.0, "scale {scale:e}");
+            assert!(
+                shifts.windows(2).all(|pair| pair[0] < pair[1]),
+                "scale {scale:e}: {shifts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_density_solves_with_the_given_triangle() {
+        // `L L^T` rounds to a singular matrix, the triangle itself is exact.
+        let factor = [1.0, 0.0, 1.0, 1.0e-12];
+        let nu = 3.0;
+        let at = |x: [f64; 2]| log_mv_student_t_density(&x, &[0.0, 0.0], &factor, nu);
+        let exact = |quad: f64| {
+            ln_gamma_certified(0.5 * (nu + 2.0))
+                - ln_gamma_certified(0.5 * nu)
+                - (nu * PI).ln()
+                - 1.0e-12_f64.ln()
+                - 0.5 * (nu + 2.0) * (quad / nu).ln_1p()
+        };
+        for (x, quad) in [([0.0, 0.0], 0.0), ([2.0, 2.0], 4.0), ([0.0, 3.0e-12], 9.0)] {
+            assert!((at(x) - exact(quad)).abs() < 1.0e-13, "{x:?}");
+        }
+    }
+
+    #[test]
     fn exact_1d_gaussian_yields_unit_correction() {
         let mu = -1.25;
         let sigma = 0.4;
@@ -1747,7 +1728,7 @@ mod tests {
 
     #[test]
     fn skewed_gamma_and_half_gaussian_match_exact() {
-        let exact_gamma = lgamma(4.0);
+        let exact_gamma = ln_gamma_certified(4.0);
         let est_g = integrate_laplace_1d(
             |e| {
                 if e > 0.0 {
