@@ -485,7 +485,7 @@ jobs:
   isa-audit:
     name: isa audit
     needs: isa-build
-    uses: OmniPotentRPC/rgpot/.github/workflows/isa-audit.yml@06638f2ece83b12731b387ba819b67dc2151556b
+    uses: OmniPotentRPC/rgpot/.github/workflows/isa-audit.yml@657f4e09f29d5e5005b2ff00fbabfceb328e50b7
     with:
       artifact-name: unstripped-libs
       allow-file: isa-allow.toml

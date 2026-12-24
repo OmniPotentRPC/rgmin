@@ -52,7 +52,7 @@ jobs:
   # the workflows together at a commit, and rgbind-sync compares the
   # vendored header with the rgpot that runs the other jobs.
   wheels:
-    uses: OmniPotentRPC/rgpot/.github/workflows/py-wheels.yml@e34a43b63a69ccc88bc63692001cafc273992082
+    uses: OmniPotentRPC/rgpot/.github/workflows/py-wheels.yml@b25f21a053c83ec5ac5c15b49f2d5895afc0353a
     with:
       package-dir: .
       import-names: rgmin._core
@@ -61,7 +61,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || contains(github.event.pull_request.labels.*.name, 'ci:full')
 
   freethreading:
-    uses: OmniPotentRPC/rgpot/.github/workflows/py-freethreading.yml@e34a43b63a69ccc88bc63692001cafc273992082
+    uses: OmniPotentRPC/rgpot/.github/workflows/py-freethreading.yml@b25f21a053c83ec5ac5c15b49f2d5895afc0353a
     with:
       package-dir: .
       import-names: rgmin._core
@@ -71,7 +71,7 @@ jobs:
       rust-crate-dir: .
 
   tsan:
-    uses: OmniPotentRPC/rgpot/.github/workflows/py-tsan.yml@e34a43b63a69ccc88bc63692001cafc273992082
+    uses: OmniPotentRPC/rgpot/.github/workflows/py-tsan.yml@b25f21a053c83ec5ac5c15b49f2d5895afc0353a
     with:
       package-dir: .
       import-names: rgmin._core
@@ -83,7 +83,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || contains(github.event.pull_request.labels.*.name, 'ci:full')
 
   typing:
-    uses: OmniPotentRPC/rgpot/.github/workflows/py-typing.yml@e34a43b63a69ccc88bc63692001cafc273992082
+    uses: OmniPotentRPC/rgpot/.github/workflows/py-typing.yml@b25f21a053c83ec5ac5c15b49f2d5895afc0353a
     with:
       package-dir: .
       import-names: rgmin._core
@@ -93,10 +93,10 @@ jobs:
       rust-crate-dir: .
 
   rgbind-sync:
-    uses: OmniPotentRPC/rgpot/.github/workflows/py-rgbind-sync.yml@e34a43b63a69ccc88bc63692001cafc273992082
+    uses: OmniPotentRPC/rgpot/.github/workflows/py-rgbind-sync.yml@b25f21a053c83ec5ac5c15b49f2d5895afc0353a
     with:
       vendored-path: include/rgbind/rgbind.hpp
-      rgpot-ref: e34a43b63a69ccc88bc63692001cafc273992082
+      rgpot-ref: b25f21a053c83ec5ac5c15b49f2d5895afc0353a
 
   ase-contract:
     name: ASE ${{ matrix.ase }}
