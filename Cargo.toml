@@ -43,6 +43,7 @@ periodic-product = ["dep:rug"]
 
 [dependencies]
 eindir-core = { version = "0.6.0", features = ["capi"] }
+gauss-jacobi-quad = { version = "0.6.0", default-features = false, features = ["spectral"] }
 dlpk = { version = "0.1.5", features = ["ndarray"] }
 ndarray = "0.17"
 libm = "0.2.16"

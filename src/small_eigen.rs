@@ -175,28 +175,173 @@ fn jacobi_pairs(
     n: usize,
     max_sweeps: usize,
 ) -> Result<(Vec<f64>, Vec<f64>), SmallEigenError> {
-    let shift = jacobi_scale_exponent(sym);
-    let mut work = scale_slice(sym, -shift);
+    let mut work = sym.to_vec();
     let mut vectors = identity(n);
-    let tolerance = relative_tolerance(n);
-    if !relatively_converged(&work, n, tolerance) {
-        run_jacobi_sweeps(&mut work, &mut vectors, n, max_sweeps, tolerance)?;
+    {
+        let mut work_view = Strided {
+            data: &mut work,
+            stride: n,
+        };
+        let mut vector_view = Strided {
+            data: &mut vectors,
+            stride: n,
+        };
+        diagonalize_block(&mut work_view, &mut vector_view, n, max_sweeps)?;
     }
-    let scale = if shift == 0 {
-        1.0
-    } else {
-        ldexp_f64(1.0, shift)
-    };
     let mut diag = vec![0.0; n];
     for i in 0..n {
-        let value = work[i * n + i];
-        diag[i] = if shift == 0 { value } else { value * scale };
+        diag[i] = work[i * n + i];
     }
     if diag.iter().any(|value| !value.is_finite()) || vectors.iter().any(|value| !value.is_finite())
     {
         return Err(SmallEigenError::NotFinite);
     }
     Ok(sort_dense(&diag, &vectors, n))
+}
+
+/// Cyclic Jacobi on the leading `n` by `n` block of a row-major array of
+/// stride `N`.
+///
+/// The block stays on the stack. [`jacobi_symmetric`] packs the same block
+/// into a vector and calls this rotation kernel, so a fixed order and a
+/// general order apply one sequence of rotations.
+///
+/// Eigenvalues occupy the first `n` entries, in ascending order. Column `j`
+/// of `vectors` is the eigenvector of eigenvalue `j`. Entries beyond `n`
+/// are zero.
+///
+/// # Errors
+///
+/// [`SmallEigenError::Shape`] when `n` is larger than `N`,
+/// [`SmallEigenError::NotFinite`] when a leading entry is not finite,
+/// [`SmallEigenError::SweepLimit`] when the sweep budget runs out.
+pub fn jacobi_symmetric_fixed<const N: usize>(
+    matrix: &[[f64; N]; N],
+    n: usize,
+) -> Result<([f64; N], [[f64; N]; N]), SmallEigenError> {
+    if n > N {
+        return Err(SmallEigenError::Shape);
+    }
+    let mut work = [[0.0; N]; N];
+    let mut vectors = [[0.0; N]; N];
+    for row in 0..n {
+        for col in 0..n {
+            let value = matrix[row][col];
+            if !value.is_finite() {
+                return Err(SmallEigenError::NotFinite);
+            }
+            work[row][col] = value;
+        }
+        vectors[row][row] = 1.0;
+    }
+    for row in 0..n {
+        for col in (row + 1)..n {
+            let mean = f64::midpoint(work[row][col], work[col][row]);
+            work[row][col] = mean;
+            work[col][row] = mean;
+        }
+    }
+    diagonalize_block(&mut work, &mut vectors, n, SWEEP_BUDGET)?;
+    let mut values = [0.0_f64; N];
+    let mut basis = [[0.0; N]; N];
+    for col in 0..n {
+        let value = work[col][col];
+        if !value.is_finite() {
+            return Err(SmallEigenError::NotFinite);
+        }
+        values[col] = value;
+        for row in 0..n {
+            let component = vectors[row][col];
+            if !component.is_finite() {
+                return Err(SmallEigenError::NotFinite);
+            }
+            basis[row][col] = component;
+        }
+    }
+    let mut order = [0usize; N];
+    for index in 0..N {
+        order[index] = index;
+    }
+    order[..n].sort_by(|&left, &right| values[left].total_cmp(&values[right]));
+    let mut sorted_values = [0.0; N];
+    let mut sorted_basis = [[0.0; N]; N];
+    for (new_col, &old_col) in order.iter().take(n).enumerate() {
+        sorted_values[new_col] = values[old_col];
+        for row in 0..n {
+            sorted_basis[row][new_col] = basis[row][old_col];
+        }
+    }
+    Ok((sorted_values, sorted_basis))
+}
+
+/// One symmetric matrix addressed by row and column.
+///
+/// The allocating solver and the fixed-size solver both implement this, so
+/// they call one rotation.
+trait Entries {
+    fn entry(&self, row: usize, col: usize) -> f64;
+    fn put(&mut self, row: usize, col: usize, value: f64);
+}
+
+struct Strided<'a> {
+    data: &'a mut [f64],
+    stride: usize,
+}
+
+impl Entries for Strided<'_> {
+    #[inline]
+    fn entry(&self, row: usize, col: usize) -> f64 {
+        self.data[row * self.stride + col]
+    }
+
+    #[inline]
+    fn put(&mut self, row: usize, col: usize, value: f64) {
+        self.data[row * self.stride + col] = value;
+    }
+}
+
+impl<const N: usize> Entries for [[f64; N]; N] {
+    #[inline]
+    fn entry(&self, row: usize, col: usize) -> f64 {
+        self[row][col]
+    }
+
+    #[inline]
+    fn put(&mut self, row: usize, col: usize, value: f64) {
+        self[row][col] = value;
+    }
+}
+
+/// Scale, rotate and restore the leading block. On success the diagonal
+/// holds the eigenvalues in their unscaled order and the columns of
+/// `vectors` match.
+fn diagonalize_block<M: Entries>(
+    work: &mut M,
+    vectors: &mut M,
+    n: usize,
+    max_sweeps: usize,
+) -> Result<(), SmallEigenError> {
+    let shift = scale_exponent(work, n);
+    if shift != 0 {
+        for row in 0..n {
+            for col in 0..n {
+                let value = ldexp_f64(work.entry(row, col), -shift);
+                work.put(row, col, value);
+            }
+        }
+    }
+    let tolerance = relative_tolerance(n);
+    if !relatively_converged(work, n, tolerance) {
+        run_jacobi_sweeps(work, vectors, n, max_sweeps, tolerance)?;
+    }
+    if shift != 0 {
+        let scale = ldexp_f64(1.0, shift);
+        for index in 0..n {
+            let value = work.entry(index, index) * scale;
+            work.put(index, index, value);
+        }
+    }
+    Ok(())
 }
 
 /// Eigenvalues and eigenvectors by Householder tridiagonalization and implicit QL.
@@ -394,15 +539,15 @@ fn relative_tolerance(n: usize) -> f64 {
     }
 }
 
-fn relatively_converged(a: &[f64], n: usize, tolerance: f64) -> bool {
+fn relatively_converged<M: Entries>(a: &M, n: usize, tolerance: f64) -> bool {
     for p in 0..n {
-        let left = a[p * n + p].abs().sqrt();
+        let left = a.entry(p, p).abs().sqrt();
         for q in (p + 1)..n {
-            let coupling = a[p * n + q];
+            let coupling = a.entry(p, q);
             if coupling == 0.0 {
                 continue;
             }
-            let limit = tolerance * left * a[q * n + q].abs().sqrt();
+            let limit = tolerance * left * a.entry(q, q).abs().sqrt();
             if coupling.abs() > limit {
                 return false;
             }
@@ -411,9 +556,9 @@ fn relatively_converged(a: &[f64], n: usize, tolerance: f64) -> bool {
     true
 }
 
-fn run_jacobi_sweeps(
-    work: &mut [f64],
-    vectors: &mut [f64],
+fn run_jacobi_sweeps<M: Entries>(
+    work: &mut M,
+    vectors: &mut M,
     n: usize,
     max_sweeps: usize,
     tolerance: f64,
@@ -431,10 +576,10 @@ fn run_jacobi_sweeps(
     Err(SmallEigenError::SweepLimit { sweeps: max_sweeps })
 }
 
-fn rotate_pair(a: &mut [f64], vectors: &mut [f64], n: usize, p: usize, q: usize) {
-    let app = a[p * n + p];
-    let aqq = a[q * n + q];
-    let apq = a[p * n + q];
+fn rotate_pair<M: Entries>(a: &mut M, vectors: &mut M, n: usize, p: usize, q: usize) {
+    let app = a.entry(p, p);
+    let aqq = a.entry(q, q);
+    let apq = a.entry(p, q);
     if apq == 0.0 {
         return;
     }
@@ -447,28 +592,28 @@ fn rotate_pair(a: &mut [f64], vectors: &mut [f64], n: usize, p: usize, q: usize)
     };
     let (cosine, sine, _) = safe_givens(1.0, tangent);
     let update = tangent * apq;
-    a[p * n + p] = app - update;
-    a[q * n + q] = aqq + update;
-    a[p * n + q] = 0.0;
-    a[q * n + p] = 0.0;
+    a.put(p, p, app - update);
+    a.put(q, q, aqq + update);
+    a.put(p, q, 0.0);
+    a.put(q, p, 0.0);
     for i in 0..n {
         if i == p || i == q {
             continue;
         }
-        let aip = a[i * n + p];
-        let aiq = a[i * n + q];
+        let aip = a.entry(i, p);
+        let aiq = a.entry(i, q);
         let new_p = cosine * aip - sine * aiq;
         let new_q = sine * aip + cosine * aiq;
-        a[i * n + p] = new_p;
-        a[p * n + i] = new_p;
-        a[i * n + q] = new_q;
-        a[q * n + i] = new_q;
+        a.put(i, p, new_p);
+        a.put(p, i, new_p);
+        a.put(i, q, new_q);
+        a.put(q, i, new_q);
     }
     for row in 0..n {
-        let vp = vectors[row * n + p];
-        let vq = vectors[row * n + q];
-        vectors[row * n + p] = cosine * vp - sine * vq;
-        vectors[row * n + q] = sine * vp + cosine * vq;
+        let vp = vectors.entry(row, p);
+        let vq = vectors.entry(row, q);
+        vectors.put(row, p, cosine * vp - sine * vq);
+        vectors.put(row, q, sine * vp + cosine * vq);
     }
 }
 
@@ -481,17 +626,19 @@ fn binary_exponent(value: f64) -> Option<i32> {
     }
 }
 
-fn jacobi_scale_exponent(a: &[f64]) -> i32 {
+fn scale_exponent<M: Entries>(a: &M, n: usize) -> i32 {
     let mut max_exp = i32::MIN;
     let mut min_exp = i32::MAX;
     let mut seen = false;
-    for &value in a {
-        let Some(exp) = binary_exponent(value) else {
-            continue;
-        };
-        max_exp = max_exp.max(exp);
-        min_exp = min_exp.min(exp);
-        seen = true;
+    for row in 0..n {
+        for col in 0..n {
+            let Some(exp) = binary_exponent(a.entry(row, col)) else {
+                continue;
+            };
+            max_exp = max_exp.max(exp);
+            min_exp = min_exp.min(exp);
+            seen = true;
+        }
     }
     if !seen {
         return 0;
@@ -504,14 +651,6 @@ fn jacobi_scale_exponent(a: &[f64]) -> i32 {
         0
     } else {
         max_exp.min(headroom)
-    }
-}
-
-fn scale_slice(a: &[f64], shift: i32) -> Vec<f64> {
-    if shift == 0 {
-        a.to_vec()
-    } else {
-        a.iter().map(|value| ldexp_f64(*value, shift)).collect()
     }
 }
 
@@ -1598,5 +1737,70 @@ mod tests {
         assert_eq!(step.step[1], 0.0);
         assert_eq!(other[0].to_bits(), (-step.step[0]).to_bits());
         assert_eq!(other[1], 0.0);
+    }
+
+    #[test]
+    fn a_fixed_block_matches_the_allocating_solver() {
+        let mut rng = StdRng::seed_from_u64(29);
+        for n in 0..=6 {
+            for _ in 0..20 {
+                let mut matrix = [[0.0; 6]; 6];
+                for row in 0..n {
+                    for col in row..n {
+                        let value = rng.random_range(-2.0..2.0);
+                        matrix[row][col] = value;
+                        matrix[col][row] = value;
+                    }
+                }
+                let flat = pack6(&matrix, n);
+                let heap = jacobi_symmetric(&flat, n).unwrap();
+                let (values, vectors) = jacobi_symmetric_fixed(&matrix, n).unwrap();
+                for index in 0..n {
+                    assert_eq!(values[index].to_bits(), heap.values[index].to_bits());
+                    for row in 0..n {
+                        assert_eq!(
+                            vectors[row][index].to_bits(),
+                            heap.vectors[row * n + index].to_bits()
+                        );
+                    }
+                }
+            }
+        }
+        for scale in [1e-20, 1.0, 1e10] {
+            let mut matrix = [[0.0; 6]; 6];
+            for row in 0..6 {
+                for col in 0..6 {
+                    matrix[row][col] = scale / (row + col + 1) as f64;
+                }
+            }
+            let flat: Vec<f64> = (0..36).map(|index| matrix[index / 6][index % 6]).collect();
+            let heap = jacobi_symmetric(&flat, 6).unwrap();
+            let (values, _) = jacobi_symmetric_fixed(&matrix, 6).unwrap();
+            for index in 0..6 {
+                assert_eq!(
+                    values[index].to_bits(),
+                    heap.values[index].to_bits(),
+                    "{scale:e}"
+                );
+            }
+        }
+        assert!(matches!(
+            jacobi_symmetric_fixed(&[[f64::NAN; 4]; 4], 4),
+            Err(SmallEigenError::NotFinite)
+        ));
+        assert!(matches!(
+            jacobi_symmetric_fixed(&[[0.0; 4]; 4], 5),
+            Err(SmallEigenError::Shape)
+        ));
+    }
+
+    fn pack6(matrix: &[[f64; 6]; 6], n: usize) -> Vec<f64> {
+        let mut flat = vec![0.0; n * n];
+        for row in 0..n {
+            for col in 0..n {
+                flat[row * n + col] = matrix[row][col];
+            }
+        }
+        flat
     }
 }

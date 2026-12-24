@@ -1,9 +1,7 @@
 //! Gauss–Legendre rules and Lobatto shape functions on `[-1, 1]`.
 //!
-//! The Gauss–Legendre nodes are the roots of `P_n`, found by Newton's
-//! method on the three-term recurrence from the asymptotic guesses
-//! `cos(π (k − 1/4) / (n + 1/2))`; the weights are
-//! `2 / ((1 − x²) P_n'(x)²)` (Davis and Rabinowitz 1984, §2.7). The rule
+//! [`gauss_legendre`] takes its rule from the `gauss-jacobi-quad` crate, where
+//! every node and weight is a double-double value rounded once. The rule
 //! integrates polynomials of degree `2n − 1` exactly.
 //!
 //! The Lobatto shape functions of degree `p` are the two vertex hats
@@ -15,6 +13,7 @@
 //! derivatives, so the stiffness matrix of `−d²/dξ²` is diagonal on the
 //! bubbles.
 
+use gauss_jacobi_quad::rules;
 use thiserror::Error;
 
 /// A rule or shape-function request that could not be honoured.
@@ -24,10 +23,17 @@ pub enum QuadratureError {
     /// A rule needs at least one node.
     #[error("a Gauss–Legendre rule needs at least one node")]
     EmptyRule,
-    /// Newton's method did not settle on a root of `P_n`.
-    #[error("Newton's method did not converge for node {node} of the {count}-point rule")]
+    /// A rule has at most `i32::MAX` nodes.
+    #[error("a Gauss–Legendre rule of {count} nodes is too large")]
+    TooManyNodes {
+        /// Number of nodes requested.
+        count: usize,
+    },
+    /// The iteration for the nodes did not settle on the roots of `P_n`.
+    #[error("the nodes of the {count}-point rule did not converge")]
     NodeDidNotConverge {
-        /// Index of the node in the half rule.
+        /// Index of the node in the half rule. [`gauss_legendre`] computes the
+        /// rule as a whole and gives zero.
         node: usize,
         /// Number of nodes requested.
         count: usize,
@@ -64,76 +70,29 @@ pub struct GaussLegendre {
     pub weights: Vec<f64>,
 }
 
-/// `P_n(x)` and `P_{n−1}(x)` by the Bonnet recurrence.
-fn legendre_pair(n: usize, x: f64) -> (f64, f64) {
-    let mut previous = 1.0;
-    let mut current = x;
-    if n == 0 {
-        return (previous, 0.0);
-    }
-    for k in 1..n {
-        let k = k as f64;
-        let next = ((2.0 * k + 1.0) * x * current - k * previous) / (k + 1.0);
-        previous = current;
-        current = next;
-    }
-    (current, previous)
-}
-
 /// The `count`-point Gauss–Legendre rule.
 ///
-/// Nodes are mirrored, so `nodes[i] = −nodes[count − 1 − i]` and the two
-/// weights agree bit for bit; the middle node of an odd rule is zero.
+/// The rule is symmetric: `nodes[i] = −nodes[count − 1 − i]` and the two
+/// weights agree bit for bit, and the middle node of an odd rule is zero.
+///
+/// # Errors
+///
+/// [`QuadratureError::EmptyRule`] for no node,
+/// [`QuadratureError::TooManyNodes`] for more than `i32::MAX` nodes, and
+/// [`QuadratureError::NodeDidNotConverge`] when the iteration for a node does
+/// not settle.
 pub fn gauss_legendre(count: usize) -> Result<GaussLegendre, QuadratureError> {
     if count == 0 {
         return Err(QuadratureError::EmptyRule);
     }
-    const NEWTON_LIMIT: usize = 100;
-    let n = count as f64;
-    let half = count / 2;
-    let mut nodes = vec![0.0; count];
-    let mut weights = vec![0.0; count];
-    for node in 0..half {
-        let mut x = (std::f64::consts::PI * (node as f64 + 0.75) / (n + 0.5)).cos();
-        let mut converged = false;
-        for _ in 0..NEWTON_LIMIT {
-            let (p, q) = legendre_pair(count, x);
-            let derivative = n * (x * p - q) / (x * x - 1.0);
-            let step = p / derivative;
-            if !step.is_finite() {
-                return Err(QuadratureError::InvalidNode { node, count });
-            }
-            x -= step;
-            if step.abs() <= f64::EPSILON {
-                converged = true;
-                break;
-            }
-        }
-        if !converged {
-            return Err(QuadratureError::NodeDidNotConverge { node, count });
-        }
-        let (p, q) = legendre_pair(count, x);
-        let derivative = n * (x * p - q) / (x * x - 1.0);
-        let weight = 2.0 / ((1.0 - x * x) * derivative * derivative);
-        if !(x > 0.0 && x < 1.0 && weight.is_finite() && weight > 0.0) {
-            return Err(QuadratureError::InvalidNode { node, count });
-        }
-        nodes[node] = -x;
-        nodes[count - 1 - node] = x;
-        weights[node] = weight;
-        weights[count - 1 - node] = weight;
-    }
-    if count % 2 == 1 {
-        let (_, q) = legendre_pair(count, 0.0);
-        let derivative = n * q;
-        let weight = 2.0 / (derivative * derivative);
-        if !(weight.is_finite() && weight > 0.0) {
-            return Err(QuadratureError::InvalidNode { node: half, count });
-        }
-        nodes[half] = 0.0;
-        weights[half] = weight;
-    }
-    Ok(GaussLegendre { nodes, weights })
+    let rule = rules::gauss_legendre(count).map_err(|error| match error {
+        rules::RuleError::Npts { .. } => QuadratureError::TooManyNodes { count },
+        _ => QuadratureError::NodeDidNotConverge { node: 0, count },
+    })?;
+    Ok(GaussLegendre {
+        nodes: rule.nodes,
+        weights: rule.weights,
+    })
 }
 
 /// Values and `ξ`-derivatives of the Lobatto shape functions at one point.
@@ -227,9 +186,58 @@ mod tests {
         Ok(())
     }
 
+    /// Values from a calculation with fifty digits, rounded once: the first
+    /// node at or above the centre of a rule and its outermost node.
+    #[test]
+    fn nodes_and_weights_are_correctly_rounded() -> Result<(), QuadratureError> {
+        for (count, index, node, weight) in [
+            (4, 2, 0.33998104358485626, 0.6521451548625461),
+            (4, 3, 0.8611363115940526, 0.34785484513745385),
+            (5, 2, 0.0, 0.5688888888888889),
+            (5, 4, 0.906179845938664, 0.23692688505618908),
+            (16, 8, 0.09501250983763744, 0.1894506104550685),
+            (16, 15, 0.9894009349916499, 0.027152459411754096),
+            (65, 32, 0.0, 0.04796184939446662),
+            (65, 64, 0.9993260970754129, 0.0017292582513002508),
+            (118, 59, 0.013255159021578748, 0.0265087652921378),
+            (118, 117, 0.9997940873731903, 0.0005284201594894705),
+            (200, 100, 0.00783429114230637, 0.015668261715832254),
+            (200, 199, 0.99992807128507, 0.00018459009747129744),
+        ] {
+            let rule = gauss_legendre(count)?;
+            assert_eq!(rule.nodes[index], node, "node {index} of {count}");
+            assert_eq!(rule.weights[index], weight, "weight {index} of {count}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_rule_is_symmetric_bit_for_bit() -> Result<(), QuadratureError> {
+        for count in 1..=200 {
+            let rule = gauss_legendre(count)?;
+            assert_eq!(rule.nodes.len(), count);
+            assert_eq!(rule.weights.len(), count);
+            for left in 0..count / 2 {
+                let right = count - 1 - left;
+                assert!(rule.nodes[left] < 0.0);
+                assert_eq!(rule.nodes[left], -rule.nodes[right], "n {count}");
+                assert_eq!(rule.weights[left], rule.weights[right], "n {count}");
+            }
+            if count % 2 == 1 {
+                assert_eq!(rule.nodes[count / 2], 0.0);
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn empty_rules_and_bad_shapes_are_refused() {
         assert_eq!(gauss_legendre(0), Err(QuadratureError::EmptyRule));
+        let count = i32::MAX as usize + 1;
+        assert_eq!(
+            gauss_legendre(count),
+            Err(QuadratureError::TooManyNodes { count })
+        );
         assert_eq!(lobatto_shapes(0, 0.0), Err(QuadratureError::ZeroDegree));
         assert!(matches!(
             lobatto_shapes(3, 1.5),

@@ -1,0 +1,1 @@
+`root::brent` finds a bracketed root by inverse quadratic interpolation with a forced bisection. A value that is not finite and a search that reaches its limit are errors, the latter with the last bracket.

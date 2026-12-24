@@ -1,0 +1,1 @@
+`align_rigid` places an almost straight chain without an arbitrary turn about its line. A chain of four atoms 1e-8 off a line that was only shifted came back up to 2.6e-8 away from its reference, because the rounding of the squared coordinates decided that turn. It comes back within 3e-15 now. When several rotations fit equally well, the one closest to the identity is taken.
