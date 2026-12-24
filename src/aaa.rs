@@ -11,6 +11,29 @@
 //! step removes the support point nearest each one and solves for the
 //! weights again.
 //!
+//! The residual of a fit cannot fall below the rounding of the samples.
+//! Once the least singular value of the Loewner matrix is at that level, a
+//! further support point adds a doublet and hardly any accuracy. With
+//! cleanup on, the greedy step ends a few points past it, and of the
+//! cleaned fits from there on the one with the smallest residual is
+//! returned. Driscoll, Nakatsukasa and Trefethen, "AAA rational
+//! approximation on a continuum", SIAM J. Sci. Comput. 46(2) (2024)
+//! A929–A952, <https://doi.org/10.1137/23M1570508>, likewise return the
+//! last fit without bad poles.
+//!
+//! At that level several singular values are of the size of one rounding,
+//! and one solve in working precision returns a mixture of their vectors.
+//! They are solved a second time on the product of the matrix with the
+//! first vectors, summed in doubled precision. This is the step of the
+//! iterative refinement of Ogita and Aishima, "Iterative refinement for
+//! singular value decomposition based on matrix multiplication", J.
+//! Comput. Appl. Math. 369 (2020) 112512,
+//! <https://doi.org/10.1016/j.cam.2019.112512>. The columns of that
+//! product differ in size by the ratio of the singular values, and
+//! one-sided Jacobi keeps the relative accuracy of each: Demmel and
+//! Veselić, "Jacobi's method is more accurate than QR", SIAM J. Matrix
+//! Anal. Appl. 13(4) (1992) 1204–1245, <https://doi.org/10.1137/0613074>.
+//!
 //! The pole search ends where the rounding of the denominator's own sum
 //! decides its value. Bini, "Numerical computation of polynomial zeros by
 //! means of Aberth's method", Numer. Algorithms 13(2) (1996) 179–200,
@@ -25,6 +48,8 @@
 
 use crate::error::{Error, Result};
 use crate::portable::{cos, hypot, sin};
+use crate::vecops::dot_slice;
+use rgsafemath_core::two_sum;
 
 /// Stopping rule and cleanup for [`aaa`].
 ///
@@ -36,7 +61,9 @@ use crate::portable::{cos, hypot, sin};
 pub struct AaaParams {
     /// Greedy growth stops when the largest residual on the samples
     /// outside the support is at most `tol` times the largest `|f|`.
-    /// Must be positive and finite.
+    /// Must be positive and finite. With cleanup on, growth can also stop
+    /// at the rounding of the samples with the residual still above `tol`;
+    /// [`Barycentric::max_residual`] reports it.
     pub tol: f64,
     /// Largest support the greedy step may build. The effective cap is
     /// `min(max_support, samples.len() - 1)`, so at least one sample is
@@ -44,7 +71,10 @@ pub struct AaaParams {
     /// with the residual still above `tol` returns the fit that was
     /// reached; [`Barycentric::max_residual`] reports it.
     pub max_support: usize,
-    /// Remove numerical Froissart doublets after the greedy step.
+    /// Remove numerical Froissart doublets after the greedy step, and end
+    /// that step a few points past the one where the rounding of the
+    /// samples decides the weights. With `false` the greedy step goes on
+    /// to `tol` or to the cap, and its fit is returned with its doublets.
     pub cleanup: bool,
     /// A pole is a doublet when `|residue| < cleanup_tol · max|f| · h`,
     /// with `h` half the width of the sample interval. This is the paper's
@@ -147,7 +177,8 @@ impl Barycentric {
     /// Largest absolute residual on the samples outside the support.
     ///
     /// Measured after cleanup, so it can exceed the requested tolerance
-    /// when a doublet was removed.
+    /// when a doublet was removed, when the rounding of the samples ended
+    /// the growth, or when the support reached its cap.
     pub fn max_residual(&self) -> f64 {
         self.max_residual
     }
@@ -218,6 +249,16 @@ impl Barycentric {
 /// [`Barycentric::poles_near_interval`] keeps a pole: one interval width.
 const NEAR_INTERVAL: f64 = 2.0;
 
+/// Least singular value of the Loewner matrix, in roundings of its
+/// Frobenius norm, at which the rounding of the samples decides the
+/// weights. Samples known to working precision leave between 0.1 and 7
+/// roundings once the fit resolves them.
+const FLOOR: f64 = 8.0;
+
+/// Support points tried past the rounding floor. A fit without doublets
+/// stops improving within them, and every later point adds a doublet.
+const PAST_FLOOR: usize = 3;
+
 /// Greedy AAA fit of real samples, followed by the doublet cleanup.
 ///
 /// Refuses mismatched or non-finite input, fewer than two samples,
@@ -264,43 +305,42 @@ pub fn aaa(samples: &[f64], values: &[f64], params: AaaParams) -> Result<Barycen
             first = index;
         }
     }
-    let mut remain = vec![true; samples.len()];
-    let mut support = vec![first];
-    remain[first] = false;
-    let mut weights = vec![1.0];
-    loop {
-        let (worst, worst_at) = worst_residual(&t, &g, &support, &weights, &remain)?;
-        let Some(index) = worst_at else {
-            break;
-        };
-        if worst <= target || support.len() >= cap {
-            break;
-        }
-        support.push(index);
-        remain[index] = false;
-        weights = loewner_weights(&t, &g, &support, &remain)?;
+    let mut growth = Fit::constant(&t, &g, first)?;
+    while growth.worst > target
+        && growth.support.len() < cap
+        && !(params.cleanup && growth.at_floor)
+    {
+        growth.add_worst()?;
     }
-    prune(
-        &t,
-        &g,
-        &mut support,
-        &mut weights,
-        &mut remain,
-        peak,
-        params,
-    )?;
-    let (worst, _) = worst_residual(&t, &g, &support, &weights, &remain)?;
+    let mut fit = growth.clone().cleaned(peak, params)?;
+    if params.cleanup && growth.at_floor {
+        for _ in 0..PAST_FLOOR {
+            // The fit in hand stays when a further point cannot be solved.
+            if fit.worst <= target || growth.support.len() >= cap || growth.add_worst().is_err() {
+                break;
+            }
+            if let Ok(next) = growth.clone().cleaned(peak, params)
+                && next.worst < fit.worst
+            {
+                fit = next;
+            }
+        }
+    }
     Ok(Barycentric {
-        z: support.iter().map(|&index| samples[index]).collect(),
-        f: support.iter().map(|&index| values[index]).collect(),
-        w: weights,
+        z: picked(samples, &fit.support),
+        f: picked(values, &fit.support),
+        nodes: picked(&t, &fit.support),
+        scaled: picked(&g, &fit.support),
+        w: fit.weights,
         frame,
-        nodes: support.iter().map(|&index| t[index]).collect(),
-        scaled: support.iter().map(|&index| g[index]).collect(),
         peak,
         cleanup_tol: params.cleanup_tol,
-        max_residual: worst * frame.value_scale,
+        max_residual: fit.worst * frame.value_scale,
     })
+}
+
+fn picked(values: &[f64], support: &[usize]) -> Vec<f64> {
+    support.iter().map(|&index| values[index]).collect()
 }
 
 /// Affine map of the samples onto `[-1, 1]` and a power-of-two value scale.
@@ -350,55 +390,116 @@ impl Frame {
     }
 }
 
-/// Remove zero weights and, with cleanup on, the support point nearest
-/// each doublet, then solve for the weights again. Every pass drops at
-/// least one support point, so the loop ends.
-fn prune(
-    t: &[f64],
-    g: &[f64],
-    support: &mut Vec<usize>,
-    weights: &mut Vec<f64>,
-    remain: &mut [bool],
-    peak: f64,
-    params: AaaParams,
-) -> Result<()> {
-    loop {
-        if support.len() < 2 {
-            *weights = vec![1.0];
-            return Ok(());
-        }
-        let mut drop: Vec<usize> = weights
-            .iter()
-            .enumerate()
-            .filter(|(_, weight)| **weight == 0.0 || !weight.is_finite())
-            .map(|(position, _)| position)
-            .collect();
-        if drop.is_empty() && params.cleanup {
-            let nodes: Vec<f64> = support.iter().map(|&index| t[index]).collect();
-            let scaled: Vec<f64> = support.iter().map(|&index| g[index]).collect();
-            for pole in unit_poles(&nodes, &scaled, weights)? {
-                if is_doublet(&pole, &nodes, peak, params.cleanup_tol) {
-                    drop.push(nearest_node(pole.at, &nodes));
-                }
+/// A support among the samples, its weights, and the residual they leave.
+#[derive(Clone)]
+struct Fit<'a> {
+    t: &'a [f64],
+    g: &'a [f64],
+    support: Vec<usize>,
+    /// Marks the samples outside the support.
+    remain: Vec<bool>,
+    weights: Vec<f64>,
+    /// The least singular value is at the rounding [`FLOOR`].
+    at_floor: bool,
+    /// Largest `|g - r|` outside the support, and the sample it occurs at.
+    worst: f64,
+    worst_at: usize,
+}
+
+impl<'a> Fit<'a> {
+    /// The constant through one sample.
+    fn constant(t: &'a [f64], g: &'a [f64], sample: usize) -> Result<Self> {
+        let mut fit = Self {
+            t,
+            g,
+            support: Vec::new(),
+            remain: vec![true; t.len()],
+            weights: Vec::new(),
+            at_floor: false,
+            worst: f64::INFINITY,
+            worst_at: sample,
+        };
+        fit.add_worst()?;
+        Ok(fit)
+    }
+
+    /// Take the sample with the largest residual into the support.
+    fn add_worst(&mut self) -> Result<()> {
+        self.support.push(self.worst_at);
+        self.remain[self.worst_at] = false;
+        self.solve()?;
+        self.measure()
+    }
+
+    /// Weights on the present support.
+    fn solve(&mut self) -> Result<()> {
+        (self.weights, self.at_floor) = if self.support.len() > 1 {
+            loewner_weights(self.t, self.g, &self.support, &self.remain)?
+        } else {
+            (vec![1.0], false)
+        };
+        Ok(())
+    }
+
+    /// Largest residual over the samples outside the support.
+    fn measure(&mut self) -> Result<()> {
+        let nodes = picked(self.t, &self.support);
+        let scaled = picked(self.g, &self.support);
+        let mut worst: Option<(f64, usize)> = None;
+        for (index, _) in self.remain.iter().enumerate().filter(|(_, kept)| **kept) {
+            let Some(predicted) = eval_scaled(self.t[index], &nodes, &scaled, &self.weights) else {
+                return Err(Error::Aaa {
+                    what: "the barycentric quotient was not finite",
+                });
+            };
+            let gap = (self.g[index] - predicted).abs();
+            if worst.is_none_or(|(largest, _)| gap > largest) {
+                worst = Some((gap, index));
             }
         }
-        if drop.is_empty() {
-            return Ok(());
+        (self.worst, self.worst_at) = worst.ok_or(Error::Aaa {
+            what: "no sample is left outside the support",
+        })?;
+        Ok(())
+    }
+
+    /// The fit without its zero weights and, with cleanup on, without the
+    /// support point nearest each doublet. Every pass drops at least one
+    /// support point and solves for the weights again, so the loop ends.
+    fn cleaned(mut self, peak: f64, params: AaaParams) -> Result<Self> {
+        loop {
+            let mut drop: Vec<usize> = self
+                .weights
+                .iter()
+                .enumerate()
+                .filter(|(_, weight)| **weight == 0.0 || !weight.is_finite())
+                .map(|(position, _)| position)
+                .collect();
+            if drop.is_empty() && params.cleanup {
+                let nodes = picked(self.t, &self.support);
+                let scaled = picked(self.g, &self.support);
+                for pole in unit_poles(&nodes, &scaled, &self.weights)? {
+                    if is_doublet(&pole, &nodes, peak, params.cleanup_tol) {
+                        drop.push(nearest_node(pole.at, &nodes));
+                    }
+                }
+            }
+            if drop.is_empty() {
+                break;
+            }
+            drop.sort_unstable();
+            drop.dedup();
+            if drop.len() == self.support.len() {
+                drop.remove(0);
+            }
+            for &position in drop.iter().rev() {
+                self.remain[self.support[position]] = true;
+                self.support.remove(position);
+            }
+            self.solve()?;
         }
-        drop.sort_unstable();
-        drop.dedup();
-        if drop.len() == support.len() {
-            drop.remove(0);
-        }
-        for &position in drop.iter().rev() {
-            remain[support[position]] = true;
-            support.remove(position);
-        }
-        *weights = if support.len() > 1 {
-            loewner_weights(t, g, support, remain)?
-        } else {
-            vec![1.0]
-        };
+        self.measure()?;
+        Ok(self)
     }
 }
 
@@ -413,36 +514,6 @@ fn nearest_node(at: C, nodes: &[f64]) -> usize {
         }
     }
     best
-}
-
-/// Largest `|g - r|` over the remaining samples, and where it occurs.
-fn worst_residual(
-    t: &[f64],
-    g: &[f64],
-    support: &[usize],
-    weights: &[f64],
-    remain: &[bool],
-) -> Result<(f64, Option<usize>)> {
-    let nodes: Vec<f64> = support.iter().map(|&index| t[index]).collect();
-    let scaled: Vec<f64> = support.iter().map(|&index| g[index]).collect();
-    let mut worst = 0.0_f64;
-    let mut worst_at = None;
-    for (index, kept) in remain.iter().copied().enumerate() {
-        if !kept {
-            continue;
-        }
-        let Some(predicted) = eval_scaled(t[index], &nodes, &scaled, weights) else {
-            return Err(Error::Aaa {
-                what: "the barycentric quotient was not finite",
-            });
-        };
-        let gap = (g[index] - predicted).abs();
-        if worst_at.is_none() || gap > worst {
-            worst = gap;
-            worst_at = Some(index);
-        }
-    }
-    Ok((worst, worst_at))
 }
 
 fn eval_scaled(t: f64, nodes: &[f64], scaled: &[f64], weights: &[f64]) -> Option<f64> {
@@ -463,7 +534,19 @@ fn eval_scaled(t: f64, nodes: &[f64], scaled: &[f64], weights: &[f64]) -> Option
     value.is_finite().then_some(value)
 }
 
-fn loewner_weights(t: &[f64], g: &[f64], support: &[usize], remain: &[bool]) -> Result<Vec<f64>> {
+/// Weights on the support, and whether they are at the rounding [`FLOOR`].
+///
+/// The weights are the right singular vector of the Loewner matrix `A` for
+/// its least singular value. At the floor several singular values are of
+/// the size of one rounding, and one solve in working precision returns
+/// some mixture of their vectors. The vectors are then solved a second
+/// time on `A V`.
+fn loewner_weights(
+    t: &[f64],
+    g: &[f64],
+    support: &[usize],
+    remain: &[bool],
+) -> Result<(Vec<f64>, bool)> {
     let cols = support.len();
     let rows: Vec<usize> = remain
         .iter()
@@ -487,7 +570,13 @@ fn loewner_weights(t: &[f64], g: &[f64], support: &[usize], remain: &[bool]) -> 
             matrix[row * cols + col] = (g[sample] - g[node]) / gap;
         }
     }
-    let mut weights = smallest_right_singular(&matrix, rows.len(), cols)?;
+    let mut singular = RightSingular::of(&matrix, rows.len(), cols)?;
+    let at_floor = singular.at_floor()?;
+    if at_floor {
+        let product = loewner_product(t, g, &rows, support, &matrix, &singular.vectors);
+        singular = singular.refined(&product, rows.len())?;
+    }
+    let mut weights = singular.least()?;
     let mut pivot = 0usize;
     for index in 1..weights.len() {
         if weights[index].abs() > weights[pivot].abs() {
@@ -499,7 +588,46 @@ fn loewner_weights(t: &[f64], g: &[f64], support: &[usize], remain: &[bool]) -> 
             *weight = -*weight;
         }
     }
-    Ok(weights)
+    Ok((weights, at_floor))
+}
+
+/// `A V` for the Loewner matrix `A` of the samples, summed in doubled
+/// precision. `matrix` holds the rounded quotients of `A`; what each one
+/// leaves out is as large as the products looked for, so it is added.
+fn loewner_product(
+    t: &[f64],
+    g: &[f64],
+    rows: &[usize],
+    support: &[usize],
+    matrix: &[f64],
+    vectors: &[f64],
+) -> Vec<f64> {
+    let n = support.len();
+    let columns: Vec<f64> = (0..n * n)
+        .map(|index| vectors[(index % n) * n + index / n])
+        .collect();
+    let mut tails = vec![0.0; n];
+    let mut product = Vec::with_capacity(matrix.len());
+    for (entries, &sample) in matrix.chunks_exact(n).zip(rows) {
+        for ((tail, &entry), &node) in tails.iter_mut().zip(entries).zip(support) {
+            let rise = two_sum(g[sample], -g[node]);
+            let run = two_sum(t[sample], -t[node]);
+            *tail = quotient_tail(entry, rise, run);
+        }
+        product.extend(
+            columns
+                .chunks_exact(n)
+                .map(|vector| dot_slice(entries, vector) + dot_slice(&tails, vector)),
+        );
+    }
+    product
+}
+
+/// `rise / run - entry` for the rounded quotient `entry` of the leading
+/// parts of two unevaluated sums. The remainder `rise.0 - entry * run.0`
+/// is a double, so the fused product returns it without error.
+fn quotient_tail(entry: f64, rise: (f64, f64), run: (f64, f64)) -> f64 {
+    (entry.mul_add(-run.0, rise.0) + rise.1 - entry * run.1) / run.0
 }
 
 /// Cyclic sweeps allowed before the Jacobi iteration is refused.
@@ -508,111 +636,157 @@ fn loewner_weights(t: &[f64], g: &[f64], support: &[usize], remain: &[bool]) -> 
 /// orthogonal; a sweep count past this means the stop is unreachable.
 const JACOBI_SWEEPS: usize = 64;
 
-/// Unit right singular vector for the smallest singular value.
-///
-/// The matrix is divided by its largest entry, reduced to its `R` factor
-/// by Householder reflections, and `R` is orthogonalized by one-sided
-/// Jacobi. A pair `(p, q)` is resolved when
-/// `|r_p · r_q| <= n EPSILON ‖r_p‖ ‖r_q‖`, the rounding bound of an
-/// `n`-term inner product, so a sweep with no rotation is reachable.
-fn smallest_right_singular(matrix: &[f64], rows: usize, cols: usize) -> Result<Vec<f64>> {
-    if rows == 0 || cols == 0 || matrix.len() != rows * cols {
-        return Err(Error::Aaa {
-            what: "the singular-vector matrix has the wrong shape",
-        });
-    }
-    let mut peak = 0.0_f64;
-    for value in matrix {
-        if !value.is_finite() {
+/// Right singular vectors of a matrix with their singular values, in the
+/// order the rotations leave them in.
+struct RightSingular {
+    /// Row-major square table, one unit vector per column.
+    vectors: Vec<f64>,
+    values: Vec<f64>,
+}
+
+impl RightSingular {
+    /// The matrix is divided by its largest entry, so the values are
+    /// relative to that entry.
+    fn of(matrix: &[f64], rows: usize, cols: usize) -> Result<Self> {
+        if rows == 0 || cols == 0 || matrix.len() != rows * cols {
             return Err(Error::Aaa {
-                what: "the Loewner matrix is not finite",
+                what: "the singular-vector matrix has the wrong shape",
             });
         }
-        peak = peak.max(value.abs());
+        let mut peak = 0.0_f64;
+        for value in matrix {
+            if !value.is_finite() {
+                return Err(Error::Aaa {
+                    what: "the Loewner matrix is not finite",
+                });
+            }
+            peak = peak.max(value.abs());
+        }
+        if peak == 0.0 {
+            return Err(Error::Aaa {
+                what: "the Loewner matrix has zero scale",
+            });
+        }
+        let scaled: Vec<f64> = matrix.iter().map(|value| value / peak).collect();
+        let mut identity = vec![0.0; cols * cols];
+        for index in 0..cols {
+            identity[index * cols + index] = 1.0;
+        }
+        Self::orthogonalized(&scaled, rows, identity, cols, f64::EPSILON)
     }
-    if peak == 0.0 {
-        return Err(Error::Aaa {
-            what: "the Loewner matrix has zero scale",
-        });
+
+    /// The vectors solved again on `product = A V`, accurate in every entry.
+    ///
+    /// The columns of `A V` are nearly orthogonal and as small as the
+    /// singular values, and one-sided Jacobi keeps the relative accuracy of
+    /// each. The rotations are of the order of one rounding, except among
+    /// the vectors that the first solve left mixed.
+    fn refined(self, product: &[f64], rows: usize) -> Result<Self> {
+        let n = self.values.len();
+        Self::orthogonalized(product, rows, self.vectors, n, f64::EPSILON * f64::EPSILON)
     }
-    if cols == 1 {
-        return Ok(vec![1.0]);
-    }
-    let scaled: Vec<f64> = matrix.iter().map(|value| value / peak).collect();
-    let mut r = householder_r(&scaled, rows, cols)?;
-    let n = cols;
-    let mut vectors = vec![0.0; n * n];
-    for index in 0..n {
-        vectors[index * n + index] = 1.0;
-    }
-    let mass = frobenius_norm(&r)?;
-    // A column at EPSILON of the matrix norm is roundoff, including a
-    // numerical null column, and is not rotated against.
-    let floor = (f64::EPSILON * mass) * (f64::EPSILON * mass);
-    let tol = n as f64 * f64::EPSILON;
-    let mut converged = false;
-    for _ in 0..JACOBI_SWEEPS {
-        let mut rotated = false;
-        for left in 0..n {
-            for right in (left + 1)..n {
-                let mut aa = 0.0;
-                let mut bb = 0.0;
-                let mut cc = 0.0;
-                for row in 0..n {
-                    let lv = r[row * n + left];
-                    let rv = r[row * n + right];
-                    aa += lv * lv;
-                    bb += rv * rv;
-                    cc += lv * rv;
+
+    /// One-sided Jacobi on the `R` factor of `matrix`, with its rotations
+    /// applied to `vectors`.
+    ///
+    /// A pair `(p, q)` is resolved when
+    /// `|r_p · r_q| <= n EPSILON ‖r_p‖ ‖r_q‖`, the rounding bound of an
+    /// `n`-term inner product, so a sweep with no rotation is reachable.
+    /// A column at `noise` of the matrix norm is roundoff, including a
+    /// numerical null column, and is not rotated against.
+    fn orthogonalized(
+        matrix: &[f64],
+        rows: usize,
+        mut vectors: Vec<f64>,
+        n: usize,
+        noise: f64,
+    ) -> Result<Self> {
+        let mut r = householder_r(matrix, rows, n)?;
+        let mass = frobenius_norm(&r)?;
+        let floor = (noise * mass) * (noise * mass);
+        let tol = n as f64 * f64::EPSILON;
+        let mut converged = false;
+        for _ in 0..JACOBI_SWEEPS {
+            let mut rotated = false;
+            for left in 0..n {
+                for right in (left + 1)..n {
+                    let mut aa = 0.0;
+                    let mut bb = 0.0;
+                    let mut cc = 0.0;
+                    for row in 0..n {
+                        let lv = r[row * n + left];
+                        let rv = r[row * n + right];
+                        aa += lv * lv;
+                        bb += rv * rv;
+                        cc += lv * rv;
+                    }
+                    if aa <= floor || bb <= floor || cc.abs() <= tol * aa.sqrt() * bb.sqrt() {
+                        continue;
+                    }
+                    let zeta = (bb - aa) / (2.0 * cc);
+                    let t = zeta.signum() / (zeta.abs() + hypot(zeta, 1.0));
+                    let cosine = 1.0 / hypot(t, 1.0);
+                    let sine = cosine * t;
+                    if !(cosine.is_finite() && sine.is_finite()) {
+                        return Err(Error::Aaa {
+                            what: "the Loewner matrix is not finite",
+                        });
+                    }
+                    rotate(&mut r, n, left, right, cosine, sine);
+                    rotate(&mut vectors, n, left, right, cosine, sine);
+                    rotated = true;
                 }
-                if aa <= floor || bb <= floor || cc.abs() <= tol * aa.sqrt() * bb.sqrt() {
-                    continue;
-                }
-                let zeta = (bb - aa) / (2.0 * cc);
-                let t = zeta.signum() / (zeta.abs() + hypot(zeta, 1.0));
-                let cosine = 1.0 / hypot(t, 1.0);
-                let sine = cosine * t;
-                if !(cosine.is_finite() && sine.is_finite()) {
-                    return Err(Error::Aaa {
-                        what: "the Loewner matrix is not finite",
-                    });
-                }
-                rotate(&mut r, n, left, right, cosine, sine);
-                rotate(&mut vectors, n, left, right, cosine, sine);
-                rotated = true;
+            }
+            if !rotated {
+                converged = true;
+                break;
             }
         }
-        if !rotated {
-            converged = true;
-            break;
+        if !converged {
+            return Err(Error::Aaa {
+                what: "the Jacobi sweep did not converge",
+            });
         }
+        let values = (0..n)
+            .map(|col| frobenius_norm(&column(&r, n, col)))
+            .collect::<Result<Vec<f64>>>()?;
+        Ok(Self { vectors, values })
     }
-    if !converged {
-        return Err(Error::Aaa {
-            what: "the Jacobi sweep did not converge",
-        });
+
+    /// The least value is at most [`FLOOR`] roundings of the matrix norm.
+    fn at_floor(&self) -> Result<bool> {
+        let least = self.values[self.position_of_least()];
+        Ok(least <= FLOOR * f64::EPSILON * frobenius_norm(&self.values)?)
     }
-    let mut best = 0usize;
-    let mut best_norm = f64::INFINITY;
-    for col in 0..n {
-        let column: Vec<f64> = (0..n).map(|row| r[row * n + col]).collect();
-        let norm = frobenius_norm(&column)?;
-        if norm < best_norm {
-            best_norm = norm;
-            best = col;
+
+    /// Unit vector of the least singular value.
+    fn least(&self) -> Result<Vec<f64>> {
+        let mut out = column(&self.vectors, self.values.len(), self.position_of_least());
+        let norm = frobenius_norm(&out)?;
+        if !(norm > 0.0 && norm.is_finite()) {
+            return Err(Error::Aaa {
+                what: "the Loewner singular vector vanished",
+            });
         }
+        for value in &mut out {
+            *value /= norm;
+        }
+        Ok(out)
     }
-    let mut out: Vec<f64> = (0..n).map(|row| vectors[row * n + best]).collect();
-    let norm = frobenius_norm(&out)?;
-    if !(norm > 0.0 && norm.is_finite()) {
-        return Err(Error::Aaa {
-            what: "the Loewner singular vector vanished",
-        });
+
+    fn position_of_least(&self) -> usize {
+        let mut best = 0usize;
+        for (position, value) in self.values.iter().enumerate() {
+            if *value < self.values[best] {
+                best = position;
+            }
+        }
+        best
     }
-    for value in &mut out {
-        *value /= norm;
-    }
-    Ok(out)
+}
+
+fn column(table: &[f64], n: usize, col: usize) -> Vec<f64> {
+    table.iter().skip(col).step_by(n).copied().collect()
 }
 
 fn rotate(columns: &mut [f64], n: usize, left: usize, right: usize, cosine: f64, sine: f64) {
@@ -1202,6 +1376,7 @@ fn least_squares(matrix: &[f64], rows: usize, cols: usize, rhs: &[f64]) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::slq::SplitMix64;
 
     fn chebyshev(count: usize) -> Vec<f64> {
         // The cosine of the C library differs between hosts in the last bit
@@ -1236,6 +1411,26 @@ mod tests {
             worst = worst.max((got - f(x)).abs());
         }
         worst
+    }
+
+    /// Chebyshev nodes and the values of `f` there, each value moved by at
+    /// most one unit in the last place.
+    fn moved_samples(count: usize, f: impl Fn(f64) -> f64, seed: u64) -> (Vec<f64>, Vec<f64>) {
+        let mut rng = SplitMix64::new(seed);
+        let nodes = chebyshev(count);
+        let values = nodes
+            .iter()
+            .map(|&node| match rng.next_u64() % 3 {
+                0 => f(node).next_down(),
+                1 => f(node),
+                _ => f(node).next_up(),
+            })
+            .collect();
+        (nodes, values)
+    }
+
+    fn smallest_right_singular(matrix: &[f64], rows: usize, cols: usize) -> Result<Vec<f64>> {
+        RightSingular::of(matrix, rows, cols)?.least()
     }
 
     fn real_poles_inside(poles: &[Pole]) -> usize {
@@ -1480,18 +1675,17 @@ mod tests {
     fn zero_weight_is_removed_and_the_weights_solved_again() {
         let t = chebyshev(40);
         let g: Vec<f64> = t.iter().map(|node| libm::exp(*node)).collect();
-        let mut support = vec![0, 13, 27];
-        let mut remain = vec![true; t.len()];
-        for &index in &support {
-            remain[index] = false;
+        let mut fit = Fit::constant(&t, &g, 0).expect("constant");
+        for sample in [13, 27] {
+            fit.worst_at = sample;
+            fit.add_worst().expect("weights");
         }
-        let mut weights = loewner_weights(&t, &g, &support, &remain).expect("weights");
-        weights[1] = 0.0;
+        fit.weights[1] = 0.0;
         let params = AaaParams::default().with_cleanup(false);
-        prune(&t, &g, &mut support, &mut weights, &mut remain, 1.0, params).expect("prune");
-        assert_eq!(support, vec![0, 27]);
-        assert!(remain[13]);
-        assert!(weights.iter().all(|weight| *weight != 0.0));
+        let fit = fit.cleaned(1.0, params).expect("cleaned");
+        assert_eq!(fit.support, vec![0, 27]);
+        assert!(fit.remain[13]);
+        assert!(fit.weights.iter().all(|weight| *weight != 0.0));
         assert!(unit_poles(&[0.0, 1.0], &[1.0, 2.0], &[1.0, 0.0]).is_err());
     }
 
@@ -1506,6 +1700,23 @@ mod tests {
         let poles = fit.poles_near_interval().expect("poles");
         assert_eq!(real_poles_inside(&poles), 0);
         assert!(poles.iter().all(|pole| !pole.doublet));
+    }
+
+    /// A growth that goes on to the cap spends its later points on the
+    /// rounding of the samples. For each of these seeds the cleaned fit of
+    /// such a growth misses the bound.
+    #[test]
+    fn samples_moved_by_one_rounding_fit_as_well() {
+        let f = |x: f64| libm::cos(50.0 * x);
+        for seed in [4, 10, 12] {
+            let (nodes, values) = moved_samples(400, f, seed);
+            let fit = aaa(&nodes, &values, AaaParams::default()).expect("aaa");
+            let residual = fit.max_residual();
+            assert!(residual <= 1.0e-12, "seed {seed}: {residual}");
+            assert!(fit.len() <= 50, "seed {seed}: support {}", fit.len());
+            let poles = fit.poles_near_interval().expect("poles");
+            assert!(poles.iter().all(|pole| !pole.doublet), "seed {seed}");
+        }
     }
 
     /// Three support points leave a quadratic for the poles. At one pole of
@@ -1544,6 +1755,39 @@ mod tests {
                 assert!(nearest <= 1.0e-13, "{nodes:?}: {re} {im}: {nearest}");
             }
         }
+    }
+
+    /// No step of the fit calls the host's math library or sums in an order
+    /// that depends on the instruction set, so one record holds everywhere.
+    #[test]
+    fn a_fit_has_the_same_bits_on_every_host() {
+        let fit = fit(40, libm::exp, AaaParams::default());
+        let mut bits: Vec<u64> = fit.weights().iter().map(|x| x.to_bits()).collect();
+        for pole in fit.poles().expect("poles") {
+            bits.extend([pole.re.to_bits(), pole.im.to_bits()]);
+        }
+        let record = [
+            0x3fc9_a28c_9a1d_ffce,
+            0x3f9a_aa84_7304_7e51,
+            0x3fc1_4323_ffdc_5063,
+            0xbfd7_87e0_d905_2996,
+            0x3fe5_b739_7fc3_82d4,
+            0xbfb7_7803_2433_e52f,
+            0xbfe2_9308_e133_8aee,
+            0x4021_93e1_0dd5_10d2,
+            0x3ffb_98f1_5bc7_4905,
+            0x4021_93e1_1297_5253,
+            0xbffb_98f1_416d_b72a,
+            0x401f_02d2_44bb_fa0e,
+            0xc014_e6ba_99b6_2345,
+            0x401f_02d2_4334_6b0d,
+            0x4014_e6ba_9da4_8872,
+            0x4015_2e02_ea2b_0f8e,
+            0xc021_e649_e9c6_32e0,
+            0x4015_2e02_ec49_21f6,
+            0x4021_e649_e9fa_2ff2,
+        ];
+        assert_eq!(bits, record);
     }
 
     #[test]
