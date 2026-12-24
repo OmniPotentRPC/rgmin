@@ -2117,18 +2117,16 @@ impl Solver {
         self.declare_molecule();
     }
 
-    /// Active mask for a vector of length `n`. A chart steps in rescaled
-    /// coordinates, so the ambient mask does not apply there.
+    /// Active mask for a vector of length `n`. The chart of a weighted
+    /// product rescales each coordinate by itself, so the same bytes name
+    /// the frozen coordinates there.
     fn frozen_mask(&self, n: usize) -> Option<crate::frozen::FrozenMask<'_>> {
-        if self.chart.is_some() {
-            return None;
-        }
         crate::frozen::FrozenMask::new(self.frozen.as_deref(), n)
     }
 
-    /// Whether coordinate `k` is frozen in this session's own coordinates.
+    /// Whether coordinate `k` is frozen.
     fn frozen_slot(&self, k: usize) -> bool {
-        self.chart.is_none() && crate::frozen::FrozenMask::holds(self.frozen.as_deref(), k)
+        crate::frozen::FrozenMask::holds(self.frozen.as_deref(), k)
     }
 
     /// Put the frozen bits of `origin` back on `x`, the report and the cache.

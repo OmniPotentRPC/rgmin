@@ -10,6 +10,7 @@ use std::sync::Mutex;
 
 use eindir_core::{Bounds, DifferentiableObjective, Gradient, Objective};
 use ndarray::{Array1, Array2, ArrayView1, array};
+use rgmin::manifold::ProductFactor;
 use rgmin::{
     Control, Error, ExpParams, HessianOracle, ManifoldKind, Method, Neighbours, Report, Solver,
     Status, StopNorm,
@@ -408,6 +409,68 @@ fn eigenmode_following_leaves_negative_curvature_on_a_frozen_coordinate() {
                 &mut failures,
                 judge(&label, &mask, start, &outcome, eigen_energy),
             );
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A weighted product steps in rescaled coordinates `sqrt(w) x`. The way
+/// there and back rounds, and the frozen coordinate still has the bits of
+/// the start.
+#[test]
+fn a_frozen_coordinate_of_a_weighted_product_keeps_its_bits() {
+    let mask = [1_u8, 0, 0, 0, 0, 0];
+    let root = 3.0_f64.sqrt();
+    let held = (1..100)
+        .map(|k| 0.1 * f64::from(k))
+        .find(|x| x * root / root != *x)
+        .expect("a start that the rescaling rounds");
+    let start = array![held, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let objective =
+        HessianOracle::unbounded(6, |x| pair_energy(x, true), |x| pair_hessian(x, true));
+    let mut failures = Vec::new();
+    for (name, method) in methods() {
+        let outcome = drive(
+            method,
+            6,
+            |solver, _| {
+                solver
+                    .set_product([
+                        ProductFactor::new(ManifoldKind::Euclidean, 3).with_weight(3.0),
+                        ProductFactor::new(ManifoldKind::Euclidean, 3).with_weight(0.5),
+                    ])
+                    .unwrap();
+                // Rigid projection of the whole vector has no meaning in
+                // rescaled coordinates, and a step refuses it there.
+                solver.set_project_rigid(false);
+            },
+            &start,
+            &mask,
+            &objective,
+        );
+        let report = match &outcome.report {
+            Ok(report) => report,
+            Err(err) => {
+                failures.push(format!("{name}: {err}"));
+                continue;
+            }
+        };
+        if !bits_held(&mask, &start, &outcome.x) {
+            failures.push(format!(
+                "{name}: frozen moved {}",
+                moved_frozen(&mask, &start, &outcome.x)
+            ));
+        }
+        if report.coords.len() == start.len() && !bits_held(&mask, &start, &report.coords) {
+            failures.push(format!(
+                "{name}: the report moved it {}",
+                moved_frozen(&mask, &start, &report.coords)
+            ));
+        }
+        // Eight rounds of a swarm in the wide box of an unbounded objective
+        // find no point better than the start.
+        if name != "pso" && outcome.x[3] == start[3] {
+            failures.push(format!("{name}: the free atom stayed"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
