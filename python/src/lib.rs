@@ -288,10 +288,8 @@ impl Session {
                     "cg_probe applies to a nonlinear CG session only",
                 ));
             }
-            if !(length.is_finite() && length >= 0.0) || !solver.set_cg_probe(length) {
-                return Err(PyValueError::new_err(
-                    "cg_probe must be finite and >= 0",
-                ));
+            if !(length.is_finite() && length >= 0.0 && solver.set_cg_probe(length)) {
+                return Err(PyValueError::new_err("cg_probe must be finite and >= 0"));
             }
         }
         if rcg {
