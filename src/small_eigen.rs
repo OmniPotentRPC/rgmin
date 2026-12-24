@@ -30,6 +30,7 @@ use rgsafemath_core::{
 };
 use thiserror::Error;
 
+use crate::portable::hypot;
 use crate::vecops::{Acc, sum_iter};
 
 /// Failure of a small symmetric eigensolve or of the secular trust step.
@@ -846,7 +847,7 @@ fn wilkinson_chase(
     end: usize,
 ) {
     let mut g = (d[start + 1] - d[start]) / (2.0 * e[start]);
-    let radius = g.hypot(1.0);
+    let radius = hypot(g, 1.0);
     let signed = if g >= 0.0 { radius } else { -radius };
     g = d[end] - d[start] + e[start] / (g + signed);
 
@@ -857,7 +858,7 @@ fn wilkinson_chase(
     for i in (start..end).rev() {
         let f = sine * e[i];
         let b = cosine * e[i];
-        let radius = f.hypot(g);
+        let radius = hypot(f, g);
         e[i + 1] = radius;
         if radius == 0.0 {
             d[i + 1] -= p;
@@ -1636,6 +1637,39 @@ mod tests {
         for (left, right) in reduced.values.iter().zip(&jac.values) {
             assert!((left - right).abs() <= reduced.residual_bound + jac.residual_bound);
         }
+    }
+
+    /// The rotations call no function of the host's math library, so one
+    /// record holds on every host.
+    #[test]
+    fn the_tridiagonal_solution_has_the_same_bits_on_every_host() {
+        let diag = [2.0, -0.75, 1.5, 0.3125, -1.25, 0.875, 1.0];
+        let off = [1.0, 0.5, -0.625, 1.125, 0.25, -0.875];
+        let eig = tridiagonal_eig(&diag, &off, TridiagVectors::First).unwrap();
+        let first = eig.first.unwrap();
+        let bits: Vec<u64> = eig
+            .values
+            .iter()
+            .chain(&first)
+            .map(|x| x.to_bits())
+            .collect();
+        let record = [
+            0xbffe_2c22_d8d5_c35e,
+            0xbff2_9550_65ae_a922,
+            0x3faf_04c3_f180_bf9b,
+            0x3fe3_b180_5287_4d78,
+            0x3ffc_fc42_3dc5_29af,
+            0x3ffe_14ed_b2d1_f16a,
+            0x4002_efae_828e_d258,
+            0x3f8c_8c81_c969_ddfc,
+            0xbfd2_eafc_dfeb_8a70,
+            0xbf88_2ff4_e049_d6c5,
+            0x3fb4_457e_bdcd_3c69,
+            0x3fc1_3ed1_fc1e_fae0,
+            0xbfd1_86cf_f22c_a050,
+            0xbfec_d9dd_66f4_a1ec,
+        ];
+        assert_eq!(bits, record);
     }
 
     #[test]

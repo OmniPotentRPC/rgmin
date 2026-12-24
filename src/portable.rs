@@ -1,8 +1,9 @@
-//! One libm for results that must match across instruction sets.
+//! One libm for results that must match on every host.
 //!
-//! `f64::exp` and `f64::sin` call the host math library. x86_64 and
-//! aarch64 do not agree on those bits. The Exp pair weight and the
-//! sine probe that estimates μ go through these functions.
+//! `f64::exp`, `f64::sin`, `f64::cos` and `f64::hypot` call the math
+//! library of the host, and two hosts can disagree in the last bit. The
+//! Exp pair weight, the sine probe that estimates μ and the rotations of the
+//! tridiagonal solver go through these functions.
 
 /// `exp` from the `libm` crate.
 #[must_use]
@@ -14,4 +15,10 @@ pub(crate) fn exp(x: f64) -> f64 {
 #[must_use]
 pub(crate) fn sin(x: f64) -> f64 {
     libm::sin(x)
+}
+
+/// `hypot` from the `libm` crate.
+#[must_use]
+pub(crate) fn hypot(x: f64, y: f64) -> f64 {
+    libm::hypot(x, y)
 }
