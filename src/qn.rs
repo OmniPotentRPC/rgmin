@@ -411,7 +411,7 @@ fn done(
 pub(crate) fn secant_scale(s: &Array1<f64>, y: &Array1<f64>) -> Option<f64> {
     let sy = s.dot2(y);
     let yy = y.dot2(y);
-    (sy > CURVATURE && yy > 0.0).then(|| sy / yy)
+    (sy > CURVATURE && yy > 0.0).then_some(sy / yy)
 }
 
 /// Whether the BFGS update accepts the pair. A rejected pair leaves `H` as it was.
