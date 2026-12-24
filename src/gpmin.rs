@@ -20,6 +20,7 @@
 use crate::vecops::Dot2;
 use eindir_core::{DifferentiableObjective, Objective};
 use ndarray::{Array1, Array2, ArrayView1};
+use rgsafemath_core::{SpdFactor, SpdFactorError, StorageOrder};
 
 use crate::control::Control;
 use crate::error::{Error, Result};
@@ -670,130 +671,58 @@ impl SquaredExponentialKernel {
     }
 }
 
-/// Lower-triangular Cholesky factorization `A = L L^T` of a symmetric
-/// positive-definite matrix of order `m` in row-major layout.
+/// Factor a symmetric positive-definite covariance of order `m`.
 ///
-/// Fails closed with [`Error::GpMin`] if any pivot is non-positive or
-/// non-finite; never adds silent diagonal jitter.
-pub(crate) fn cholesky_lower(a: &[f64], m: usize) -> Result<Vec<f64>> {
-    if a.len() != m * m {
-        return Err(Error::GpMin {
+/// The factor reads the lower triangle and adds no diagonal jitter. A shape
+/// mismatch and a pivot that is not finite and positive are errors.
+pub(crate) fn factor_covariance(a: Vec<f64>, m: usize) -> Result<SpdFactor> {
+    SpdFactor::factor(a, m, StorageOrder::RowMajor).map_err(|err| match err {
+        SpdFactorError::Shape => Error::GpMin {
             what: "Cholesky input size mismatch",
-        });
-    }
-    let mut l = vec![0.0; m * m];
-    for i in 0..m {
-        let row_i = i * m;
-        for j in 0..i {
-            let row_j = j * m;
-            let mut sum = crate::vecops::Acc::from_value(a[row_i + j]);
-            for k in 0..j {
-                sum.sub_prod(l[row_i + k], l[row_j + k]);
-            }
-            let val = sum.value() / l[row_j + j];
-            if !val.is_finite() {
-                return Err(Error::GpMin {
-                    what: "kernel matrix is not positive definite after configured noise",
-                });
-            }
-            l[row_i + j] = val;
-        }
-        let mut diag = crate::vecops::Acc::from_value(a[row_i + i]);
-        for k in 0..i {
-            let v = l[row_i + k];
-            diag.sub_prod(v, v);
-        }
-        if !(diag.value().is_finite() && diag.value() > 0.0) {
-            return Err(Error::GpMin {
-                what: "kernel matrix is not positive definite after configured noise",
-            });
-        }
-        l[row_i + i] = diag.value().sqrt();
-    }
-    Ok(l)
+        },
+        SpdFactorError::Pivot { .. } | SpdFactorError::NonFinite { .. } => Error::GpMin {
+            what: "kernel matrix is not positive definite after configured noise",
+        },
+    })
 }
 
-/// Solve `L L^T x = b` in place using the lower-triangular Cholesky factor
-/// `L` of order `m`.
-pub(crate) fn cholesky_solve_in_place(l: &[f64], m: usize, b: &mut [f64]) -> Result<()> {
-    if l.len() != m * m || b.len() != m {
-        return Err(Error::GpMin {
-            what: "Cholesky solve dimension mismatch",
-        });
-    }
-    // Forward substitution: L z = b
-    for i in 0..m {
-        let row_i = i * m;
-        let mut sum = crate::vecops::Acc::from_value(b[i]);
-        for k in 0..i {
-            sum.sub_prod(l[row_i + k], b[k]);
-        }
-        let val = sum.value() / l[row_i + i];
-        if !val.is_finite() {
-            return Err(Error::GpMin {
+/// Solve `A x = b` in place from the factor of `A`. The error names the
+/// substitution whose result is not finite.
+pub(crate) fn solve_covariance(factor: &SpdFactor, b: &mut [f64]) -> Result<()> {
+    factor
+        .forward(b, 1, StorageOrder::RowMajor)
+        .map_err(|err| match err {
+            SpdFactorError::Shape => Error::GpMin {
+                what: "Cholesky solve dimension mismatch",
+            },
+            SpdFactorError::NonFinite { .. } | SpdFactorError::Pivot { .. } => Error::GpMin {
                 what: "non-finite result during Cholesky forward substitution",
-            });
-        }
-        b[i] = val;
-    }
-    // Backward substitution: L^T x = z
-    for i in (0..m).rev() {
-        let mut sum = crate::vecops::Acc::from_value(b[i]);
-        for k in (i + 1)..m {
-            sum.sub_prod(l[k * m + i], b[k]);
-        }
-        let val = sum.value() / l[i * m + i];
-        if !val.is_finite() {
-            return Err(Error::GpMin {
+            },
+        })?;
+    factor
+        .backward(b, 1, StorageOrder::RowMajor)
+        .map_err(|err| match err {
+            SpdFactorError::Shape => Error::GpMin {
+                what: "Cholesky solve dimension mismatch",
+            },
+            SpdFactorError::NonFinite { .. } | SpdFactorError::Pivot { .. } => Error::GpMin {
                 what: "non-finite result during Cholesky backward substitution",
-            });
-        }
-        b[i] = val;
-    }
-    Ok(())
+            },
+        })
 }
 
-/// Compute `C^{-1} = L^{-T} L^{-1}` from the lower-triangular Cholesky
-/// factor `L` of order `m`.
-fn cholesky_inverse(l: &[f64], m: usize) -> Result<Vec<f64>> {
-    // Invert lower-triangular L into linv (also lower-triangular).
-    let mut linv = vec![0.0; m * m];
-    for j in 0..m {
-        let diag = 1.0 / l[j * m + j];
-        if !diag.is_finite() {
-            return Err(Error::GpMin {
-                what: "non-finite diagonal during Cholesky inversion",
-            });
-        }
-        linv[j * m + j] = diag;
-        for i in (j + 1)..m {
-            let row_i = i * m;
-            let mut sum = crate::vecops::Acc::new();
-            for k in j..i {
-                sum.add_prod(l[row_i + k], linv[k * m + j]);
-            }
-            let val = -sum.value() / l[row_i + i];
-            if !val.is_finite() {
-                return Err(Error::GpMin {
-                    what: "non-finite entry during Cholesky inversion",
-                });
-            }
-            linv[row_i + j] = val;
-        }
-    }
-    // C^{-1}[i, j] = sum_{k >= max(i, j)} linv[k, i] * linv[k, j]
-    let mut inv = vec![0.0; m * m];
-    for i in 0..m {
-        for j in i..m {
-            let mut sum = crate::vecops::Acc::new();
-            for k in j..m {
-                sum.add_prod(linv[k * m + i], linv[k * m + j]);
-            }
-            inv[i * m + j] = sum.value();
-            inv[j * m + i] = sum.value();
-        }
-    }
-    Ok(inv)
+/// Inverse of the factored covariance. The error tells whether the entry that
+/// is not finite stands on the diagonal.
+fn inverse_covariance(factor: &SpdFactor) -> Result<Vec<f64>> {
+    let n = factor.dimension();
+    factor.inverse().map_err(|err| match err {
+        SpdFactorError::NonFinite { index } if n > 0 && index % (n + 1) == 0 => Error::GpMin {
+            what: "non-finite diagonal during Cholesky inversion",
+        },
+        _ => Error::GpMin {
+            what: "non-finite entry during Cholesky inversion",
+        },
+    })
 }
 
 /// Gaussian process surrogate over `(x, E(x), grad E(x))` observations.
@@ -808,7 +737,6 @@ pub struct GaussianProcess {
     weight: f64,
     scale: f64,
     noise: f64,
-    chol_l: Vec<f64>,
     alpha: Vec<f64>,
     trained: bool,
 }
@@ -836,7 +764,6 @@ impl GaussianProcess {
             weight: config.weight,
             scale: config.scale,
             noise: config.noise,
-            chol_l: Vec::new(),
             alpha: Vec::new(),
             trained: false,
         })
@@ -886,7 +813,6 @@ impl GaussianProcess {
         self.weight = config.weight;
         self.scale = config.scale;
         self.noise = config.noise;
-        self.chol_l.clear();
         self.alpha.clear();
         self.trained = false;
         Ok(())
@@ -969,10 +895,9 @@ impl GaussianProcess {
             .validated()?;
         let m = self.xs.len() * (self.dim + 1);
         let cov = kernel.assemble_regularized_flat(&self.xs, self.dim, self.noise);
-        let l = cholesky_lower(&cov, m)?;
+        let factor = factor_covariance(cov, m)?;
         let mut alpha = self.build_residual();
-        cholesky_solve_in_place(&l, m, &mut alpha)?;
-        self.chol_l = l;
+        solve_covariance(&factor, &mut alpha)?;
         self.alpha = alpha;
         self.trained = true;
         Ok(())
@@ -1077,24 +1002,20 @@ impl GaussianProcess {
         }
         let m = self.xs.len() * (self.dim + 1);
         let cov = kernel.assemble_regularized_flat(&self.xs, self.dim, noise);
-        let l = cholesky_lower(&cov, m)?;
+        let factor = factor_covariance(cov, m)?;
         let residual = self.build_residual();
         let mut alpha = residual.clone();
-        cholesky_solve_in_place(&l, m, &mut alpha)?;
+        solve_covariance(&factor, &mut alpha)?;
 
         let mut quad = crate::vecops::Acc::new();
         for i in 0..m {
             quad.add_prod(residual[i], alpha[i]);
         }
-        let mut log_det_half = crate::vecops::Acc::new();
-        for i in 0..m {
-            log_det_half.add(l[i * m + i].ln());
-        }
         let log_p = -0.5 * quad.value()
-            - log_det_half.value()
+            - 0.5 * factor.log_det()
             - 0.5 * (m as f64) * (2.0 * std::f64::consts::PI).ln();
 
-        let cinv = cholesky_inverse(&l, m)?;
+        let cinv = inverse_covariance(&factor)?;
         let dc_dw = kernel.assemble_d_weight_flat(&self.xs, self.dim);
         let dc_dl = kernel.assemble_d_scale_flat(&self.xs, self.dim, noise);
 
@@ -2287,7 +2208,7 @@ mod tests {
     #[test]
     fn cholesky_rejects_non_spd_matrix() {
         let bad = vec![1.0, 2.0, 2.0, 1.0];
-        let err = cholesky_lower(&bad, 2).unwrap_err();
+        let err = factor_covariance(bad, 2).unwrap_err();
         assert!(
             matches!(err, Error::GpMin { .. }),
             "expected Error::GpMin, got {err:?}"
