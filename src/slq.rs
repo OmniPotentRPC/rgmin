@@ -15,8 +15,9 @@
 //! - [`lanczos_extreme_pairs`]: deflated thick-restart Lanczos with full two-pass
 //!   reorthogonalization to locate negative and extreme positive eigenpairs and
 //!   estimate the bottom of the positive spectrum.
-//! - [`student_t_quantile`]: exact two-sided Student-t quantiles via the
-//!   regularized incomplete beta function.
+//! - [`student_t_quantile`]: two-sided Student-t critical values. The value is
+//!   the negation of `rgsafemath_core::student_t_quantile_certified` at
+//!   `alpha / 2`, which keeps the digits of a small tail probability.
 //! - [`slq_logdet_deflated`], [`slq_logdet_deflated_with_cv`], and
 //!   [`slq_logdet_hutchpp`]: deflated stochastic Lanczos quadrature (Hutchinson
 //!   Rademacher or strided-color probing, optional control variate, polynomial
@@ -1750,8 +1751,8 @@ pub struct SlqConfig {
     /// Target total error estimate on `ln |det'(A)|`.
     pub target_tol: f64,
     /// Nominal two-sided confidence level in `(0.5, 1.0)` (e.g. `0.995`).
-    /// Exact Student-t quantiles are computed for `df = samples - 1` (with
-    /// Bonferroni alpha-spending when `stopping_rule == AlphaSpending`).
+    /// The critical value for `df = samples - 1` is [`student_t_quantile`]
+    /// (with Bonferroni alpha-spending when `stopping_rule == AlphaSpending`).
     pub confidence_level: f64,
     /// Deterministic PRNG seed.
     pub seed: u64,
@@ -1832,86 +1833,12 @@ pub struct SlqLogDetReport {
     pub accepted: bool,
 }
 
-/// Continued fraction for the regularized incomplete beta function `I_x(a, b)`
-/// (modified Lentz algorithm, Numerical Recipes §6.4).
-fn betacf(a: f64, b: f64, x: f64) -> f64 {
-    const MAX_IT: usize = 200;
-    const FPMIN: f64 = 1e-300;
-    const EPS: f64 = 3e-15;
-    let qab = a + b;
-    let qap = a + 1.0;
-    let qam = a - 1.0;
-    let mut c = 1.0_f64;
-    let mut d = 1.0 - qab * x / qap;
-    if d.abs() < FPMIN {
-        d = FPMIN;
-    }
-    d = d.recip();
-    let mut h = d;
-    for m in 1..=MAX_IT {
-        let mf = m as f64;
-        let m2 = 2.0 * mf;
-        let aa = mf * (b - mf) * x / ((qam + m2) * (a + m2));
-        d = 1.0 + aa * d;
-        if d.abs() < FPMIN {
-            d = FPMIN;
-        }
-        c = 1.0 + aa / c;
-        if c.abs() < FPMIN {
-            c = FPMIN;
-        }
-        d = d.recip();
-        h *= d * c;
-
-        let aa2 = -(a + mf) * (qab + mf) * x / ((a + m2) * (qap + m2));
-        d = 1.0 + aa2 * d;
-        if d.abs() < FPMIN {
-            d = FPMIN;
-        }
-        c = 1.0 + aa2 / c;
-        if c.abs() < FPMIN {
-            c = FPMIN;
-        }
-        d = d.recip();
-        let del = d * c;
-        h *= del;
-        if (del - 1.0).abs() <= EPS {
-            break;
-        }
-    }
-    h
-}
-
-/// Regularized incomplete beta function `I_x(a, b)` for `0 <= x <= 1`, `a > 0`, `b > 0`.
-fn reg_inc_beta(x: f64, a: f64, b: f64) -> f64 {
-    if x <= 0.0 {
-        return 0.0;
-    }
-    if x >= 1.0 {
-        return 1.0;
-    }
-    let ln_bt =
-        libm::lgamma(a + b) - libm::lgamma(a) - libm::lgamma(b) + a * x.ln() + b * (1.0 - x).ln();
-    let bt = ln_bt.exp();
-    if x < (a + 1.0) / (a + b + 2.0) {
-        bt * betacf(a, b, x) / a
-    } else {
-        1.0 - bt * betacf(b, a, 1.0 - x) / b
-    }
-}
-
-/// Exact two-sided Student-t tail probability `P(|T_df| >= t)` for `t >= 0`.
-fn student_t_two_sided_tail(df: f64, t: f64) -> f64 {
-    if t <= 0.0 {
-        return 1.0;
-    }
-    let x = df / (df + t * t);
-    reg_inc_beta(x, 0.5 * df, 0.5)
-}
-
-/// Exact two-sided Student-t critical value `t > 0` satisfying
-/// `P(|T_df| >= t) = alpha` (equivalently the one-sided `1 - alpha / 2`
-/// quantile of Student's t distribution with `df >= 1` degrees of freedom).
+/// Two-sided Student-t critical value `t > 0` satisfying
+/// `P(|T_df| >= t) = alpha` for `df >= 1` degrees of freedom.
+///
+/// The certified routine returns the lower quantile, so the critical value is
+/// the negation of that quantile at `alpha / 2`. A non-positive or non-finite
+/// result is an error.
 pub fn student_t_quantile(df: usize, alpha: f64) -> Result<f64> {
     if df == 0 {
         return Err(slq_err("Student-t degrees of freedom must be >= 1"));
@@ -1919,42 +1846,7 @@ pub fn student_t_quantile(df: usize, alpha: f64) -> Result<f64> {
     if !(alpha > 0.0 && alpha < 1.0 && alpha.is_finite()) {
         return Err(slq_err("Student-t alpha must lie strictly in (0, 1)"));
     }
-    if df == 1 {
-        let q = (0.5 * std::f64::consts::PI * alpha).tan().recip();
-        if !q.is_finite() || q <= 0.0 {
-            return Err(slq_err("Student-t quantile overflowed for df = 1"));
-        }
-        return Ok(q);
-    }
-    if df == 2 {
-        let denom = alpha * (2.0 - alpha);
-        let q = (2.0 * (1.0 - alpha) * (1.0 - alpha) / denom).sqrt();
-        if !q.is_finite() || q <= 0.0 {
-            return Err(slq_err("Student-t quantile overflowed for df = 2"));
-        }
-        return Ok(q);
-    }
-    let df_f = df as f64;
-    let mut lo = 0.0_f64;
-    let mut hi = 1.0_f64;
-    while student_t_two_sided_tail(df_f, hi) > alpha {
-        hi *= 2.0;
-        if !hi.is_finite() || hi > 1e12 {
-            return Err(slq_err("Student-t quantile bracketing failed"));
-        }
-    }
-    for _ in 0..80 {
-        let mid = 0.5 * (lo + hi);
-        if student_t_two_sided_tail(df_f, mid) > alpha {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-        if hi - lo <= 1e-13 * (1.0 + hi) {
-            break;
-        }
-    }
-    let q = 0.5 * (lo + hi);
+    let q = -rgsafemath_core::student_t_quantile_certified(0.5 * alpha, df as f64);
     if !(q > 0.0 && q.is_finite()) {
         return Err(slq_err("Student-t quantile was not finite"));
     }
@@ -3428,7 +3320,8 @@ mod tests {
                 rel < 1e-8,
                 "df={df} alpha={alpha}: got {got:.12} expected {expected:.12} rel={rel:.3e}"
             );
-            let tail_err = (student_t_two_sided_tail(df as f64, got) - alpha).abs();
+            let tail = 2.0 * rgsafemath_core::student_t_sf_certified(got, df as f64);
+            let tail_err = (tail - alpha).abs();
             assert!(
                 tail_err <= 1e-11 * alpha,
                 "df={df} alpha={alpha}: tail residual {tail_err:.3e}"
@@ -3438,6 +3331,48 @@ mod tests {
         assert!(student_t_quantile(5, 0.0).is_err());
         assert!(student_t_quantile(5, 1.0).is_err());
         assert!(student_t_quantile(5, f64::NAN).is_err());
+    }
+
+    #[test]
+    fn student_t_quantile_matches_50_digit_references() {
+        // Binary64 values of the two-sided critical value. Each one is
+        // `float(t)` from mpmath 1.4.1 at `mp.dps = 80`: invert
+        // `betainc(df/2, 1/2, 0, x, regularized=True) = alpha` by bisection
+        // and set `t = sqrt(df * (1/x - 1))`.
+        let cases: &[(usize, f64, f64)] = &[
+            (1, 0.5, 1.0),
+            (1, 0.05, 12.706204736174705),
+            (1, 1e-3, 636.6192487687197),
+            (1, 1e-8, 63661977.23675813),
+            (2, 0.5, 0.816496580927726),
+            (2, 0.05, 4.302652729749464),
+            (2, 1e-3, 31.59905457644362),
+            (2, 1e-8, 9999.999925),
+            (3, 0.5, 0.7648923284043453),
+            (3, 0.05, 3.1824463052837095),
+            (3, 1e-3, 12.923978636687483),
+            (3, 1e-8, 604.1648958186105),
+            (5, 0.5, 0.7266868438004227),
+            (5, 0.05, 2.5705818356363155),
+            (5, 1e-3, 6.86882662588111),
+            (5, 1e-8, 71.69350276982087),
+            (30, 0.5, 0.6827556933212926),
+            (30, 0.05, 2.042272456301238),
+            (30, 1e-3, 3.645958635042022),
+            (30, 1e-8, 7.820264654681272),
+            (1000, 0.5, 0.6747351646070094),
+            (1000, 0.05, 1.9623390808264085),
+            (1000, 1e-3, 3.300282648423913),
+            (1000, 1e-8, 5.779568004003751),
+        ];
+        for &(df, alpha, expected) in cases {
+            let got = student_t_quantile(df, alpha).expect("quantile");
+            let rel = (got - expected).abs() / expected;
+            assert!(
+                rel <= 1e-14,
+                "df={df} alpha={alpha}: got {got:.16} expected {expected:.16} rel={rel:.3e}"
+            );
+        }
     }
 
     #[test]
