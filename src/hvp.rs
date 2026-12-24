@@ -785,6 +785,11 @@ where
             x,
             v,
         )?;
+        // The probe gradient is an oracle answer. A non-finite one is not
+        // a curvature the trust step can use.
+        if hv.iter().any(|value| !value.is_finite()) {
+            return Err(crate::step::non_finite());
+        }
         self.hvps.fetch_add(1, Ordering::Relaxed);
         Ok(hv)
     }
@@ -989,6 +994,11 @@ where
         return Ok(refuse());
     }
     let (ft, gt) = obj.step_value_and_gradient(trial.view())?;
+    // One trial inside the step. A non-finite answer is not a refused
+    // ratio, so the radius the caller stores stays where it was.
+    if !crate::step::finite(ft, gt.view()) {
+        return Err(crate::step::non_finite());
+    }
     let rho = if ft.is_finite() {
         reduction_ratio(value - ft, pred)
     } else {

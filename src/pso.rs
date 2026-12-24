@@ -17,6 +17,7 @@ pub(crate) const RNG_SEED: u64 = 1;
 const STAGNANT_LIMIT: usize = 50;
 const AVG_VEL_TOL: f64 = 1e-8;
 
+#[derive(Clone)]
 pub(crate) struct Particle {
     pub(crate) position: Array1<f64>,
     pub(crate) velocity: Array1<f64>,

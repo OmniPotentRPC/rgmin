@@ -215,6 +215,61 @@ where
     Trial::Accepted(trial, ft, gt)
 }
 
+/// Whether a trial nearer to `pos` has a finite answer, after the one of
+/// [`single_trial`] had none.
+///
+/// The step that trial took is halved, so every point asked about is
+/// inside the cap and the box and on the set. The search ends at a step
+/// that does not change `pos`, the shortest these coordinates can name.
+pub(crate) fn shorter_trial_answers<O>(
+    obj: &O,
+    pos: &Array1<f64>,
+    dir: &Array1<f64>,
+    control: &Control,
+    atom_maxmove: Option<f64>,
+    manifold: &ManifoldKind,
+) -> bool
+where
+    O: DifferentiableObjective<f64> + ?Sized,
+{
+    let trial = |step: &Array1<f64>, prepared: bool| {
+        trial_point(
+            obj,
+            pos,
+            step,
+            1.0,
+            control,
+            atom_maxmove,
+            manifold,
+            prepared,
+        )
+    };
+    let taken = if manifold.is_flat() {
+        trial(dir, false).map(|point| point - pos)
+    } else {
+        let tangent = manifold.project(pos, dir);
+        let cap = control.maxmove_cap();
+        retract_within_cap(obj, pos, &tangent, atom_maxmove, cap, manifold).map(|(_, step)| step)
+    };
+    // Halving ends only on a finite step.
+    let Some(mut step) = taken.filter(|step| step.iter().all(|v| v.is_finite())) else {
+        return false;
+    };
+    loop {
+        step *= 0.5;
+        if pos + &step == *pos {
+            return false;
+        }
+        // The step is tangent, as the trial that took it left it.
+        if let Some(point) = trial(&step, true) {
+            let (f, g) = obj.value_and_gradient(point.view());
+            if finite(f, g.view()) {
+                return true;
+            }
+        }
+    }
+}
+
 /// The policy a session applies to each trial step, with the energy
 /// history that the nonmonotone test reads and every accepted step extends.
 pub(crate) struct Acceptance<'a> {
@@ -226,6 +281,9 @@ pub(crate) struct Acceptance<'a> {
 }
 
 /// Apply `dir` under `accept`. Each trial is one `value_and_gradient`.
+///
+/// The last flag is true when every evaluated trial was not finite.
+/// The returned point is then the start.
 pub(crate) fn accept_step<O>(
     obj: &O,
     pos: &Array1<f64>,
@@ -233,7 +291,7 @@ pub(crate) fn accept_step<O>(
     grad: &Array1<f64>,
     dir: &Array1<f64>,
     acceptance: Acceptance<'_>,
-) -> (Array1<f64>, f64, Array1<f64>, bool)
+) -> (Array1<f64>, f64, Array1<f64>, bool, bool)
 where
     O: DifferentiableObjective<f64> + ?Sized,
 {
@@ -244,7 +302,7 @@ where
         atom_maxmove,
         manifold,
     } = acceptance;
-    let (point, f, g, moved, _) = accept_step_with_fallback(
+    let (point, f, g, moved, _, non_finite) = accept_step_with_fallback(
         obj,
         pos,
         value,
@@ -258,7 +316,7 @@ where
         true,
         false,
     );
-    (point, f, g, moved)
+    (point, f, g, moved, non_finite)
 }
 
 /// Accept a direction with an optional steepest-descent fallback.
@@ -271,7 +329,9 @@ where
 ///
 /// The returned fallback flag is true only when the accepted point is
 /// the steepest fallback of length [`FALLBACK_STEP`], not a trial along
-/// `dir`.
+/// `dir`. The last flag is true when every evaluated trial was not
+/// finite. A finite trial that fails the decrease test leaves it false:
+/// the caller stays put without treating that as a missing value.
 pub(crate) fn accept_step_with_fallback<O>(
     obj: &O,
     pos: &Array1<f64>,
@@ -285,7 +345,7 @@ pub(crate) fn accept_step_with_fallback<O>(
     manifold: &ManifoldKind,
     allow_gradient_fallback: bool,
     prepared: bool,
-) -> (Array1<f64>, f64, Array1<f64>, bool, bool)
+) -> (Array1<f64>, f64, Array1<f64>, bool, bool, bool)
 where
     O: DifferentiableObjective<f64> + ?Sized,
 {
@@ -301,10 +361,11 @@ where
                 manifold,
                 prepared,
             ) {
-                Trial::Accepted(trial, ft, gt) => (trial, ft, gt, true, false),
-                Trial::OffManifold | Trial::NonFinite => {
-                    (pos.clone(), value, grad.clone(), false, false)
-                }
+                Trial::Accepted(trial, ft, gt) => (trial, ft, gt, true, false, false),
+                // Off the set, nothing was evaluated. A non-finite answer
+                // was evaluated and is the only trial this policy takes.
+                Trial::OffManifold => (pos.clone(), value, grad.clone(), false, false, false),
+                Trial::NonFinite => (pos.clone(), value, grad.clone(), false, false, true),
             }
         }
         Accept::Energy | Accept::Nonmonotone => {
@@ -318,6 +379,8 @@ where
             // widens that to a slack relative to the reference energy.
             let rise = ENERGY_RISE.max(control.ftol_slack(ref_e));
             let mut alpha = 1.0;
+            let mut saw_finite = false;
+            let mut saw_non_finite = false;
             for _ in 0..HALVINGS {
                 if let Some(trial) = trial_point(
                     obj,
@@ -332,15 +395,28 @@ where
                     let (ft, gt) = obj.value_and_gradient(trial.view());
                     if finite(ft, gt.view()) && ft - ref_e <= rise {
                         push_energy(e_hist, ft);
-                        return (trial, ft, gt, true, false);
+                        return (trial, ft, gt, true, false, false);
+                    }
+                    if finite(ft, gt.view()) {
+                        saw_finite = true;
+                    } else {
+                        saw_non_finite = true;
                     }
                 }
                 alpha *= 0.5;
             }
             // A gradient fallback need not satisfy a constrained model's
             // trust radius or linear equalities.
+            let every_trial_missing = saw_non_finite && !saw_finite;
             if !allow_gradient_fallback {
-                return (pos.clone(), value, grad.clone(), false, false);
+                return (
+                    pos.clone(),
+                    value,
+                    grad.clone(),
+                    false,
+                    false,
+                    every_trial_missing,
+                );
             }
             // The fallback faces the same test it exists to satisfy. It
             // was returned as moved unconditionally, so after refusing ten
@@ -359,14 +435,29 @@ where
                 manifold,
                 false,
             ) else {
-                return (pos.clone(), value, grad.clone(), false, false);
+                return (
+                    pos.clone(),
+                    value,
+                    grad.clone(),
+                    false,
+                    false,
+                    every_trial_missing,
+                );
             };
             let (ft, gt) = obj.value_and_gradient(trial.view());
             if finite(ft, gt.view()) && ft - ref_e <= rise {
                 push_energy(e_hist, ft);
-                return (trial, ft, gt, true, true);
+                return (trial, ft, gt, true, true, false);
             }
-            (pos.clone(), value, grad.clone(), false, false)
+            let fallback_finite = finite(ft, gt.view());
+            (
+                pos.clone(),
+                value,
+                grad.clone(),
+                false,
+                false,
+                saw_non_finite && !saw_finite && !fallback_finite,
+            )
         }
     }
 }
@@ -429,7 +520,7 @@ mod tests {
         let dir = array![1.0];
         let g = array![2.0];
         let mut hist = VecDeque::new();
-        let (x, f, _, moved) = accept_step(
+        let (x, f, _, moved, non_finite) = accept_step(
             &obj,
             &pos,
             1.0,
@@ -444,6 +535,7 @@ mod tests {
             },
         );
         assert!(moved);
+        assert!(!non_finite);
         assert!((x[0] - 2.0).abs() < 1e-15);
         assert!((f - 4.0).abs() < 1e-15);
         assert_eq!(obj.evals.load(Ordering::Relaxed), 1);
@@ -484,7 +576,7 @@ mod tests {
         let dir = array![1.0];
         let g = array![2.0];
         let mut hist = VecDeque::new();
-        let (x, f, _, moved) = accept_step(
+        let (x, f, _, moved, non_finite) = accept_step(
             &NanQuad,
             &pos,
             1.0,
@@ -499,6 +591,7 @@ mod tests {
             },
         );
         assert!(!moved);
+        assert!(non_finite);
         assert!((x[0] - 1.0).abs() < 1e-15);
         assert!((f - 1.0).abs() < 1e-15);
     }
@@ -543,7 +636,7 @@ mod tests {
         let mut hist = VecDeque::new();
         let mut c = ctrl();
         c.ftol_rel = Some(2.0);
-        let (x, f, _, moved) = accept_step(
+        let (x, f, _, moved, non_finite) = accept_step(
             &obj,
             &pos,
             1.0,
@@ -558,6 +651,7 @@ mod tests {
             },
         );
         assert!(moved);
+        assert!(!non_finite);
         assert!((x[0] - 2.0).abs() < 1e-15);
         assert!((f - 4.0).abs() < 1e-15);
         assert_eq!(obj.evals.load(Ordering::Relaxed), 1);
@@ -567,7 +661,7 @@ mod tests {
             evals: AtomicUsize::new(0),
         };
         c.ftol_rel = Some(1.0);
-        let (x, _, _, moved) = accept_step(
+        let (x, _, _, moved, _) = accept_step(
             &obj,
             &pos,
             1.0,
@@ -679,7 +773,7 @@ mod tests {
             .is_none()
         );
         let mut hist = VecDeque::new();
-        let (x, _, _, moved) = accept_step(
+        let (x, _, _, moved, _) = accept_step(
             &obj,
             &pos,
             1.0,
