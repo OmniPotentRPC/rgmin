@@ -14,9 +14,12 @@
 //! The fit and the pole search run on samples mapped to `[-1, 1]` and
 //! values divided by a power of two at the peak `|f|`. The weights, the
 //! support and the stopping test are therefore the same for `f(x)` and
-//! `β f(α x + γ)`, and nothing is squared at the caller's scale.
+//! `β f(α x + γ)`, and nothing is squared at the caller's scale. Square
+//! roots of sums and the starting points of the pole search come from the
+//! `libm` crate, so every host returns the same bits.
 
 use crate::error::{Error, Result};
+use crate::portable::{cos, hypot, sin};
 
 /// Stopping rule and cleanup for [`aaa`].
 ///
@@ -398,7 +401,7 @@ fn nearest_node(at: C, nodes: &[f64]) -> usize {
     let mut best = 0usize;
     let mut best_gap = f64::INFINITY;
     for (position, &node) in nodes.iter().enumerate() {
-        let gap = (at.re - node).hypot(at.im);
+        let gap = hypot(at.re - node, at.im);
         if gap < best_gap {
             best_gap = gap;
             best = position;
@@ -561,8 +564,8 @@ fn smallest_right_singular(matrix: &[f64], rows: usize, cols: usize) -> Result<V
                     continue;
                 }
                 let zeta = (bb - aa) / (2.0 * cc);
-                let t = zeta.signum() / (zeta.abs() + zeta.hypot(1.0));
-                let cosine = 1.0 / t.hypot(1.0);
+                let t = zeta.signum() / (zeta.abs() + hypot(zeta, 1.0));
+                let cosine = 1.0 / hypot(t, 1.0);
                 let sine = cosine * t;
                 if !(cosine.is_finite() && sine.is_finite()) {
                     return Err(Error::Aaa {
@@ -711,13 +714,13 @@ struct UnitPole {
 fn is_doublet(pole: &UnitPole, nodes: &[f64], peak: f64, cleanup_tol: f64) -> bool {
     let on_support = nodes
         .iter()
-        .any(|&node| (pole.at.re - node).hypot(pole.at.im) <= f64::EPSILON * node.abs().max(1.0));
+        .any(|&node| hypot(pole.at.re - node, pole.at.im) <= f64::EPSILON * node.abs().max(1.0));
     on_support || pole.residue.abs() < cleanup_tol * peak
 }
 
 /// Distance from `[-1, 1]`.
 fn interval_distance(at: C) -> f64 {
-    (at.re.abs() - 1.0).max(0.0).hypot(at.im)
+    hypot((at.re.abs() - 1.0).max(0.0), at.im)
 }
 
 /// Zeros of `d(t) = Σ w_j/(t - t_j)` with residues `n/d'`, by Aberth's
@@ -745,7 +748,7 @@ fn unit_poles(nodes: &[f64], scaled: &[f64], weights: &[f64]) -> Result<Vec<Unit
     let mut roots: Vec<C> = (0..degree)
         .map(|k| {
             let angle = std::f64::consts::TAU * (k as f64 + 0.25) / degree as f64;
-            C::new(angle.cos(), angle.sin())
+            C::new(cos(angle), sin(angle))
         })
         .collect();
     let mut done = vec![false; degree];
@@ -919,7 +922,7 @@ pub fn chebyshev_pade_poles(
     for root in roots {
         let (residue_re, residue_im) =
             pade_residue(&coef, numerator_degree, linear, quadratic, root);
-        let residue = residue_re.hypot(residue_im);
+        let residue = hypot(residue_re, residue_im);
         let scale = sample_scale(values)?;
         poles.push(Pole {
             re: root.re,
@@ -948,7 +951,7 @@ impl C {
     }
 
     fn abs(self) -> f64 {
-        self.re.hypot(self.im)
+        hypot(self.re, self.im)
     }
 }
 
