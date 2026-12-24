@@ -2,6 +2,8 @@
 //! connected components of the constraint graph, so these matrices are
 //! as small as the molecules they come from.
 
+use rgsafemath_core::{SpdFactor, StorageOrder};
+
 use super::U;
 
 /// Extreme eigenvalues of the symmetric row-major `n x n` matrix `a` by
@@ -76,36 +78,10 @@ fn rotate(a: &mut [f64], n: usize, p: usize, q: usize) {
     }
 }
 
-/// Lower Cholesky factor of the symmetric positive definite row-major
-/// `a`, or `None` at a non-positive pivot.
-pub(super) fn cholesky(a: &[f64], n: usize) -> Option<Vec<f64>> {
-    let mut l = vec![0.0; n * n];
-    for j in 0..n {
-        let s = crate::vecops::dot_slice(&l[j * n..j * n + j], &l[j * n..j * n + j]);
-        let pivot = a[j * n + j] - s;
-        if pivot.is_nan() || pivot <= 0.0 {
-            return None;
-        }
-        let d = pivot.sqrt();
-        l[j * n + j] = d;
-        for i in j + 1..n {
-            let s = crate::vecops::dot_slice(&l[i * n..i * n + j], &l[j * n..j * n + j]);
-            l[i * n + j] = (a[i * n + j] - s) / d;
-        }
-    }
-    Some(l)
-}
-
-/// Solve `L L^T x = b` in place.
-pub(super) fn cholesky_solve(l: &[f64], n: usize, b: &mut [f64]) {
-    for i in 0..n {
-        let s = crate::vecops::dot_slice(&l[i * n..i * n + i], &b[..i]);
-        b[i] = (b[i] - s) / l[i * n + i];
-    }
-    for i in (0..n).rev() {
-        let s = crate::vecops::dot_iter((i + 1..n).map(|k| (l[k * n + i], b[k])));
-        b[i] = (b[i] - s) / l[i * n + i];
-    }
+/// Factor of the symmetric positive definite row-major `a`, or `None`
+/// when a pivot is not finite and positive.
+pub(super) fn factor_coupling(a: &[f64], n: usize) -> Option<SpdFactor> {
+    SpdFactor::factor(a.to_vec(), n, StorageOrder::RowMajor).ok()
 }
 
 /// Gaussian elimination with partial pivoting on the row-major `a`.
@@ -153,12 +129,12 @@ mod tests {
     #[test]
     fn cholesky_solves_and_refuses_indefinite() {
         let a = [4.0, 2.0, 2.0, 3.0];
-        let l = cholesky(&a, 2).unwrap();
+        let l = factor_coupling(&a, 2).unwrap();
         let mut b = [2.0, 1.0];
-        cholesky_solve(&l, 2, &mut b);
+        l.solve(&mut b, 1, StorageOrder::RowMajor).unwrap();
         assert!((4.0 * b[0] + 2.0 * b[1] - 2.0).abs() <= 8.0 * U);
         assert!((2.0 * b[0] + 3.0 * b[1] - 1.0).abs() <= 8.0 * U);
-        assert!(cholesky(&[1.0, 2.0, 2.0, 1.0], 2).is_none());
+        assert!(factor_coupling(&[1.0, 2.0, 2.0, 1.0], 2).is_none());
     }
 
     #[test]

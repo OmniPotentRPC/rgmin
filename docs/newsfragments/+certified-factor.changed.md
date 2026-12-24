@@ -1,0 +1,1 @@
+GPMin, the Laplace bridge, the holonomic projector and the descriptor metric take their Cholesky factor from rgsafemath-core 0.12. GPMin adds no jitter, the Laplace bridge keeps its jitter ladder, and the multivariate Student density takes its log-gamma from the same library. A Laplace bridge whose inverse Hessian overflows returns `SingularHessian`.

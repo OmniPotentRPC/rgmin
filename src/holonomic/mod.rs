@@ -31,6 +31,7 @@ mod settle;
 mod shake;
 
 use ndarray::{Array1, ArrayView1};
+use rgsafemath_core::{SpdFactor, StorageOrder};
 
 use crate::error::{Error, Result};
 
@@ -530,12 +531,12 @@ fn triangle(pairs: &[(usize, usize)], members: &[usize]) -> Option<Triangle> {
 
 /// Per-block analysis at one point: the bonds there, the scaled coupling
 /// `S = D^-1/2 J W J^T D^-1/2` (unit diagonal), its extreme eigenvalues
-/// and Cholesky factor.
+/// and its Cholesky factor.
 struct Plan {
     /// `sqrt(diag(J W J^T))`.
     scale: Vec<f64>,
     s: Vec<f64>,
-    chol: Vec<f64>,
+    chol: SpdFactor,
     lambda_min: f64,
     lambda_max: f64,
     /// Bits one projection solve gains: `log2(1 / (b kappa gamma(6)))`.
@@ -629,7 +630,7 @@ impl<'a> Tangent<'a> {
         // A backward-stable solve with S gains log2(1 / (b kappa gamma(6)))
         // bits; a block where that is under one bit cannot be projected.
         let bits = (lambda_min / (b as f64 * lambda_max * GAMMA6)).log2();
-        let chol = linalg::cholesky(&s, b);
+        let chol = linalg::factor_coupling(&s, b);
         match chol {
             Some(chol) if bits >= 1.0 => Ok(Plan {
                 scale,
@@ -709,13 +710,14 @@ impl<'a> Tangent<'a> {
             let mut correction = Array1::<f64>::zeros(v.len());
             for (block, plan) in set.blocks.iter().zip(&self.plans) {
                 let m = &block.members;
-                let b = m.len();
                 let mut y: Vec<f64> = m
                     .iter()
                     .zip(&plan.scale)
                     .map(|(&k, s)| dot3(&bond(u.view(), set.pairs[k]), &self.bonds[k]) / s)
                     .collect();
-                linalg::cholesky_solve(&plan.chol, b, &mut y);
+                if plan.chol.solve(&mut y, 1, StorageOrder::RowMajor).is_err() {
+                    return Err(ConstraintError::NonFinite.into());
+                }
                 for ((&k, s), y) in m.iter().zip(&plan.scale).zip(&y) {
                     let mu = y / s;
                     lambda[k] += mu;

@@ -34,7 +34,7 @@ At a constrained minimum ``g = J^T lambda``, with ``lambda`` the vector of Lagra
 The projector and the multipliers need one solve with ``J W J^T`` per block of coupled constraints, a connected part of the constraint graph.
 For one block the solve uses the scaled coupling ``S = D^{-1/2} J W J^T D^{-1/2}`` with ``D = diag(J W J^T)``, which has a unit diagonal.
 Its extreme eigenvalues come from cyclic Jacobi rotations, largest entry first, to ``U ||S||_F``, with ``U`` the unit roundoff.
-A backward-stable Cholesky solve with ``S`` gains ``log2(1 / (b kappa gamma(6)))`` bits per pass, with ``b`` the block size, ``kappa = lambda_max / lambda_min`` and ``gamma(n) = n U / (1 - n U)`` (Higham 2002, Lemma 3.1).
+The block is factored with ``SpdFactor`` and solved with ``SpdFactor::solve``. A backward-stable solve with ``S`` gains ``log2(1 / (b kappa gamma(6)))`` bits per pass, with ``b`` the block size, ``kappa = lambda_max / lambda_min`` and ``gamma(n) = n U / (1 - n U)`` (Higham 2002, Lemma 3.1).
 A block where that is under one bit is ``ConstraintError::Dependent``.
 The projection repeats the solve until every ``|J_k u|`` is within ``gamma(6)`` of the magnitudes it was formed from, a budget of the bits to gain over the bits per pass.
 
