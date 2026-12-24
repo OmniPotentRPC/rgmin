@@ -55,7 +55,7 @@ use rgdesc_core::{
     CellSpec, Descriptor, GramPrecision, NormalCurvatureReport, PullbackMetric,
     RicciCurvatureReport, ScalarCurvatureReport, SectionalCurvatureReport, SystemView,
 };
-use rgsafemath_core::{Sum2, unit_roundoff};
+use rgsafemath_core::{SpdFactor, StorageOrder, Sum2, unit_roundoff};
 
 use crate::manifold::Manifold;
 use crate::rigid::project_out_rot_trans;
@@ -226,31 +226,14 @@ fn basis_cols_to_array2(n_dof: usize, cols: &[Vec<f64>]) -> Array2<f64> {
     z_mat
 }
 
-/// Dense lower-triangular Cholesky factorization \(L L^\top = A\) with 106-bit
-/// compensated dot products. Returns `None` if `A` is not numerically SPD.
-pub(crate) fn cholesky_lower(a: &Array2<f64>) -> Option<Array2<f64>> {
-    let k = a.nrows();
-    if k != a.ncols() {
+/// Cholesky factor of a row-major Gram matrix of order `k`. `None` when the
+/// slice length is not `k * k` or a pivot is not finite and positive. The
+/// factor reads the lower triangle only.
+pub(crate) fn factor_metric(entries: &[f64], k: usize) -> Option<SpdFactor> {
+    if k.checked_mul(k) != Some(entries.len()) {
         return None;
     }
-    let mut l = Array2::<f64>::zeros((k, k));
-    for i in 0..k {
-        for j in 0..=i {
-            let row_i = &l.as_slice()?[i * k..i * k + j];
-            let row_j = &l.as_slice()?[j * k..j * k + j];
-            let sum = if j == 0 { 0.0 } else { dot2(row_i, row_j) };
-            if i == j {
-                let d = a[(i, i)] - sum;
-                if !(d.is_finite() && d > 0.0) {
-                    return None;
-                }
-                l[(i, i)] = d.sqrt();
-            } else {
-                l[(i, j)] = (a[(i, j)] - sum) / l[(j, j)];
-            }
-        }
-    }
-    Some(l)
+    SpdFactor::factor(entries.to_vec(), k, StorageOrder::RowMajor).ok()
 }
 
 /// Assembled horizontal unit-trace pullback metric \(\widehat{G}(x)\) used by
@@ -383,26 +366,12 @@ fn polar_orthogonal(m: &Array2<f64>) -> Option<Array2<f64>> {
     (err2.is_finite() && err2.sqrt() <= sqrt_eps()).then_some(q)
 }
 
-/// Solve \(L^\top u = b\) for lower-triangular \(L\).
-fn solve_upper_transpose(l: &Array2<f64>, b: &Array1<f64>) -> Array1<f64> {
-    let k = l.nrows();
-    let mut u = Array1::<f64>::zeros(k);
-    for i in (0..k).rev() {
-        let mut s = crate::vecops::Acc::from_value(b[i]);
-        for j in (i + 1)..k {
-            s.sub_prod(l[(j, i)], u[j]);
-        }
-        u[i] = s.value() / l[(i, i)];
-    }
-    u
-}
-
 struct CachedDescriptorMetric {
     x_bits: Vec<u64>,
     coords: Vec<[f64; 3]>,
     metric: Arc<PullbackMetric>,
     z_mat: Array2<f64>,
-    chol_l: Option<Array2<f64>>,
+    chol_l: Option<SpdFactor>,
 }
 
 type MetricCacheSlot = Option<Arc<CachedDescriptorMetric>>;
@@ -749,13 +718,7 @@ impl DescriptorManifold {
         );
         let z_mat = basis_cols_to_array2(n_dof, metric.z_basis());
         let k = metric.free_dim();
-        let chol_l = if k == 0 {
-            Some(Array2::zeros((0, 0)))
-        } else {
-            Array2::from_shape_vec((k, k), metric.gram_lambda().to_vec())
-                .ok()
-                .and_then(|g| cholesky_lower(&g))
-        };
+        let chol_l = factor_metric(if k == 0 { &[] } else { metric.gram_lambda() }, k);
 
         let entry = Arc::new(CachedDescriptorMetric {
             x_bits,
@@ -1157,13 +1120,22 @@ impl Manifold for DescriptorManifold {
         };
         if let (Some(l_from), Some(l_to)) = (&m_from.chol_l, &m_to.chol_l) {
             let v_from = m_from.z_mat.t().dot2(v);
-            let w = l_from.t().dot2(&v_from);
-            let rhs = q.dot2(&w);
-            let u_to = solve_upper_transpose(l_to, &rhs);
-            if u_to.iter().all(|c| c.is_finite()) {
-                let mut out = m_to.z_mat.dot2(&u_to);
-                self.zero_frozen(&mut out);
-                return out;
+            // `L_x^T v` takes the triangle at the start, `L_y^T u = rhs` is the
+            // backward substitution of the factor at the arrival point.
+            if let Ok(l_from_mat) =
+                Array2::from_shape_vec((k, k), l_from.lower(StorageOrder::RowMajor))
+            {
+                let w = l_from_mat.t().dot2(&v_from);
+                let rhs = q.dot2(&w);
+                let mut u_to = rhs.to_vec();
+                if l_to.backward(&mut u_to, 1, StorageOrder::RowMajor).is_ok()
+                    && u_to.iter().all(|c| c.is_finite())
+                {
+                    let u_arr = Array1::from_vec(u_to);
+                    let mut out = m_to.z_mat.dot2(&u_arr);
+                    self.zero_frozen(&mut out);
+                    return out;
+                }
             }
         }
         // Ruiz-equilibrated exact isometric fallback via G-orthonormal frames.
