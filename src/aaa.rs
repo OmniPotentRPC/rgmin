@@ -11,6 +11,11 @@
 //! step removes the support point nearest each one and solves for the
 //! weights again.
 //!
+//! The pole search ends where the rounding of the denominator's own sum
+//! decides its value. Bini, "Numerical computation of polynomial zeros by
+//! means of Aberth's method", Numer. Algorithms 13(2) (1996) 179–200,
+//! <https://doi.org/10.1007/BF02207694>, stops on such a bound as well.
+//!
 //! The fit and the pole search run on samples mapped to `[-1, 1]` and
 //! values divided by a power of two at the peak `|f|`. The weights, the
 //! support and the stopping test are therefore the same for `f(x)` and
@@ -751,6 +756,10 @@ fn unit_poles(nodes: &[f64], scaled: &[f64], weights: &[f64]) -> Result<Vec<Unit
             C::new(cos(angle), sin(angle))
         })
         .collect();
+    // Bound of the rounding in the computed `d`, relative to the sum of
+    // its terms' sizes: 7/2 EPSILON for each term and (m - 1)/2 for the sum.
+    let rounding = 0.5 * (m as f64 + 6.0) * f64::EPSILON;
+    let mut last = vec![f64::INFINITY; degree];
     let mut done = vec![false; degree];
     let mut at_infinity = vec![false; degree];
     // Aberth converges cubically from these starts; the budget is a
@@ -774,10 +783,16 @@ fn unit_poles(nodes: &[f64], scaled: &[f64], weights: &[f64]) -> Result<Vec<Unit
                 roots[k] = z + C::new(0.0, f64::EPSILON * spacing);
                 continue;
             };
-            if parts.den.abs() <= f64::EPSILON * parts.magnitude {
+            // Below the bound the size of `d` says nothing more about the
+            // zero, and the iteration can step to and fro between two
+            // neighbouring numbers. The root is settled there as soon as
+            // `|d|` stops falling.
+            let level = parts.den.abs() / parts.magnitude;
+            if level <= f64::EPSILON || (level <= rounding && level >= last[k]) {
                 done[k] = true;
                 continue;
             }
+            last[k] = level;
             let log_derivative = parts.der / parts.den + parts.node_sum;
             if log_derivative.abs() == 0.0 {
                 continue;
@@ -1491,6 +1506,44 @@ mod tests {
         let poles = fit.poles_near_interval().expect("poles");
         assert_eq!(real_poles_inside(&poles), 0);
         assert!(poles.iter().all(|pole| !pole.doublet));
+    }
+
+    /// Three support points leave a quadratic for the poles. At one pole of
+    /// each of these supports the computed denominator stays above one
+    /// rounding of its terms.
+    #[test]
+    fn a_pole_is_found_where_the_denominator_is_all_rounding() {
+        let supports = [
+            ([0.875, 0.125, 1.0], [0.9, 0.7, -0.8]),
+            ([0.875, -0.25, -0.625], [-0.3, 0.2, -0.9]),
+            ([-0.5, 0.5, -0.375], [-0.7, -0.3, 0.8]),
+            ([0.75, -0.5, -1.0], [0.8, -0.1, 0.6]),
+        ];
+        for (nodes, weights) in supports {
+            let poles = unit_poles(&nodes, &[1.0, 2.0, 3.0], &weights).expect("poles");
+            assert_eq!(poles.len(), 2, "{nodes:?}");
+            // The zeros of `lead z² - 2 half z + last`.
+            let [a, b, c] = nodes;
+            let [u, v, w] = weights;
+            let lead = u + v + w;
+            let half = 0.5 * (u * (b + c) + v * (a + c) + w * (a + b));
+            let last = u * b * c + v * a * c + w * a * b;
+            let square = half * half - lead * last;
+            let zeros = if square > 0.0 {
+                let root = square.sqrt();
+                [((half - root) / lead, 0.0), ((half + root) / lead, 0.0)]
+            } else {
+                let root = (-square).sqrt() / lead.abs();
+                [(half / lead, -root), (half / lead, root)]
+            };
+            for (re, im) in zeros {
+                let nearest = poles
+                    .iter()
+                    .map(|pole| hypot(pole.at.re - re, pole.at.im - im))
+                    .fold(f64::INFINITY, f64::min);
+                assert!(nearest <= 1.0e-13, "{nodes:?}: {re} {im}: {nearest}");
+            }
+        }
     }
 
     #[test]

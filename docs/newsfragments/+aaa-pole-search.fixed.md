@@ -1,0 +1,1 @@
+`rgmin::aaa` and `Barycentric::poles` no longer refuse valid samples with "the pole iteration did not converge". The pole search asked for a smaller denominator than its own rounding allows, which failed in about one of a thousand searches; it now settles a pole within the rounding of that sum.
