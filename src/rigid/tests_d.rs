@@ -469,3 +469,47 @@
         pos[5] = f64::from_bits(0.5_f64.to_bits() + 64);
         assert_eq!(rank_at(&pos), 5);
     }
+
+    /// One pinned atom of a large cluster has a small share of every column,
+    /// so the block it leaves is small as well.
+    #[test]
+    fn the_block_of_pinned_coordinates_is_diagonal_at_any_scale() {
+        let bound = rgsafemath_core::gamma(192);
+        for scale in [1e-20, 1.0, 1e10] {
+            for n in 2..=6 {
+                let mut a = [[0.0; 6]; 6];
+                for row in 0..n {
+                    for col in 0..n {
+                        a[row][col] = scale / (row + col + 1) as f64;
+                    }
+                }
+                let (values, vectors) = jacobi6(a, n);
+                for p in 0..n {
+                    for q in 0..n {
+                        let image: f64 = (0..n).map(|k| a[p][k] * vectors[k][q]).sum();
+                        let off = image - values[q] * vectors[p][q];
+                        assert!(off.abs() <= bound * scale, "{scale:e}, {n}: {off:e}");
+                        let dot: f64 = (0..n).map(|k| vectors[k][p] * vectors[k][q]).sum();
+                        let unit = if p == q { 1.0 } else { 0.0 };
+                        assert!((dot - unit).abs() <= bound, "{scale:e}, {n}: {dot:e}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_coordinate_that_is_not_finite_reaches_the_whole_projection() {
+        let mut ws = RigidWorkspace::new();
+        for bad in [f64::NAN, f64::INFINITY] {
+            let mut pos = CLUSTER;
+            pos[7] = bad;
+            for pins in 0..3 {
+                let mut frozen = [0u8; 12];
+                frozen[..3 * pins].fill(1);
+                let req = request(&pos, Metric::Plain, Some(&frozen));
+                let out = projected(&mut ws, &[1.0; 12], &req);
+                assert!(out.iter().all(|x| x.is_nan()), "{bad}, {pins} pinned: {out:?}");
+            }
+        }
+    }
