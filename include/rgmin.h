@@ -923,7 +923,9 @@ size_t rgmin_solver_evals(const rgmin_solver_t *solver);
  *  Ordinary starts use 0.1 I and a five-value nonmonotone window.
  *  An installed exponential preconditioner replaces that scalar seed,
  *  including the steepest fallbacks. Newton and dogleg scale a saddle
- *  kick to this length. Non-positive or non-finite clears it. */
+ *  kick to this length. Non-positive or non-finite clears it. A cleared
+ *  cap is no cap, including the default eOn length. A session that never
+ *  sets one keeps that default. */
 void rgmin_solver_set_atom_maxmove(rgmin_solver_t *solver, double maxmove);
 /** Capped Cartesian L-BFGS takes the geometry step: eOn's L-BFGS with a
  *  finite-difference or sy/yy initial curvature, resets on negative
@@ -1280,6 +1282,11 @@ void rgmin_solver_clear_level_set(rgmin_solver_t *solver);
  * The objective cannot resolve the progress those steps make, so a
  * caller's loop ends there. A positive \c maxiter never reports it.
  * The \c _fg variant behaves the same.
+ * FIRE, FIRE 2.0 and quick-min return \c RGMIN_INTERNAL_ERROR when the
+ * trial leaves the wide box an unbounded objective uses.
+ * \ref rgmin_last_error says the step crosses the coordinate box, and
+ * \a x stays at the last accepted point. A tighter objective box still
+ * clips, and a coordinate box set on the session still clips.
  */
 rgmin_status_t rgmin_solver_step(rgmin_solver_t *solver, rgmin_eval_fn eval,
                              rgmin_grad_fn grad, void *user,

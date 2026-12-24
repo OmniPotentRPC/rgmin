@@ -243,7 +243,7 @@ What is left is the residue ~r_j = |H v_j - h_j v_j|~.
 A symmetric matrix has an eigenvalue within ~r_j~ of ~h_j~, so the residue is the error bar of the curvature.
 It is large when the moves do not resolve a mode, and when noise changes the gradient across the move.
 The step takes ~sqrt(h_j^2 + r_j^2)~ for the curvature: it is the Newton step where the measurement is good, short where it is not, and downhill where the surface curves down.
-Outside the measured space the inverse curvature is one number ~alpha~, which grows by 5 per cent while successive gradients agree and shrinks when they do not.
+Outside the measured space the inverse curvature is one number ~alpha~. Schaefer, Ghasemi, Roy and Goedecker multiply it by 1.1 when the cosine of the angle between the gradient and the preconditioned gradient is above 0.2, and by 0.85 otherwise.
 
 ~LbfgsPairs~ drops a pair without positive curvature, and that curvature is then missing from the model.
 Here every move counts, with its error bar.
@@ -257,6 +257,7 @@ p = -H^-1 g + H^-1 n (n . H^-1 g) / (n . H^-1 n),
 #+end_example
 
 and ~H^-1 n~ is the direction that changes the quantity at the lowest energy.
+The length ~Sqnm~ uses is the one in the reference program of that paper, not the factor 1.1 above. While the cosine of two successive gradients, with the constraint direction removed, is above 0.2, the length is multiplied by 1.05, or by 0.99 when the step was capped. Otherwise it is multiplied by 0.85. It stays between ~alpha0~ and ~1000 alpha0~.
 
 On a surface without constraints L-BFGS needs fewer evaluations; @@rst::doc:`../howto/sqnm`@@ gives numbers.
 

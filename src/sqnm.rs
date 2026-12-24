@@ -7,7 +7,10 @@
 //! the space. Schaefer, Ghasemi, Roy and Goedecker, *Stabilized
 //! quasi-Newton optimization of noisy potential energy surfaces*,
 //! J. Chem. Phys. 142, 034112 (2015),
-//! <https://doi.org/10.1063/1.4905665>.
+//! <https://doi.org/10.1063/1.4905665>. That paper multiplies the
+//! unmeasured length by 1.1 when the cosine of the angle between the
+//! gradient and the preconditioned gradient is above 0.2, and by 0.85
+//! otherwise. The length below is not that rule.
 //!
 //! With the stored moves `d_i` at unit length and the gradient changes
 //! `y_i` divided by the same lengths:

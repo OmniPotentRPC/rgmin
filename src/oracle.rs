@@ -3,6 +3,11 @@
 use eindir_core::{Bounds, DifferentiableObjective, Gradient, Objective};
 use ndarray::{Array1, ArrayView1};
 
+/// Lower end of the box [`Oracle::unbounded`] builds.
+pub(crate) const UNBOUNDED_LO: f64 = -1e12;
+/// Upper end of the box [`Oracle::unbounded`] builds.
+pub(crate) const UNBOUNDED_HI: f64 = 1e12;
+
 /// Wraps a fused `(value, gradient)` closure as [`DifferentiableObjective`].
 pub struct Oracle<F>
 where
@@ -18,11 +23,13 @@ where
 {
     /// Wide-box oracle of dimension `dim`.
     pub fn unbounded(dim: usize, f: F) -> Self {
-        const LO: f64 = -1e12;
-        const HI: f64 = 1e12;
         Self {
             f,
-            bounds: Bounds::new(Array1::from_elem(dim, LO), Array1::from_elem(dim, HI), 0.0),
+            bounds: Bounds::new(
+                Array1::from_elem(dim, UNBOUNDED_LO),
+                Array1::from_elem(dim, UNBOUNDED_HI),
+                0.0,
+            ),
         }
     }
 }

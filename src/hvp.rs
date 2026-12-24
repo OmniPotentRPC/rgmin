@@ -572,6 +572,11 @@ pub(crate) struct NewtonCgRequest<'a> {
     pub seed: u64,
     /// Curved kind to step on, or `None` for the flat step `x + p`.
     pub manifold: Option<ManifoldKind>,
+    /// Frozen coordinates. The trust step is zero there, so a negative
+    /// curvature on a frozen coordinate is not a direction this attempt takes.
+    pub frozen: Option<&'a [u8]>,
+    /// Rotation kept on a periodic cell. `None` drops every rotation there.
+    pub rotation_axis: Option<[f64; 3]>,
 }
 
 /// Point, radius, and the products this attempt spent.
@@ -782,6 +787,11 @@ where
             x,
             v,
         )?;
+        // The probe gradient is an oracle answer. A non-finite one is not
+        // a curvature the trust step can use.
+        if hv.iter().any(|value| !value.is_finite()) {
+            return Err(crate::step::non_finite());
+        }
         self.hvps.fetch_add(1, Ordering::Relaxed);
         Ok(hv)
     }
@@ -897,7 +907,19 @@ where
     let rtol = gnorm.sqrt().min(0.5);
     let radius = req.radius;
     let rmax = req.rmax.max(radius);
-    let product = |xv: ArrayView1<f64>, v: ArrayView1<f64>| adapter.product(xv, v);
+    // A frozen coordinate is not in the Krylov space. The product drops
+    // it from the probe and from the answer, which is the matvec of the
+    // Hessian with that row and column removed.
+    let product = |xv: ArrayView1<f64>, v: ArrayView1<f64>| {
+        let Some(mask) = crate::frozen::FrozenMask::new(req.frozen, v.len()) else {
+            return adapter.product(xv, v);
+        };
+        let mut restricted = v.to_owned();
+        mask.clear(&mut restricted);
+        let mut hv = adapter.product(xv, restricted.view())?;
+        mask.clear(&mut hv);
+        Ok(hv)
+    };
     let (p_cg, mut pred) = if let Some(pre) = caller_precond {
         steihaug_pcg_with(&product, x.view(), grad, radius, rtol, 2 * n, pre)?
     } else if req.precondition {
@@ -918,7 +940,10 @@ where
     // onto the Euclidean trust sphere before the displacement cap.
     let mut p = p_cg.clone();
     if let Some(rigid) = &req.rigid {
-        project_out_rigid(&mut p, rigid)?;
+        project_out_rigid(&mut p, rigid, req.rotation_axis)?;
+    }
+    if let Some(mask) = crate::frozen::FrozenMask::new(req.frozen, p.len()) {
+        mask.clear(&mut p);
     }
     let pnorm = nrm2(p.view());
     if radius.is_finite() && pnorm > radius * (1.0 + 1e-10) && pnorm > 0.0 {
@@ -942,6 +967,9 @@ where
     };
     let (trial, step) = if let Some(kind) = &req.manifold {
         kind.project_in_place(x, &mut p);
+        if let Some(mask) = crate::frozen::FrozenMask::new(req.frozen, p.len()) {
+            mask.clear(&mut p);
+        }
         match retract_within_bounds(obj.bounds(), x, &p, req.atom_cap, req.euclid_cap, kind) {
             Some(pair) => pair,
             None => return Ok(refuse()),
@@ -968,6 +996,11 @@ where
         return Ok(refuse());
     }
     let (ft, gt) = obj.step_value_and_gradient(trial.view())?;
+    // One trial inside the step. A non-finite answer is not a refused
+    // ratio, so the radius the caller stores stays where it was.
+    if !crate::step::finite(ft, gt.view()) {
+        return Err(crate::step::non_finite());
+    }
     let rho = if ft.is_finite() {
         reduction_ratio(value - ft, pred)
     } else {
@@ -1122,6 +1155,8 @@ where
                 precondition: false,
                 seed: step as u64,
                 manifold: None,
+                frozen: None,
+                rotation_axis: None,
             },
             &action,
             caller_precond,

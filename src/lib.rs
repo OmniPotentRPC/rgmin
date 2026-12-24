@@ -129,6 +129,7 @@ mod slepc_eps;
 /// Closed options for optional lowest-mode backends.
 pub mod slepc_kind;
 
+mod frozen;
 /// Scalar majorant and radii-polynomial comparisons.
 pub mod majorant;
 /// Embedded Riemannian manifolds (manopt_cpp proj / retr / transp).

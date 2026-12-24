@@ -180,7 +180,13 @@ steps fell back after a solve reached that limit. Both are ~abi_minor~ 72.
 
 A Cartesian session starts with a per-atom cap of 0.2.
 ~rgmin_solver_set_atom_maxmove~ replaces it. A non-positive argument
-clears it. A positive ~maxmove~ on ~rgmin_control_t~, with no call to
+clears it, and the default eOn length is not written back. A session
+that never calls the setter keeps that default. FIRE, FIRE 2.0 and
+quick-min return ~RGMIN_INTERNAL_ERROR~ when the trial leaves the
+wide box an unbounded objective uses; ~rgmin_last_error~ says the step
+crosses the coordinate box. A tighter objective box still clips, and
+a coordinate box set on the session still clips. A
+positive ~maxmove~ on ~rgmin_control_t~, with no call to
 that setter, is the Euclidean step limit and leaves the per-atom
 default off. A negative ~maxmove~ leaves every step cap off, including
 that default. Zero keeps the defaults. The cap is the largest per-atom

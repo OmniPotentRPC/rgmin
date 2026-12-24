@@ -19,7 +19,11 @@ The session adds three pieces that the other first-order methods
 already own.
 
 The displacement cap is ~Solver::set_atom_maxmove~ or
-~Control::maxmove~. When it shortens ~Δx~, the velocity is multiplied
+~Control::maxmove~. A trial that leaves the wide box an unbounded
+objective uses is refused: the error says the step crosses the
+coordinate box, and the coordinates stay where they were. A tighter
+objective box still clips, and a coordinate box set on the session
+still clips. When a cap shortens ~Δx~, the velocity is multiplied
 by ~|Δx taken| / |Δx proposed|~. That is the ratio FIRE uses after its
 own cap. The next projection then sees the motion that happened. On
 

@@ -20,6 +20,7 @@ use ndarray::{Array1, Array2, ArrayView1};
 
 use super::Solver;
 use crate::error::{Error, Result};
+use crate::frozen::FrozenMask;
 use crate::hvp::HessianVector;
 use crate::manifold::{ManifoldKind, ProductManifold};
 use crate::newton::HessianObjective;
@@ -94,16 +95,36 @@ impl<O: HessianVector + ?Sized> HessianVector for Charted<'_, O> {
     }
 }
 
-/// Coordinates and the horizontal gradient, a tangent vector, pulled back
-/// from the chart. The gradient norm is already its product-metric length.
-fn report_to_natural(mut report: Report, d: &Array1<f64>) -> Report {
-    if report.coords.len() == d.len() {
-        report.coords /= d;
+/// The way back from the chart for one step.
+struct Natural<'a> {
+    d: &'a Array1<f64>,
+    /// The frozen coordinates and the point the caller handed in. The
+    /// product and the quotient with `d` round, and a frozen coordinate
+    /// keeps the caller's bits.
+    held: Option<(FrozenMask<'a>, &'a Array1<f64>)>,
+}
+
+impl Natural<'_> {
+    fn point(&self, z: &Array1<f64>) -> Array1<f64> {
+        let mut x = z / self.d;
+        if let Some((mask, start)) = &self.held {
+            mask.restore(start, &mut x);
+        }
+        x
     }
-    if let Some(g) = report.grad.as_mut().filter(|g| g.len() == d.len()) {
-        *g /= d;
+
+    /// Coordinates and the horizontal gradient, a tangent vector, pulled
+    /// back from the chart. The gradient norm is already its
+    /// product-metric length.
+    fn report(&self, mut report: Report) -> Report {
+        if report.coords.len() == self.d.len() {
+            report.coords = self.point(&report.coords);
+        }
+        if let Some(g) = report.grad.as_mut().filter(|g| g.len() == self.d.len()) {
+            *g /= self.d;
+        }
+        report
     }
-    report
 }
 
 /// The kind a session stores for `kind`, and the chart scales when it is
@@ -147,20 +168,26 @@ impl Solver {
             Some((seen, z)) if seen == x => z.clone(),
             _ => &*x * &**d,
         };
+        let start = x.clone();
         let out = step(self, &charted, &mut z);
-        *x = &z / &**d;
-        self.chart_seen = Some((x.clone(), z));
-        match out {
-            Ok(report) => Ok(report_to_natural(report, d)),
+        let natural = Natural {
+            d,
+            held: self.frozen_mask(start.len()).map(|mask| (mask, &start)),
+        };
+        *x = natural.point(&z);
+        let out = match out {
+            Ok(report) => Ok(natural.report(report)),
             Err(Error::StopUnmet { reason, report }) => Err(Error::StopUnmet {
                 reason,
-                report: Box::new(report_to_natural(*report, d)),
+                report: Box::new(natural.report(*report)),
             }),
             Err(Error::NotConverged(report)) => {
-                Err(Error::NotConverged(Box::new(report_to_natural(*report, d))))
+                Err(Error::NotConverged(Box::new(natural.report(*report))))
             }
             Err(err) => Err(err),
-        }
+        };
+        self.chart_seen = Some((x.clone(), z));
+        out
     }
 
     /// Settings that read raw coordinates as atoms or boxes, which the

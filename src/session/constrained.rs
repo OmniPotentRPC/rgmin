@@ -871,6 +871,8 @@ impl Solver {
         let halvings = (0..HALVINGS).map(|k| (dir, 0.5_f64.powi(k as i32)));
         let mut failure = None;
         let mut placed = false;
+        let mut saw_finite = false;
+        let mut saw_non_finite = false;
         for (d, alpha) in halvings.chain(std::iter::once((steepest, FALLBACK_STEP))) {
             match place(alpha, d) {
                 Ok(trial) => {
@@ -880,9 +882,17 @@ impl Solver {
                         push_energy(&mut self.e_hist, ft);
                         return Ok(Outcome::Moved(trial, ft, gt));
                     }
+                    if finite(ft, gt.view()) {
+                        saw_finite = true;
+                    } else {
+                        saw_non_finite = true;
+                    }
                 }
                 Err(e) => failure = Some(e),
             }
+        }
+        if saw_non_finite && !saw_finite {
+            return Ok(Outcome::NonFinite);
         }
         match failure {
             Some(e) if !placed => Err(e),
@@ -914,9 +924,25 @@ impl Solver {
             placed: false,
         };
         let x = space.point();
-        let (npos, _, lsstep) =
-            linesearch.search_path(|p| obj.value_and_gradient(p), &mut curve, t0);
+        let mut saw_finite = false;
+        let mut saw_non_finite = false;
+        let (npos, _, lsstep) = linesearch.search_path(
+            |p| {
+                let (f, g) = obj.value_and_gradient(p);
+                if finite(f, g.view()) {
+                    saw_finite = true;
+                } else {
+                    saw_non_finite = true;
+                }
+                (f, g)
+            },
+            &mut curve,
+            t0,
+        );
         if npos == *x {
+            if saw_non_finite && !saw_finite {
+                return Err(non_finite());
+            }
             return match curve.failure.take() {
                 Some(e) if !curve.placed => Err(e),
                 _ => Ok((None, 0.0)),
@@ -933,6 +959,11 @@ impl Solver {
         }
         let (nval, grad) = obj.value_and_gradient(trial.view());
         let ok = finite(nval, grad.view());
+        // The search selected this point. It is not a step when the answer
+        // there is not finite.
+        if !ok {
+            return Err(non_finite());
+        }
         // Equal rounded energies: strong curvature along the curve
         // certifies the descent, as on a line.
         let tied = match linesearch {
@@ -1086,12 +1117,10 @@ impl Solver {
         let moved =
             match self.accept_on(obj, space, start.value, &start.raw, &dir, &steepest, fresh)? {
                 Outcome::Moved(trial, ft, gt) => Some((trial, ft, gt)),
-                Outcome::NonFinite if matches!(self.inner, Inner::Lbfgs(_)) => {
-                    return Err(Error::Oracle {
-                        what: "non-finite value or gradient",
-                    });
+                Outcome::NonFinite => {
+                    return Err(non_finite());
                 }
-                Outcome::NonFinite | Outcome::Refused => None,
+                Outcome::Refused => None,
             };
         let Some((trial, value, raw)) = moved else {
             let refused = self.accept != Accept::None || self.searches_on_the_set();
@@ -1465,7 +1494,10 @@ impl Solver {
         if !start.cached {
             self.arrive_from_outside(&set, &start)?;
         }
-        let hess = obj.hessian(x.view());
+        let mut hess = obj.hessian(x.view());
+        if let Some(mask) = self.frozen_mask(hess.nrows()) {
+            mask.hold_hessian(&mut hess);
+        }
         let model = start.space.reduced(&set, &hess, &start.lambda, &start.gq)?;
         if matches!(self.inner, Inner::Dogleg { .. }) {
             return self.step_constrained_dogleg(&set, obj, x, start, &model);
@@ -1486,8 +1518,12 @@ impl Solver {
         };
         let space = &start.space;
         space.project(&mut dir_q)?;
-        let dir = space.by_root_w(&dir_q);
-        let steepest = space.by_root_w(&start.gq.mapv(|g| -g));
+        let mut dir = space.by_root_w(&dir_q);
+        let mut steepest = space.by_root_w(&start.gq.mapv(|g| -g));
+        if let Some(mask) = self.frozen_mask(dir.len()) {
+            mask.clear(&mut dir);
+            mask.clear(&mut steepest);
+        }
         let (mut value, mut raw) = (start.value, start.raw.clone());
         if let Outcome::Moved(trial, ft, gt) =
             self.accept_on(obj, space, value, &start.raw, &dir, &steepest, false)?
@@ -1675,7 +1711,10 @@ impl Solver {
             while self.stationarity_norm(x, &grad) <= self.control.gtol
                 && self.saddle_kicks < SADDLE_KICKS
             {
-                let hess = obj.hessian(x.view());
+                let mut hess = obj.hessian(x.view());
+                if let Some(mask) = self.frozen_mask(hess.nrows()) {
+                    mask.hold_hessian(&mut hess);
+                }
                 let (_, gq, _) = space.gradient(&raw)?;
                 let Model { k, basis, .. } = space.reduced(set, &hess, &lambda, &gq)?;
                 let Some(mode) = self.unstable_mode(&k) else {
@@ -1684,8 +1723,14 @@ impl Solver {
                 let cap = self
                     .atom_maxmove
                     .unwrap_or_else(|| self.control.istep.max(RADIUS_START));
-                let step =
+                let mut step =
                     scale_displacement_to_atom_cap(&space.by_root_w(&basis.dot2(&mode)), cap);
+                if let Some(mask) = self.frozen_mask(step.len()) {
+                    mask.clear(&mut step);
+                    if step.iter().all(|component| *component == 0.0) {
+                        break;
+                    }
+                }
                 let no_caps = Caps {
                     atom: None,
                     euclid: None,

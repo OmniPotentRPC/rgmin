@@ -9,6 +9,21 @@ impl RigidWorkspace {
         self.rank
     }
 
+    /// Rotation about `axis` that stays a rigid motion when the three
+    /// coordinate rotations are not all built. Periodicity drops those
+    /// rotations; a wire along `axis` still has this one. A zero or
+    /// non-finite axis clears it. The stored axis is scaled to unit length.
+    pub fn set_kept_rotation(&mut self, axis: Option<[f64; 3]>) {
+        self.kept_rotation = axis.and_then(|a| {
+            let n = scaled_norm(&a);
+            if n > 0.0 && n.is_finite() {
+                Some([a[0] / n, a[1] / n, a[2] / n])
+            } else {
+                None
+            }
+        });
+    }
+
     /// Orthonormal basis, `rank` vectors of length `n`, in the active metric.
     pub fn basis(&self) -> &[f64] {
         let n = self.rank.saturating_mul(self.n);

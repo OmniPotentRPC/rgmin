@@ -1,0 +1,1 @@
+A Barzilai-Borwein direction keeps every positive finite spectral length. A curvature of 1e13 used to be shortened to the floor 1e-12. A pair that measures no positive curvature still uses the fixed step.
