@@ -1,0 +1,1 @@
+`tridiagonal_eig_in_place` returns every eigenpair of a symmetric tridiagonal matrix in slices of the caller and allocates nothing. A loop that solves one small matrix per iteration keeps its storage between the solves.

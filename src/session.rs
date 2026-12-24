@@ -18,7 +18,7 @@ use rand::rngs::StdRng;
 
 use crate::accept::{
     Accept, Acceptance, Trial, accept_step, accept_step_with_fallback, retract_within_cap,
-    single_trial,
+    shorter_trial_answers, single_trial,
 };
 use crate::adam::{adam_direction, scale_to_unit_atom};
 use crate::bb::bb_direction;
@@ -146,6 +146,23 @@ fn metric_vector(precon: &Option<Slot>, v: &Array1<f64>) -> Result<Array1<f64>> 
             })
         }
     }
+}
+
+/// [`metric_vector`], then zero every frozen coordinate.
+///
+/// A preconditioner spreads a force on a free coordinate into a frozen
+/// one. The frozen slot is not a degree of freedom, so the direction
+/// that CG, FIRE and the ODE step follow is zero there.
+fn preconditioned(
+    precon: &Option<Slot>,
+    frozen: Option<&[u8]>,
+    v: &Array1<f64>,
+) -> Result<Array1<f64>> {
+    let mut z = metric_vector(precon, v)?;
+    if let Some(mask) = crate::frozen::FrozenMask::new(frozen, z.len()) {
+        mask.clear(&mut z);
+    }
+    Ok(z)
 }
 
 /// Remove rigid motion at the anchor stored on `ws`.
@@ -563,6 +580,7 @@ fn nlcg_with_probe<O>(
     grad: &mut Array1<f64>,
     ambient_x: Option<&Array1<f64>>,
     precon: &Option<Slot>,
+    frozen: Option<&[u8]>,
     metric_epoch: u64,
     accept: Accept,
     istep: f64,
@@ -588,7 +606,16 @@ fn nlcg_with_probe<O>(
 where
     O: DifferentiableObjective<f64> + ?Sized,
 {
-    let z_now = metric_vector(precon, grad)?;
+    let snap_dir = dir.clone();
+    let snap_g = g_old.clone();
+    let snap_z = z_old.clone();
+    let snap_d = d_old.clone();
+    let snap_init = *initialized;
+    let snap_epoch = *z_epoch;
+    let snap_alpha = *prev_alpha;
+    let snap_gd = *prev_gd;
+    let snap_falls = *fallbacks;
+    let z_now = preconditioned(precon, frozen, grad)?;
     if !*initialized || *z_epoch != metric_epoch {
         if *initialized {
             *prev_alpha = 0.0;
@@ -637,7 +664,7 @@ where
         step_dir = project_tangent(grad.view(), &step_dir)?;
     }
     let x_before = x.clone();
-    let (npos, nval, ngrad, moved, steepest_fallback) = accept_step_with_fallback(
+    let (npos, nval, ngrad, moved, steepest_fallback, trial_missing) = accept_step_with_fallback(
         obj,
         x,
         *value,
@@ -656,6 +683,20 @@ where
     if steepest_fallback {
         restarted = true;
     }
+    // Every trial on this probe was not finite. The direction built above
+    // belongs to the point the step started from, so it is put back.
+    if trial_missing {
+        *dir = snap_dir;
+        g_old.assign(&snap_g);
+        z_old.assign(&snap_z);
+        d_old.assign(&snap_d);
+        *initialized = snap_init;
+        *z_epoch = snap_epoch;
+        *prev_alpha = snap_alpha;
+        *prev_gd = snap_gd;
+        *fallbacks = snap_falls;
+        return Err(crate::step::non_finite());
+    }
     *x = npos;
     *value = nval;
     // The caller converts the stored oracle gradient once, after this
@@ -669,7 +710,7 @@ where
     };
     *grad = ngrad;
     if moved {
-        let z_new = metric_vector(precon, &grad_for_dir)?;
+        let z_new = preconditioned(precon, frozen, &grad_for_dir)?;
         let ctx = ConjugacyContext {
             current_gradient: grad_for_dir.view(),
             previous_gradient: g_old.view(),
@@ -706,7 +747,7 @@ where
         *z_epoch = metric_epoch;
     } else {
         // The same conjugate direction would be probed and refused again.
-        let z_new = metric_vector(precon, &grad_for_dir)?;
+        let z_new = preconditioned(precon, frozen, &grad_for_dir)?;
         *dir = z_new.mapv(|z| -z);
         project_search_direction(manifold, x, dir);
         g_old.assign(&grad_for_dir);
@@ -749,6 +790,39 @@ struct TangentModel {
 }
 
 /// Long-lived solver. Algorithm memory lives here; `x` stays with the caller.
+///
+/// A value or a gradient that is not finite is
+/// [`Error::Oracle`] with the text `oracle: non-finite value or gradient`.
+/// The error is returned before that step is kept, and `x` stays at the
+/// last finite point.
+///
+/// A line search that can shorten a trial keeps that ability. A trial
+/// that is rejected, and a shorter finite trial that replaces it, is not
+/// this error. The error is the point that would be kept, or every trial
+/// the step evaluated, having no finite value and gradient.
+///
+/// These methods shorten inside the step. Steepest descent, BFGS, Adam,
+/// the conjugacy methods, DIIS and Riemannian CG line-search. L-BFGS
+/// line-searches when its step is not the default eOn cap and not the
+/// Hessian direction of [`Self::step_hess`]. FIRE and FIRE 2.0 halve a
+/// flat trial. The default L-BFGS step retries a non-finite quasi-Newton
+/// trial once along the force. GROMACS CG retries a failed search along
+/// the steepest direction before it reports the error. Barzilai-Borwein
+/// takes one step under [`Accept::None`] and [`Accept::Step`]; when that
+/// step has no value the start stays if some shorter displacement along
+/// the same direction does, and the error is returned only when none does.
+/// [`Accept::Energy`] and [`Accept::Nonmonotone`] halve and may take one
+/// steepest step. A search of theirs whose every trial is not finite stays
+/// a refusal, not this error.
+///
+/// These methods take the one trial they would keep, and return the error
+/// when it is not finite. Newton, RFO and dogleg. SR1 and SR2 under
+/// [`Accept::None`] (under the other policies the radius shrinks and the
+/// step is not taken). The Hessian direction of L-BFGS. Newton-CG and
+/// Newton-PCG, including a non-finite finite-difference product. Quick-min
+/// and ODE12r, which do not shorten inside the step. The particle swarm.
+/// [`Accept::Step`] refuses a non-finite trial and reports the last finite
+/// point. That refusal is not this error.
 pub struct Solver {
     dim: usize,
     /// Method passed to [`Self::new`]. The path it takes also depends on
@@ -789,6 +863,8 @@ pub struct Solver {
     broken_translation: [bool; 3],
     /// Rotations the host says are not symmetries.
     broken_rotation: [bool; 3],
+    /// Unit axis kept when periodicity drops the coordinate rotations.
+    rigid_axis: Option<[f64; 3]>,
     /// Length `3N`. Nonzero freezes that coordinate.
     frozen: Option<Vec<u8>>,
     /// Cartesian mass inner product. Not the `MwRigid` chart.
@@ -988,6 +1064,7 @@ enum Inner {
     },
 }
 
+#[derive(Clone)]
 struct PsoState {
     swarm: Vec<Particle>,
     gbest_position: Array1<f64>,
@@ -1084,6 +1161,7 @@ impl Solver {
             pbc: [false; 3],
             broken_translation: [false; 3],
             broken_rotation: [false; 3],
+            rigid_axis: None,
             frozen: None,
             mass_metric: false,
             mass_weighted_coords: false,
@@ -1815,14 +1893,85 @@ impl Solver {
         self.apply_default_atom_cap();
     }
 
+    /// Per-atom length of the eOn or scaled L-BFGS step.
+    ///
+    /// Infinity is no limit. A cleared [`Self::set_atom_maxmove`] stores that,
+    /// and a negative or infinite Euclidean cap does the same when the
+    /// setter was never called. A session that never called the setter
+    /// keeps the length stored on the step, which is the eOn default.
+    fn motion_cap(&self) -> Result<f64> {
+        match self.lbfgs_step() {
+            LbfgsStep::Capped { max_atom } | LbfgsStep::Scaled { max_atom }
+                if max_atom > 0.0 && !max_atom.is_nan() =>
+            {
+                if !self.atom_maxmove_set
+                    && matches!(self.control.maxmove, Some(cap) if cap < 0.0 || cap.is_infinite())
+                {
+                    Ok(f64::INFINITY)
+                } else {
+                    Ok(max_atom)
+                }
+            }
+            _ => Err(Error::LbfgsCap {
+                what: "the cap is not positive",
+            }),
+        }
+    }
+
+    /// The unclipped trial leaves the wide box [`Oracle::unbounded`] builds.
+    ///
+    /// A tighter objective end still clips onto its wall. A session
+    /// coordinate box clips as well, so that case is not a refusal.
+    fn crosses_objective_box(
+        coordinate_box: bool,
+        low: ArrayView1<f64>,
+        high: ArrayView1<f64>,
+        trial: ArrayView1<f64>,
+    ) -> bool {
+        if coordinate_box {
+            return false;
+        }
+        // An end is wide when it is at or beyond the box `Oracle::unbounded`
+        // builds, or when that side has no finite end. A trial strictly
+        // past a wide finite end, and a non-finite trial on a wide side,
+        // would otherwise be accepted on the wall.
+        let past_wide = |t: f64, end: f64, low_side: bool| {
+            let wide = if low_side {
+                (end.is_infinite() && end.is_sign_negative()) || end <= crate::oracle::UNBOUNDED_LO
+            } else {
+                (end.is_infinite() && end.is_sign_positive()) || end >= crate::oracle::UNBOUNDED_HI
+            };
+            if !wide {
+                return false;
+            }
+            if !t.is_finite() {
+                return true;
+            }
+            if !end.is_finite() {
+                return false;
+            }
+            if low_side { t < end } else { t > end }
+        };
+        trial
+            .iter()
+            .zip(low.iter())
+            .zip(high.iter())
+            .any(|((&t, &lo), &hi)| past_wide(t, lo, true) || past_wide(t, hi, false))
+    }
+
     /// eOn `maxAtomMotionAppliedV`. Preferred over the Euclidean cap.
     ///
     /// A fresh Cartesian session holds [`crate::DEFAULT_ATOM_MAXMOVE`]
     /// when `Method::installs_default_atom_cap` is set. BFGS, dogleg,
     /// and FIRE 2.0 start without that cap. A positive `maxmove`
     /// replaces the value in force. A non-positive or non-finite value
-    /// clears the cap. The ASE line search still reads a finite
-    /// non-positive value as ASE's `maxstep`.
+    /// clears the cap. A cleared cap is no cap: an L-BFGS session does
+    /// not put the default eOn length back. A session that never calls
+    /// this keeps that default. The ASE line search still reads a finite
+    /// non-positive value as ASE's `maxstep`. FIRE, FIRE 2.0 and
+    /// quick-min refuse a trial that leaves the wide box an unbounded
+    /// objective uses. A tighter objective box still clips, and a
+    /// coordinate box set on the session still clips.
     pub fn set_atom_maxmove(&mut self, maxmove: f64) {
         self.atom_maxmove_set = true;
         self.atom_maxmove_request = Some(maxmove).filter(|cap| cap.is_finite());
@@ -1830,7 +1979,8 @@ impl Solver {
             .atom_maxmove_request
             .filter(|cap| crate::step::binding(*cap));
         if let Inner::Lbfgs(solver) = &mut self.inner {
-            let cap = self.atom_maxmove.unwrap_or(crate::lbfgs::EON_MAX_MOVE);
+            // None is a cleared cap. Infinity is no length limit.
+            let cap = self.atom_maxmove.unwrap_or(f64::INFINITY);
             match &mut solver.step {
                 LbfgsStep::Capped { max_atom } | LbfgsStep::Scaled { max_atom } => {
                     *max_atom = cap;
@@ -1947,16 +2097,58 @@ impl Solver {
         }
     }
 
-    /// Length `3N`. A nonzero byte freezes that coordinate. The basis is
-    /// the rigid combinations that are already zero there. Empty clears
-    /// the mask.
+    /// Length `3N`. A nonzero byte freezes that coordinate. The step
+    /// leaves its bits unchanged, and a stop scores the other
+    /// coordinates only. The basis is the rigid combinations that are
+    /// already zero there. Empty clears the mask.
     pub fn set_frozen(&mut self, frozen: &[u8]) {
+        if self.frozen.as_deref().unwrap_or_default() != frozen
+            && let Inner::Pso { swarm, .. } = &mut self.inner
+        {
+            // Particles have no velocity along a frozen coordinate, so a
+            // swarm that outlives its mask would never search a freed one.
+            *swarm = None;
+        }
         if frozen.is_empty() {
             self.frozen = None;
             return;
         }
         self.frozen = Some(frozen.to_vec());
         self.declare_molecule();
+    }
+
+    /// Active mask for a vector of length `n`. The chart of a weighted
+    /// product rescales each coordinate by itself, so the same bytes name
+    /// the frozen coordinates there.
+    fn frozen_mask(&self, n: usize) -> Option<crate::frozen::FrozenMask<'_>> {
+        crate::frozen::FrozenMask::new(self.frozen.as_deref(), n)
+    }
+
+    /// Whether coordinate `k` is frozen.
+    fn frozen_slot(&self, k: usize) -> bool {
+        crate::frozen::FrozenMask::holds(self.frozen.as_deref(), k)
+    }
+
+    /// Put the frozen bits of `origin` back on `x`, the report and the cache.
+    ///
+    /// A retraction and a rounding error both write a frozen coordinate.
+    /// The caller handed those bits in, and the next step reads them from
+    /// the cache, so both copies keep them.
+    fn pin_frozen(&mut self, origin: &Array1<f64>, x: &mut Array1<f64>, report: &mut Report) {
+        if self.frozen_mask(origin.len()).is_none() {
+            return;
+        }
+        let Some(bytes) = self.frozen.clone() else {
+            return;
+        };
+        let Some(mask) = crate::frozen::FrozenMask::new(Some(&bytes), origin.len()) else {
+            return;
+        };
+        mask.restore(origin, x);
+        mask.restore(origin, &mut report.coords);
+        if let Some(pos) = &mut self.last_pos {
+            mask.restore(origin, pos);
+        }
     }
 
     /// Axes that are not symmetries. The library does not infer them
@@ -1973,6 +2165,19 @@ impl Solver {
         self.broken_translation = [trans_x, trans_y, trans_z];
         self.broken_rotation = [rot_x, rot_y, rot_z];
         if trans_x || trans_y || trans_z || rot_x || rot_y || rot_z {
+            self.declare_molecule();
+        }
+    }
+
+    /// Rotation about `(x, y, z)` that stays a rigid motion when a periodic
+    /// cell has dropped the coordinate rotations. A wire along `(1, 1, 1)`
+    /// is that axis. A zero or non-finite vector clears it.
+    pub fn set_rigid_rotation_axis(&mut self, x: f64, y: f64, z: f64) {
+        let axis = [x, y, z];
+        let n = crate::vecops::nrm2_scaled(&axis);
+        self.rigid_axis = (n > 0.0 && n.is_finite()).then_some(axis);
+        self.rigid_ws.set_kept_rotation(self.rigid_axis);
+        if self.rigid_axis.is_some() {
             self.declare_molecule();
         }
     }
@@ -2499,6 +2704,25 @@ impl Solver {
             self.overlay,
             Overlay::GromacsSteep(_) | Overlay::GromacsCg(_) | Overlay::GromacsLbfgs(_)
         ) && self.stop_norm == StopNorm::MaxAtom;
+        // A frozen coordinate is not part of the stop. Score a copy with
+        // those slots zero.
+        let mask = self.frozen_mask(grad.len());
+        let stored;
+        let grad = if let Some(mask) = &mask {
+            let mut cleared = grad.clone();
+            mask.clear(&mut cleared);
+            stored = cleared;
+            &stored
+        } else {
+            grad
+        };
+        let score = |g: ArrayView1<f64>| {
+            if gromacs_max_atom {
+                max_atom_norm_stable(g)
+            } else {
+                self.stop_norm.of(g)
+            }
+        };
         if self.box_stationarity()
             && let (Some(lo), Some(hi)) = (bound_low, bound_high)
         {
@@ -2512,17 +2736,12 @@ impl Solver {
                 // Distance clipping retains gradients smaller than an ulp of x.
                 projected[k] = grad[k].clamp(x[k] - hi_k, x[k] - lo_k);
             }
-            return if gromacs_max_atom {
-                max_atom_norm_stable(projected.view())
-            } else {
-                self.stop_norm.of(projected.view())
-            };
+            if let Some(mask) = &mask {
+                mask.clear(&mut projected);
+            }
+            return score(projected.view());
         }
-        if gromacs_max_atom {
-            max_atom_norm_stable(grad.view())
-        } else {
-            self.stop_norm.of(grad.view())
-        }
+        score(grad.view())
     }
 
     fn noted_free_len(&self) -> usize {
@@ -2530,9 +2749,11 @@ impl Solver {
             && let (Some(lo), Some(hi)) = (&self.bound_low, &self.bound_high)
         {
             let n = self.dim.min(lo.len()).min(hi.len());
-            return (0..n).filter(|&k| hi[k] > lo[k]).count();
+            return (0..n)
+                .filter(|&k| hi[k] > lo[k] && !self.frozen_slot(k))
+                .count();
         }
-        self.dim
+        (0..self.dim).filter(|&k| !self.frozen_slot(k)).count()
     }
 
     fn finish(
@@ -2579,9 +2800,11 @@ impl Solver {
             && !self.has_equalities()
         {
             let n = self.dim.min(bounds.low.len()).min(bounds.high.len());
-            return (0..n).filter(|&k| bounds.high[k] > bounds.low[k]).count();
+            return (0..n)
+                .filter(|&k| bounds.high[k] > bounds.low[k] && !self.frozen_slot(k))
+                .count();
         }
-        self.dim
+        (0..self.dim).filter(|&k| !self.frozen_slot(k)).count()
     }
 
     /// Active Eckart mode. Quotient manifolds project even when the
@@ -2641,7 +2864,7 @@ impl Solver {
         if let (true, Some(pos)) = (self.project_rigid, x.as_slice()) {
             // A refused mass table leaves `dir` unchanged. Unit mass is not a
             // fallback.
-            let _ = project_out_rigid(dir, &self.rigid_request(pos));
+            let _ = project_out_rigid(dir, &self.rigid_request(pos), self.rigid_axis);
         }
     }
 
@@ -2666,6 +2889,7 @@ impl Solver {
         let pbc = self.pbc;
         let broken_t = self.broken_translation;
         let broken_r = self.broken_rotation;
+        ws.set_kept_rotation(self.rigid_axis);
         ws.set_anchor(x);
         let masses = self.masses.as_ref().and_then(|m| m.as_slice());
         let frozen = self.frozen.as_deref();
@@ -2765,6 +2989,9 @@ impl Solver {
             other => map(other, x, v),
         };
         self.kill_at_into(ws, x, &mut w);
+        if let Some(mask) = self.frozen_mask(w.len()) {
+            mask.clear(&mut w);
+        }
         w
     }
 
@@ -2924,6 +3151,19 @@ impl Solver {
         x: &Array1<f64>,
         grad: &Array1<f64>,
     ) -> Array1<f64> {
+        // A force on a frozen coordinate is not a Riemannian force. Clear
+        // it before the manifold map so it cannot leak into a free
+        // component. The projected result stays as the map wrote it: a
+        // second clear would drop the tangent part a free force needs.
+        let stored;
+        let grad = if let Some(mask) = self.frozen_mask(grad.len()) {
+            let mut cleared = grad.clone();
+            mask.clear(&mut cleared);
+            stored = cleared;
+            &stored
+        } else {
+            grad
+        };
         let mut g = match &self.manifold {
             ManifoldKind::MwRigid | ManifoldKind::RigidQuotient => grad.clone(),
             ManifoldKind::Product(product) if product.has_rigid() => {
@@ -3751,6 +3991,7 @@ impl Solver {
         let before = x.clone();
         let mut report = self.step_once(obj, x)?;
         self.finish_level_set(obj, x, &mut report)?;
+        self.pin_frozen(&before, x, &mut report);
         let bounds = self.step_bounds(obj.bounds(), Objective::dim(obj))?;
         let moved = bounded_step_moved(&bounds, &before, x);
         self.note_repeated_lbfgs_step(moved, &mut report);
@@ -3991,6 +4232,7 @@ impl Solver {
             }
         };
         self.finish_level_set(obj, x, &mut report)?;
+        self.pin_frozen(&before, x, &mut report);
         let bounds = self.step_bounds(obj.bounds(), Objective::dim(obj))?;
         Ok((report, bounded_step_moved(&bounds, &before, x)))
     }
@@ -4040,6 +4282,7 @@ impl Solver {
             self.step_newton_cg(obj, x, &action)?
         };
         self.finish_level_set(obj, x, &mut report)?;
+        self.pin_frozen(&before, x, &mut report);
         let bounds = self.step_bounds(obj.bounds(), Objective::dim(obj))?;
         Ok((report, bounded_step_moved(&bounds, &before, x)))
     }
@@ -4099,6 +4342,7 @@ impl Solver {
             let before = x.clone();
             let mut report = self.step_newton_cg(&counted, x, &HostAction(obj))?;
             self.finish_level_set(&counted, x, &mut report)?;
+            self.pin_frozen(&before, x, &mut report);
             let bounds = self.step_bounds(counted.bounds(), StepOracle::dim(&counted))?;
             Ok((report, bounded_step_moved(&bounds, &before, x)))
         })();
@@ -4232,6 +4476,8 @@ impl Solver {
                 precondition,
                 seed: self.steps as u64,
                 manifold: (!self.manifold.is_flat()).then(|| self.manifold.clone()),
+                frozen: self.frozen_mask(pos.len()).map(|mask| mask.bytes()),
+                rotation_axis: self.rigid_axis,
             },
             action,
         )?;
@@ -4277,23 +4523,33 @@ impl Solver {
     /// `P^{-1} force` when an exponential preconditioner is installed.
     /// Otherwise `h0 * force`, the scalar geometry seed.
     fn geometry_seed_force(&self, force: &Array1<f64>, h0: f64) -> Array1<f64> {
-        if let Inner::Lbfgs(solver) = &self.inner
+        let mut out = if let Inner::Lbfgs(solver) = &self.inner
             && let Some(pre) = solver.exp_apply(force.view())
         {
-            return pre;
+            pre
+        } else {
+            h0 * force
+        };
+        if let Some(mask) = self.frozen_mask(out.len()) {
+            mask.clear(&mut out);
         }
-        h0 * force
+        out
     }
 
     /// `scale * P^{-1} force` when an exponential preconditioner is installed.
     /// Otherwise `scale * force`.
     fn geometry_scaled_force(&self, force: &Array1<f64>, scale: f64) -> Array1<f64> {
-        if let Inner::Lbfgs(solver) = &self.inner
+        let mut out = if let Inner::Lbfgs(solver) = &self.inner
             && let Some(pre) = solver.exp_apply(force.view())
         {
-            return scale * &pre;
+            scale * &pre
+        } else {
+            scale * force
+        };
+        if let Some(mask) = self.frozen_mask(out.len()) {
+            mask.clear(&mut out);
         }
-        scale * force
+        out
     }
 
     /// Adaptive Burdakov trust radius for session L-BFGS, starting at
@@ -4440,6 +4696,16 @@ impl Solver {
         Ok(self.report(tval, x, &new_grad))
     }
 
+    /// [`Accept::None`] keeps the one trial it evaluated. A non-finite
+    /// answer there is the point it would keep, so it is [`Error::Oracle`].
+    /// [`Accept::Step`] refuses that trial and reports the last finite
+    /// point. [`Accept::Energy`] and [`Accept::Nonmonotone`] already
+    /// refuse it and may try a shorter one, so the same answer stays a
+    /// refusal.
+    fn missing_oracle_is_error(&self) -> bool {
+        matches!(self.accept, Accept::None)
+    }
+
     /// Default Euclidean L-BFGS: the eOn cap, no line search.
     /// [`Self::set_geometry_step`] keeps the geometry algorithm.
     fn use_eon_lbfgs(&self) -> bool {
@@ -4469,6 +4735,9 @@ impl Solver {
 
     fn shape_step(&mut self, x: &Array1<f64>, mut direction: Array1<f64>) -> Array1<f64> {
         if !self.project_rigid && matches!(self.manifold, ManifoldKind::Euclidean) {
+            if let Some(mask) = self.frozen_mask(direction.len()) {
+                mask.clear(&mut direction);
+            }
             return direction;
         }
         self.remove_rigid(&mut direction, x);
@@ -4564,11 +4833,7 @@ impl Solver {
             let gs: Vec<f64> = grad.iter().copied().collect();
             self.ensure_lindh(&xs, &gs, |p| obj.grad(ArrayView1::from(p)));
         }
-        let Some(cap) = self.lbfgs_step().capped_limit() else {
-            return Err(Error::LbfgsCap {
-                what: "the cap is not positive",
-            });
-        };
+        let cap = self.motion_cap()?;
         let mut txn = match &mut self.inner {
             Inner::Lbfgs(solver) => solver.begin_txn(),
             _ => {
@@ -5043,10 +5308,19 @@ impl Solver {
             if gnorm > self.control.gtol || self.saddle_kicks >= 4 {
                 return;
             }
-            let hess = obj.hessian(x.view());
-            let Some(mode) = self.unstable_mode(&hess) else {
+            let mut hess = obj.hessian(x.view());
+            if let Some(mask) = self.frozen_mask(hess.nrows()) {
+                mask.hold_hessian(&mut hess);
+            }
+            let Some(mut mode) = self.unstable_mode(&hess) else {
                 return;
             };
+            if let Some(mask) = self.frozen_mask(mode.len()) {
+                mask.clear(&mut mode);
+                if crate::vecops::nrm2(mode.view()) == 0.0 {
+                    return;
+                }
+            }
             let cap = self
                 .atom_maxmove
                 .unwrap_or_else(|| self.control.istep.max(1.0e-8));
@@ -5140,7 +5414,10 @@ impl Solver {
         {
             return self.report_or_escape(obj, x, value, grad);
         }
-        let hess = obj.hessian(x.view());
+        let mut hess = obj.hessian(x.view());
+        if let Some(mask) = self.frozen_mask(hess.nrows()) {
+            mask.hold_hessian(&mut hess);
+        }
         if matches!(self.inner, Inner::Dogleg { .. }) {
             return self.step_dogleg(obj, x, value, grad, &hess);
         }
@@ -5187,26 +5464,33 @@ impl Solver {
                 }
                 other => other.ok(),
             };
-            if let Some(dir) = feasible {
+            if let Some(mut dir) = feasible {
+                if let Some(mask) = self.frozen_mask(dir.len()) {
+                    mask.clear(&mut dir);
+                }
                 let old = x.clone();
                 let gold = grad.clone();
                 let allow_gradient_fallback = !self.has_coordinate_box()
                     && self.highs_trust.is_none()
                     && self.equalities.is_empty();
-                let (npos, nval, ngrad, moved, _) = crate::accept::accept_step_with_fallback(
-                    obj,
-                    x,
-                    value,
-                    &gold,
-                    &dir,
-                    &self.control,
-                    self.accept,
-                    &mut self.e_hist,
-                    None,
-                    &self.manifold,
-                    allow_gradient_fallback,
-                    false,
-                );
+                let (npos, nval, ngrad, moved, _, trial_missing) =
+                    crate::accept::accept_step_with_fallback(
+                        obj,
+                        x,
+                        value,
+                        &gold,
+                        &dir,
+                        &self.control,
+                        self.accept,
+                        &mut self.e_hist,
+                        None,
+                        &self.manifold,
+                        allow_gradient_fallback,
+                        false,
+                    );
+                if trial_missing {
+                    return Err(crate::step::non_finite());
+                }
                 if moved {
                     *x = npos;
                     value = nval;
@@ -5243,7 +5527,7 @@ impl Solver {
         dir = self.project_vec(x, &dir);
         let old = x.clone();
         let gold = grad.clone();
-        let (npos, nval, ngrad, moved) = accept_step(
+        let (npos, nval, ngrad, moved, trial_missing) = accept_step(
             obj,
             x,
             value,
@@ -5257,6 +5541,11 @@ impl Solver {
                 manifold: &self.manifold,
             },
         );
+        // Newton, RFO and the Hessian L-BFGS direction take this one trial.
+        // A non-finite answer is not kept, and the radius and pairs stay.
+        if trial_missing {
+            return Err(crate::step::non_finite());
+        }
         if moved {
             *x = npos;
             value = nval;
@@ -5506,13 +5795,12 @@ impl Solver {
                 norm
             };
 
-        // `project_vec` removes rigid modes that already vanish on frozen
-        // coordinates. It leaves the remaining frozen-atom force in this
-        // direction, in the stored pairs, and in the curvature, so a frozen
-        // atom moves. GROMACS writes zero into the stored search direction
-        // on frozen components (`minimize.cpp` 2023.3, lines 2205-2216 and
-        // 2654-2663) while keeping the raw force in `p`, `dg`, and `dgdg`
-        // (lines 2570-2598).
+        // The horizontal gradient is already zero on a frozen coordinate,
+        // and `project_vec` clears one that a rigid mode would write back.
+        // The direction, the stored pairs and the curvature therefore
+        // carry no frozen component. GROMACS writes zero into the stored
+        // search direction there (`minimize.cpp` 2023.3, lines 2205-2216
+        // and 2654-2663).
         let force = self.project_vec(x, &grad.mapv(|component| -component));
         let force_norm = crate::gromacs::euclidean_norm_stable(force.view());
         state.initialize(force.view(), force_norm)?;
@@ -5767,7 +6055,7 @@ impl Solver {
             unreachable!("GROMACS cg overlay");
         };
         self.refresh_exp(obj, x, &grad)?;
-        let z_now = metric_vector(&self.precon, &grad)?;
+        let z_now = preconditioned(&self.precon, self.frozen.as_deref(), &grad)?;
         let mut dir_vec = {
             let Inner::Nlcg {
                 dir,
@@ -5888,6 +6176,7 @@ impl Solver {
                 line_stop: None,
                 line_failed: false,
                 no_update: false,
+                non_finite: false,
             }
         } else {
             take_session_step(
@@ -6009,7 +6298,7 @@ impl Solver {
             new_grad = self.horizontal_grad(x, &new_grad);
         }
         self.steps += 1;
-        let z_new = metric_vector(&self.precon, &new_grad)?;
+        let z_new = preconditioned(&self.precon, self.frozen.as_deref(), &new_grad)?;
         if let Inner::Nlcg {
             conjugacy,
             restart,
@@ -6113,6 +6402,9 @@ impl Solver {
         let curved = !self.manifold.is_flat();
         let mut dir = self.dogleg_point(x, hess, &grad, radius);
         self.kill_at(x, &mut dir);
+        if let Some(mask) = self.frozen_mask(dir.len()) {
+            mask.clear(&mut dir);
+        }
         if curved {
             self.manifold.project_in_place(x, &mut dir);
         }
@@ -6145,6 +6437,11 @@ impl Solver {
         };
         let taken = l2(&p);
         let (ft, gt) = obj.value_and_gradient(trial.view());
+        // One trial. A non-finite answer is not a refused ratio: the radius
+        // stays, and the step is not counted.
+        if !crate::step::finite(ft, gt.view()) {
+            return Err(crate::step::non_finite());
+        }
         let pred = self.dogleg_pred(hess, &grad, &p);
         let rho = reduction_ratio(value - ft, pred);
         // No displacement cap: the boundary length is the step after the
@@ -6462,7 +6759,7 @@ impl Solver {
         if let Some(mut dir) = lbfgs_direct {
             dir = self.project_vec(x, &dir);
             dir = self.project_level_set_vec(&grad, &dir)?;
-            let (npos, nval, ngrad, moved) = accept_step(
+            let (npos, nval, ngrad, moved, _trial_missing) = accept_step(
                 obj,
                 x,
                 value,
@@ -6476,6 +6773,8 @@ impl Solver {
                     manifold: &self.manifold,
                 },
             );
+            // Accept::Step refuses the non-finite trial and keeps the
+            // last finite point. The refusal is not an error.
             if moved {
                 *x = npos;
                 value = nval;
@@ -6494,7 +6793,7 @@ impl Solver {
         // Copied before the rigid workspace is taken out of `self`.
         let search_atom_cap = self.search_atom_cap();
         if matches!(&self.inner, Inner::Sr1 { .. } | Inner::Sr2 { .. }) {
-            self.sr_trust_attempt(obj, x, &mut value, &mut grad, &start, &gold, &mut sr_secant);
+            self.sr_trust_attempt(obj, x, &mut value, &mut grad, &start, &gold, &mut sr_secant)?;
         }
         // The rigid projector for the trial directions: the workspace is
         // taken out of the session for the step so that the closure and
@@ -6535,6 +6834,7 @@ impl Solver {
             };
             let level_set_on = self.level_set.is_some();
             let cg_probe = self.cg_probe;
+            let missing_is_error = self.missing_oracle_is_error();
             let mut hold = WsHold::take(&mut self.rigid_ws);
             if rigid.mode != RigidMode::Off
                 && let Some(xs) = x.as_slice()
@@ -6584,6 +6884,9 @@ impl Solver {
                         self.istep,
                         line_options,
                     )?;
+                    if t.non_finite && missing_is_error {
+                        return Err(crate::step::non_finite());
+                    }
                     energy_stall = t.energy_noise;
                     let istep_before = self.istep;
                     *x = t.x;
@@ -6619,6 +6922,7 @@ impl Solver {
                         &mut grad,
                         ambient_x,
                         &self.precon,
+                        self.frozen.as_deref(),
                         self.metric_epoch,
                         self.accept,
                         self.istep,
@@ -6654,7 +6958,15 @@ impl Solver {
                     prev_alpha,
                     prev_gd,
                 } => {
-                    let z_now = metric_vector(&self.precon, &grad)?;
+                    let snap_dir = dir.clone();
+                    let snap_g = g_old.clone();
+                    let snap_z = z_old.clone();
+                    let snap_d = d_old.clone();
+                    let snap_init = *initialized;
+                    let snap_epoch = *z_epoch;
+                    let snap_alpha = *prev_alpha;
+                    let snap_gd = *prev_gd;
+                    let z_now = preconditioned(&self.precon, self.frozen.as_deref(), &grad)?;
                     if !*initialized || *z_epoch != self.metric_epoch {
                         // A new or replaced P makes z_old belong to the old
                         // matrix. This iteration is steepest descent in the
@@ -6700,12 +7012,23 @@ impl Solver {
                         1.0,
                         line_options,
                     )?;
+                    if t.non_finite && missing_is_error {
+                        *dir = snap_dir;
+                        g_old.assign(&snap_g);
+                        z_old.assign(&snap_z);
+                        d_old.assign(&snap_d);
+                        *initialized = snap_init;
+                        *z_epoch = snap_epoch;
+                        *prev_alpha = snap_alpha;
+                        *prev_gd = snap_gd;
+                        return Err(crate::step::non_finite());
+                    }
                     energy_stall = t.energy_noise;
                     *x = t.x;
                     value = t.f;
                     grad = t.g;
                     if t.moved || self.accept != Accept::Step {
-                        let z_new = metric_vector(&self.precon, &grad)?;
+                        let z_new = preconditioned(&self.precon, self.frozen.as_deref(), &grad)?;
                         if !t.moved {
                             *dir = nlcg_steepest(&z_new, self.accept, self.istep);
                             g_old.assign(&grad);
@@ -6809,6 +7132,9 @@ impl Solver {
                         1.0,
                         line_options,
                     )?;
+                    if t.non_finite && missing_is_error {
+                        return Err(crate::step::non_finite());
+                    }
                     energy_stall = t.energy_noise;
                     line_failed = t.line_failed;
                     let moved = t.moved;
@@ -6869,6 +7195,11 @@ impl Solver {
                         self.istep,
                         line_options,
                     )?;
+                    if t.non_finite && missing_is_error {
+                        m.assign(&m_old);
+                        v.assign(&v_old);
+                        return Err(crate::step::non_finite());
+                    }
                     energy_stall = t.energy_noise;
                     if t.moved {
                         *x = t.x;
@@ -6905,7 +7236,7 @@ impl Solver {
                         raw = project_tangent(grad.view(), &raw)?;
                     }
                     #[allow(unused_mut)]
-                    let mut steepest = metric_vector(&self.precon, &raw)?;
+                    let mut steepest = preconditioned(&self.precon, self.frozen.as_deref(), &raw)?;
                     rigid.force(&mut hold.ws, &mut steepest);
                     if level_set_on {
                         steepest = project_tangent(grad.view(), &steepest)?;
@@ -7044,6 +7375,24 @@ impl Solver {
                                 );
                             }
                             let bounds = obj.bounds();
+                            // A step that leaves the wide box is refused.
+                            // Clipping it onto that wall would accept a point
+                            // the step never proposed. A tighter objective
+                            // box, and a session coordinate box, still clip.
+                            #[cfg(feature = "highs")]
+                            let coordinate_box = boxed;
+                            #[cfg(not(feature = "highs"))]
+                            let coordinate_box = false;
+                            if Self::crosses_objective_box(
+                                coordinate_box,
+                                bounds.low.view(),
+                                bounds.high.view(),
+                                trial.view(),
+                            ) {
+                                state.restore(saved);
+                                *x = start;
+                                return Err(Error::StepCrossesBox);
+                            }
                             if (bounds.low.iter().any(|v| v.is_finite())
                                 || bounds.high.iter().any(|v| v.is_finite()))
                                 && trial.iter().all(|v| v.is_finite())
@@ -7115,7 +7464,8 @@ impl Solver {
                         let mut raw_new = grad.mapv(|g| -g);
                         rigid.force(&mut hold.ws, &mut raw_new);
                         #[allow(unused_mut)]
-                        let mut steep_new = metric_vector(&self.precon, &raw_new)?;
+                        let mut steep_new =
+                            preconditioned(&self.precon, self.frozen.as_deref(), &raw_new)?;
                         rigid.force(&mut hold.ws, &mut steep_new);
                         rigid.velocity(&mut hold.ws, &mut state.vel);
                         #[cfg(feature = "highs")]
@@ -7153,7 +7503,7 @@ impl Solver {
                     }
                     let old = x.clone();
                     let gold = grad.clone();
-                    let (npos, nval, ngrad, moved) = accept_step(
+                    let (npos, nval, ngrad, moved, trial_missing) = accept_step(
                         obj,
                         x,
                         value,
@@ -7167,6 +7517,23 @@ impl Solver {
                             manifold: &self.manifold,
                         },
                     );
+                    // One trial. A non-finite answer is an error only when no
+                    // shorter displacement along the same direction has a
+                    // value either: a step into a region the oracle does not
+                    // answer is refused, and the start stays.
+                    if trial_missing
+                        && missing_is_error
+                        && !shorter_trial_answers(
+                            obj,
+                            x,
+                            &dir,
+                            &self.control,
+                            self.atom_maxmove,
+                            &self.manifold,
+                        )
+                    {
+                        return Err(crate::step::non_finite());
+                    }
                     *x = npos;
                     value = nval;
                     grad = ngrad;
@@ -7321,7 +7688,18 @@ impl Solver {
     where
         O: DifferentiableObjective<f64> + ?Sized,
     {
-        let bounds = obj.bounds();
+        let origin = x.clone();
+        let frozen = self.frozen.clone();
+        let mask = crate::frozen::FrozenMask::new(frozen.as_deref(), origin.len());
+        // The box of a frozen coordinate has no width. No particle leaves
+        // the caller's value there, so every value the swarm compares
+        // belongs to a point the session may report.
+        let mut held = obj.bounds().clone();
+        if let Some(mask) = &mask {
+            mask.restore(&origin, &mut held.low);
+            mask.restore(&origin, &mut held.high);
+        }
+        let bounds = &held;
         let (n_particles, _inertia, _c1, _c2) = match &self.inner {
             Inner::Pso {
                 n_particles,
@@ -7332,6 +7710,19 @@ impl Solver {
             } => (*n_particles, *inertia, *c1, *c2),
             _ => unreachable!(),
         };
+        let prior = match &self.inner {
+            Inner::Pso { swarm, .. } => swarm.clone(),
+            _ => None,
+        };
+        // The values a swarm remembers belong to the frozen values it was
+        // drawn with. A caller that moves one starts another swarm.
+        if let (Some(mask), Inner::Pso { swarm, .. }) = (&mask, &mut self.inner)
+            && swarm
+                .as_ref()
+                .is_some_and(|state| !mask.agrees(&origin, &state.gbest_position))
+        {
+            *swarm = None;
+        }
         if match &self.inner {
             Inner::Pso { swarm, .. } => swarm.is_none(),
             _ => true,
@@ -7348,7 +7739,10 @@ impl Solver {
             let mut gbest_position = swarm[0].best_position.clone();
             let mut gbest_value = start_val;
             for _ in 1..n_particles {
-                let position = bounds.mkpoint(&mut rng);
+                let mut position = obj.bounds().mkpoint(&mut rng);
+                if let Some(mask) = &mask {
+                    mask.restore(&origin, &mut position);
+                }
                 let value = obj.eval(position.view());
                 let particle = Particle {
                     velocity: random_velocity(bounds, &mut rng),
@@ -7371,7 +7765,7 @@ impl Solver {
                 });
             }
         }
-        if let Inner::Pso {
+        let reported = if let Inner::Pso {
             swarm: Some(state),
             inertia,
             c1,
@@ -7389,20 +7783,38 @@ impl Solver {
                 &mut state.rng,
             );
             *x = state.gbest_position.clone();
+            if let Some(mask) = &mask {
+                mask.restore(&origin, x);
+            }
             let (value, grad) = obj.value_and_gradient(x.view());
-            self.steps += 1;
-            return Ok(self.finish(
-                value,
-                x,
-                &grad,
+            // gbest is the point this step would keep. A non-finite answer
+            // there drops the swarm update and leaves the start.
+            if !crate::step::finite(value, grad.view()) {
+                None
+            } else {
+                Some((value, grad))
+            }
+        } else {
+            unreachable!("PSO slot populated above")
+        };
+        let Some((value, grad)) = reported else {
+            *x = origin;
+            if let Inner::Pso { swarm, .. } = &mut self.inner {
+                *swarm = prior;
+            }
+            return Err(crate::step::non_finite());
+        };
+        self.steps += 1;
+        Ok(self.finish(
+            value,
+            x,
+            &grad,
+            self.stationarity_norm(x, &grad),
+            self.control.classify(
                 self.stationarity_norm(x, &grad),
-                self.control.classify(
-                    self.stationarity_norm(x, &grad),
-                    self.free_len(obj.bounds()),
-                ),
-            ));
-        }
-        unreachable!("PSO slot populated above")
+                self.free_len(obj.bounds()),
+            ),
+        ))
     }
 
     fn sr_opening_radius(&self) -> f64 {
@@ -7436,14 +7848,15 @@ impl Solver {
         start: &Array1<f64>,
         gold: &Array1<f64>,
         secant: &mut Option<(Array1<f64>, Array1<f64>)>,
-    ) where
+    ) -> Result<()>
+    where
         O: DifferentiableObjective<f64> + ?Sized,
     {
         let radius = self.sr_radius;
         let model = match &self.inner {
             Inner::Sr1 { h, .. } => h.clone(),
             Inner::Sr2 { b, .. } => b.clone(),
-            _ => return,
+            _ => return Ok(()),
         };
         let (_, rmax) = sr_trust_limits(
             self.control.istep,
@@ -7467,8 +7880,15 @@ impl Solver {
             let ev = obj.value_and_gradient(trial.view());
             ft = ev.0;
             gt = ev.1;
-            finite = ft.is_finite() && gt.iter().all(|v| v.is_finite());
-            if finite {
+            if !crate::step::finite(ft, gt.view()) {
+                // None would keep this trial, so the missing answer is the
+                // error and the radius stays. Step, energy and nonmonotone
+                // refuse it and shrink the radius.
+                if self.missing_oracle_is_error() {
+                    return Err(crate::step::non_finite());
+                }
+            } else {
+                finite = true;
                 rho = reduction_ratio(*value - ft, predicted_reduction(&model, grad, &p));
             }
         }
@@ -7481,6 +7901,7 @@ impl Solver {
             *value = ft;
             *grad = gt;
         }
+        Ok(())
     }
     fn reset_overlay(&mut self) {
         match &mut self.overlay {
@@ -7876,10 +8297,7 @@ impl Solver {
                 what: "requires an L-BFGS session",
             });
         }
-        let cap = self
-            .lbfgs_step()
-            .capped_limit()
-            .unwrap_or(crate::lbfgs::EON_MAX_MOVE);
+        let cap = self.motion_cap().unwrap_or(crate::lbfgs::EON_MAX_MOVE);
         self.trust = on;
         self.trust_delta = cap;
         self.trust_max = cap;
@@ -8474,230 +8892,299 @@ impl Solver {
         #[cfg(feature = "highs")]
         let boxed = self.has_coordinate_box();
         let mut overlay = std::mem::replace(&mut self.overlay, Overlay::None);
-        match &mut overlay {
-            Overlay::QuickMin(state, session) => {
-                #[allow(unused_mut)]
-                let mut force = grad.mapv(|g| -g);
-                #[cfg(feature = "highs")]
-                if boxed {
-                    crate::box_objective::project_tangent(obj.bounds(), x, &mut force);
-                    crate::box_objective::project_tangent(obj.bounds(), x, &mut state.vel);
-                }
-                let dx = quickmin_session_step(state, session, x, &force);
-                let mut trial = &*x + &dx;
-                if crate::quickmin::eon_reference(&session.options) {
-                    if let Some(cap) = self.atom_maxmove {
-                        crate::step::scale_step_atom_plain(x, &mut trial, cap);
-                    } else if let Some(cap) = self.control.maxmove_cap() {
-                        crate::step::scale_step(x, &mut trial, cap);
+        // An error inside an arm used to drop the overlay that was taken
+        // out above. The closure returns that error after the write-back.
+        let applied = (|| -> Result<()> {
+            match &mut overlay {
+                Overlay::QuickMin(state, session) => {
+                    #[allow(unused_mut)]
+                    let mut force = grad.mapv(|g| -g);
+                    #[cfg(feature = "highs")]
+                    if boxed {
+                        crate::box_objective::project_tangent(obj.bounds(), x, &mut force);
+                        crate::box_objective::project_tangent(obj.bounds(), x, &mut state.vel);
                     }
-                } else {
-                    apply_caps(x, &mut trial, self.atom_maxmove, self.control.maxmove_cap());
-                }
-                trial = obj.bounds().clip(trial.view());
-                if session.options.rescale_on_clamp {
-                    quickmin_rescale_velocity(&mut state.vel, &dx, &(&trial - &*x));
-                }
-                *x = trial;
-                let ev = obj.value_and_gradient(x.view());
-                value = ev.0;
-                grad = ev.1;
-                #[cfg(feature = "highs")]
-                if boxed {
-                    crate::box_objective::project_tangent(obj.bounds(), x, &mut state.vel);
-                }
-            }
-            Overlay::Ode12r(state) => {
-                // Forward Euler on P^{-1} F with the ODE12r acceptance test.
-                // A rejected trial keeps x, value and grad; the next call
-                // reads them from the cache and retries with a shorter h.
-                #[allow(unused_mut)]
-                let mut force = grad.mapv(|g| -g);
-                #[allow(unused_mut)]
-                let mut steepest = metric_vector(&self.precon, &force)?;
-                #[cfg(feature = "highs")]
-                if boxed {
-                    crate::box_objective::project_tangent(obj.bounds(), x, &mut force);
-                    crate::box_objective::project_tangent(obj.bounds(), x, &mut steepest);
-                }
-                let h = state.open();
-                let dx = steepest.mapv(|v| h * v);
-                let proposed = &*x + &dx;
-                let mut trial = proposed.clone();
-                apply_caps(x, &mut trial, self.atom_maxmove, self.control.maxmove_cap());
-                trial = obj.bounds().clip(trial.view());
-                // Only a move the cap or the box changed is shorter than h.
-                // The length ratio of an unchanged move rounds, and one ulp
-                // under h would trip the capped-move floor below.
-                let h_taken = if trial == proposed {
-                    h
-                } else {
-                    crate::ode12r::taken_step(h, &dx, &(&trial - &*x))
-                };
-                let (trial_value, trial_grad) = obj.value_and_gradient(trial.view());
-                #[allow(unused_mut)]
-                let mut force_new = trial_grad.mapv(|g| -g);
-                #[allow(unused_mut)]
-                let mut steepest_new = metric_vector(&self.precon, &force_new)?;
-                #[cfg(feature = "highs")]
-                if boxed {
-                    crate::box_objective::project_tangent(obj.bounds(), &trial, &mut force_new);
-                    crate::box_objective::project_tangent(obj.bounds(), &trial, &mut steepest_new);
-                }
-                let verdict = state.judge(&force, &steepest, &force_new, &steepest_new, h_taken);
-                // An accepted move that the cap shortened is a length the
-                // surface took; the next trial starts no shorter, so the
-                // error estimate of a cap-bound move cannot shrink the
-                // step below the cap it is already held at.
-                if verdict.accepted && h_taken < h {
-                    state.h = state.h.max(h_taken);
-                }
-                if verdict.accepted {
+                    let saved_state = state.clone();
+                    let saved_session = session.clone();
+                    let dx = quickmin_session_step(state, session, x, &force);
+                    let mut trial = &*x + &dx;
+                    if crate::quickmin::eon_reference(&session.options) {
+                        if let Some(cap) = self.atom_maxmove {
+                            crate::step::scale_step_atom_plain(x, &mut trial, cap);
+                        } else if let Some(cap) = self.control.maxmove_cap() {
+                            crate::step::scale_step(x, &mut trial, cap);
+                        }
+                    } else {
+                        apply_caps(x, &mut trial, self.atom_maxmove, self.control.maxmove_cap());
+                    }
+                    let bounds = obj.bounds();
+                    // A step that leaves the wide box is refused. Clipping
+                    // it onto that wall would accept a point the step never
+                    // proposed. A tighter objective box, and a session
+                    // coordinate box, still clip.
+                    #[cfg(feature = "highs")]
+                    let coordinate_box = boxed;
+                    #[cfg(not(feature = "highs"))]
+                    let coordinate_box = false;
+                    if Self::crosses_objective_box(
+                        coordinate_box,
+                        bounds.low.view(),
+                        bounds.high.view(),
+                        trial.view(),
+                    ) {
+                        *state = saved_state;
+                        *session = saved_session;
+                        return Err(Error::StepCrossesBox);
+                    }
+                    trial = bounds.clip(trial.view());
+                    if session.options.rescale_on_clamp {
+                        quickmin_rescale_velocity(&mut state.vel, &dx, &(&trial - &*x));
+                    }
+                    let ev = obj.value_and_gradient(trial.view());
+                    // One trial. A non-finite answer puts the velocity and the
+                    // step length back and leaves x where it was.
+                    if !crate::step::finite(ev.0, ev.1.view()) {
+                        *state = saved_state;
+                        *session = saved_session;
+                        return Err(crate::step::non_finite());
+                    }
                     *x = trial;
-                    value = trial_value;
-                    grad = trial_grad;
+                    value = ev.0;
+                    grad = ev.1;
+                    #[cfg(feature = "highs")]
+                    if boxed {
+                        crate::box_objective::project_tangent(obj.bounds(), x, &mut state.vel);
+                    }
                 }
-            }
-            Overlay::Diis(state) => {
-                let alpha = diis_alpha;
-                let cap = diis_atom_cap.or(diis_euclidean_cap);
-                let gnorm_now = l2(&grad);
-                state.push(x.clone(), grad.clone());
-                let image = gdiis_point(state.positions(), state.gradients(), alpha, cap);
-                let built = state.gradients().len() >= 2;
-                let gdiis_dir = image.and_then(|y| {
-                    let d = &y - &*x;
-                    (d.dot2(&grad) < 0.0 && l2(&d) > 1e-16).then_some(d)
-                });
-                let tried_gdiis = gdiis_dir.is_some();
-                let (dir, open, direct) = if let Some(d) = gdiis_dir {
-                    (d, 1.0, 1.0)
-                } else {
-                    if built {
+                Overlay::Ode12r(state) => {
+                    // Forward Euler on P^{-1} F with the ODE12r acceptance test.
+                    // A rejected trial keeps x, value and grad; the next call
+                    // reads them from the cache and retries with a shorter h.
+                    #[allow(unused_mut)]
+                    let mut force = grad.mapv(|g| -g);
+                    #[allow(unused_mut)]
+                    let mut steepest =
+                        preconditioned(&self.precon, self.frozen.as_deref(), &force)?;
+                    #[cfg(feature = "highs")]
+                    if boxed {
+                        crate::box_objective::project_tangent(obj.bounds(), x, &mut force);
+                        crate::box_objective::project_tangent(obj.bounds(), x, &mut steepest);
+                    }
+                    let h = state.open();
+                    let dx = steepest.mapv(|v| h * v);
+                    let proposed = &*x + &dx;
+                    let mut trial = proposed.clone();
+                    apply_caps(x, &mut trial, self.atom_maxmove, self.control.maxmove_cap());
+                    trial = obj.bounds().clip(trial.view());
+                    // Only a move the cap or the box changed is shorter than h.
+                    // The length ratio of an unchanged move rounds, and one ulp
+                    // under h would trip the capped-move floor below.
+                    let h_taken = if trial == proposed {
+                        h
+                    } else {
+                        crate::ode12r::taken_step(h, &dx, &(&trial - &*x))
+                    };
+                    let (trial_value, trial_grad) = obj.value_and_gradient(trial.view());
+                    // One trial. The acceptance test shortens h for the next
+                    // step, so a non-finite answer is not a rejection it can
+                    // recover from here. h stays at the length this trial used.
+                    if !crate::step::finite(trial_value, trial_grad.view()) {
+                        return Err(crate::step::non_finite());
+                    }
+                    #[allow(unused_mut)]
+                    let mut force_new = trial_grad.mapv(|g| -g);
+                    #[allow(unused_mut)]
+                    let mut steepest_new =
+                        preconditioned(&self.precon, self.frozen.as_deref(), &force_new)?;
+                    #[cfg(feature = "highs")]
+                    if boxed {
+                        crate::box_objective::project_tangent(obj.bounds(), &trial, &mut force_new);
+                        crate::box_objective::project_tangent(
+                            obj.bounds(),
+                            &trial,
+                            &mut steepest_new,
+                        );
+                    }
+                    let verdict =
+                        state.judge(&force, &steepest, &force_new, &steepest_new, h_taken);
+                    // An accepted move that the cap shortened is a length the
+                    // surface took; the next trial starts no shorter, so the
+                    // error estimate of a cap-bound move cannot shrink the
+                    // step below the cap it is already held at.
+                    if verdict.accepted && h_taken < h {
+                        state.h = state.h.max(h_taken);
+                    }
+                    if verdict.accepted {
+                        *x = trial;
+                        value = trial_value;
+                        grad = trial_grad;
+                    }
+                }
+                Overlay::Diis(state) => {
+                    let alpha = diis_alpha;
+                    let cap = diis_atom_cap.or(diis_euclidean_cap);
+                    let gnorm_now = l2(&grad);
+                    let saved = state.clone();
+                    state.push(x.clone(), grad.clone());
+                    let image = gdiis_point(state.positions(), state.gradients(), alpha, cap);
+                    let built = state.gradients().len() >= 2;
+                    let gdiis_dir = image.and_then(|y| {
+                        let d = &y - &*x;
+                        (d.dot2(&grad) < 0.0 && l2(&d) > 1e-16).then_some(d)
+                    });
+                    let tried_gdiis = gdiis_dir.is_some();
+                    let (dir, open, direct) = if let Some(d) = gdiis_dir {
+                        (d, 1.0, 1.0)
+                    } else {
+                        if built {
+                            state.clear();
+                        }
+                        (grad.mapv(|g| -g), self.istep, self.istep)
+                    };
+                    let t = take_session_step(
+                        obj,
+                        x,
+                        value,
+                        &grad,
+                        dir.view(),
+                        open,
+                        self.linesearch,
+                        &self.control,
+                        self.atom_maxmove,
+                        self.accept,
+                        &mut self.e_hist,
+                        &self.manifold,
+                        self.level_set,
+                        direct,
+                        line_options,
+                    )?;
+                    if t.non_finite && self.missing_oracle_is_error() {
+                        *state = saved;
+                        return Err(crate::step::non_finite());
+                    }
+                    energy_stall = t.energy_noise;
+                    let force_fell = l2(&t.g) < gnorm_now;
+                    if tried_gdiis && !(t.moved && force_fell) {
                         state.clear();
                     }
-                    (grad.mapv(|g| -g), self.istep, self.istep)
-                };
-                let t = take_session_step(
-                    obj,
-                    x,
-                    value,
-                    &grad,
-                    dir.view(),
-                    open,
-                    self.linesearch,
-                    &self.control,
-                    self.atom_maxmove,
-                    self.accept,
-                    &mut self.e_hist,
-                    &self.manifold,
-                    self.level_set,
-                    direct,
-                    line_options,
-                )?;
-                energy_stall = t.energy_noise;
-                let force_fell = l2(&t.g) < gnorm_now;
-                if tried_gdiis && !(t.moved && force_fell) {
-                    state.clear();
-                }
-                *x = t.x;
-                value = t.f;
-                grad = t.g;
-                if self.accept != Accept::Step {
-                    self.istep = qn_istep(&self.control);
-                }
-            }
-
-            Overlay::GromacsSteep(_) | Overlay::GromacsCg(_) | Overlay::GromacsLbfgs(_) => {
-                unreachable!("GROMACS methods are dispatched before generic overlays")
-            }
-            Overlay::GpMin(_) => {
-                unreachable!("GPMin is dispatched before generic overlays")
-            }
-            Overlay::Rcg(state) => {
-                let linesearch = self.linesearch;
-                let caps = crate::step::Caps {
-                    atom: self.atom_maxmove,
-                    euclid: self.control.maxmove_cap(),
-                };
-                // `grad` is already the projected gradient of the stop.
-                // The step converts this Euclidean gradient once, in the
-                // field the stop reads: the horizontal gradient, the
-                // session tangent projection and transport, and the bond
-                // cut of a constraint set.
-                let egrad = rcg_egrad;
-                let field = field::ProjectedField::new(self);
-                let clip_stays = self.manifold.coordinate_clip_stays_on_set();
-                // The noise rule of every other method: a step whose best
-                // finite decrease misses `c * eps_f` is kept at its start.
-                let best_decrease = std::cell::Cell::new(f64::NEG_INFINITY);
-                let saw_trial = std::cell::Cell::new(false);
-                let start_value = value;
-                let probe = |p: ArrayView1<'_, f64>| {
-                    let (f, g) = obj.value_and_gradient(p);
-                    if f.is_finite() {
-                        saw_trial.set(true);
-                        best_decrease.set(best_decrease.get().max(start_value - f));
+                    *x = t.x;
+                    value = t.f;
+                    grad = t.g;
+                    if self.accept != Accept::Step {
+                        self.istep = qn_istep(&self.control);
                     }
-                    (f, g)
-                };
-                let held = state.clone();
-                let moved = if let Some(set) = self.constraints.as_deref() {
-                    let bonded = crate::rcg::BondedManifold::new(&field, set);
-                    crate::rcg::rcg_step(
-                        &bonded,
-                        &bonded,
-                        state,
-                        x,
-                        value,
-                        &egrad,
-                        linesearch,
-                        caps,
-                        Some(obj.bounds()),
-                        clip_stays,
-                        probe,
-                    )
-                } else {
-                    crate::rcg::rcg_step(
-                        &field,
-                        &crate::rcg::Infallible,
-                        state,
-                        x,
-                        value,
-                        &egrad,
-                        linesearch,
-                        caps,
-                        Some(obj.bounds()),
-                        clip_stays,
-                        probe,
-                    )
-                };
-                let moved = moved?;
-                let noise = saw_trial.get()
-                    && self
-                        .control
-                        .noise_floor
-                        .is_some_and(|floor| floor.stalled_on_energy(best_decrease.get()));
-                // The caller converts the gradient returned here, and
-                // `egrad2rgrad` is not idempotent on the Poincare ball, the
-                // positive orthant or SPD. A kept start returns its
-                // Euclidean gradient, as a moved step does. Its memory is
-                // the one held before the step: the step built its
-                // direction and step length at the refused point.
-                if noise {
-                    energy_stall = true;
-                    grad = egrad;
-                    *state = held;
-                } else {
-                    *x = moved.x;
-                    value = moved.value;
-                    grad = moved.egrad;
                 }
-            }
 
-            Overlay::None => {}
-        }
+                Overlay::GromacsSteep(_) | Overlay::GromacsCg(_) | Overlay::GromacsLbfgs(_) => {
+                    unreachable!("GROMACS methods are dispatched before generic overlays")
+                }
+                Overlay::GpMin(_) => {
+                    unreachable!("GPMin is dispatched before generic overlays")
+                }
+                Overlay::Rcg(state) => {
+                    let linesearch = self.linesearch;
+                    let caps = crate::step::Caps {
+                        atom: self.atom_maxmove,
+                        euclid: self.control.maxmove_cap(),
+                    };
+                    // `grad` is already the projected gradient of the stop.
+                    // The step converts this Euclidean gradient once, in the
+                    // field the stop reads: the horizontal gradient, the
+                    // session tangent projection and transport, and the bond
+                    // cut of a constraint set.
+                    let egrad = rcg_egrad;
+                    let field = field::ProjectedField::new(self);
+                    let clip_stays = self.manifold.coordinate_clip_stays_on_set();
+                    // The noise rule of every other method: a step whose best
+                    // finite decrease misses `c * eps_f` is kept at its start.
+                    let best_decrease = std::cell::Cell::new(f64::NEG_INFINITY);
+                    let saw_trial = std::cell::Cell::new(false);
+                    let saw_non_finite = std::cell::Cell::new(false);
+                    let start_value = value;
+                    let probe = |p: ArrayView1<'_, f64>| {
+                        let (f, g) = obj.value_and_gradient(p);
+                        if crate::step::finite(f, g.view()) {
+                            saw_trial.set(true);
+                            best_decrease.set(best_decrease.get().max(start_value - f));
+                        } else {
+                            saw_non_finite.set(true);
+                        }
+                        (f, g)
+                    };
+                    let held = state.clone();
+                    let moved = if let Some(set) = self.constraints.as_deref() {
+                        let bonded = crate::rcg::BondedManifold::new(&field, set);
+                        crate::rcg::rcg_step(
+                            &bonded,
+                            &bonded,
+                            state,
+                            x,
+                            value,
+                            &egrad,
+                            linesearch,
+                            caps,
+                            Some(obj.bounds()),
+                            clip_stays,
+                            probe,
+                        )
+                    } else {
+                        crate::rcg::rcg_step(
+                            &field,
+                            &crate::rcg::Infallible,
+                            state,
+                            x,
+                            value,
+                            &egrad,
+                            linesearch,
+                            caps,
+                            Some(obj.bounds()),
+                            clip_stays,
+                            probe,
+                        )
+                    };
+                    let moved = match moved {
+                        Ok(moved) => moved,
+                        Err(err) => {
+                            *state = held;
+                            return Err(err);
+                        }
+                    };
+                    // The search stayed, or the point it would keep is not
+                    // finite, and it never evaluated a finite trial.
+                    if (saw_non_finite.get() && !saw_trial.get())
+                        || !crate::step::finite(moved.value, moved.egrad.view())
+                    {
+                        *state = held;
+                        return Err(crate::step::non_finite());
+                    }
+                    let noise = saw_trial.get()
+                        && self
+                            .control
+                            .noise_floor
+                            .is_some_and(|floor| floor.stalled_on_energy(best_decrease.get()));
+                    // The caller converts the gradient returned here, and
+                    // `egrad2rgrad` is not idempotent on the Poincare ball, the
+                    // positive orthant or SPD. A kept start returns its
+                    // Euclidean gradient, as a moved step does. Its memory is
+                    // the one held before the step: the step built its
+                    // direction and step length at the refused point.
+                    if noise {
+                        energy_stall = true;
+                        grad = egrad;
+                        *state = held;
+                    } else {
+                        *x = moved.x;
+                        value = moved.value;
+                        grad = moved.egrad;
+                    }
+                }
+
+                Overlay::None => {}
+            }
+            Ok(())
+        })();
         self.overlay = overlay;
+        applied?;
         *value_out = value;
         *grad_out = grad;
         *energy_out = energy_stall;
@@ -8767,7 +9254,7 @@ where
     if level_set.is_some() {
         direction = project_tangent(grad.view(), &direction)?;
     }
-    let (x, f, g, moved) = accept_step(
+    let (x, f, g, moved, non_finite) = accept_step(
         obj,
         pos,
         value,
@@ -8791,6 +9278,7 @@ where
         line_stop: None,
         line_failed: false,
         no_update: false,
+        non_finite,
     })
 }
 

@@ -129,6 +129,7 @@ mod slepc_eps;
 /// Closed options for optional lowest-mode backends.
 pub mod slepc_kind;
 
+mod frozen;
 /// Scalar majorant and radii-polynomial comparisons.
 pub mod majorant;
 /// Embedded Riemannian manifolds (manopt_cpp proj / retr / transp).
@@ -168,7 +169,7 @@ mod restricted_trust;
 pub mod rigid;
 /// Cautious limited-memory Riemannian BFGS (Huang, Absil, Gallivan).
 pub mod rlbfgs;
-/// Bracketed scalar roots by bisection.
+/// Bracketed scalar roots by bisection and by Brent's method.
 pub mod root;
 /// Tangent-space truncated conjugate gradients and trust-radius updates.
 pub mod rtr;
@@ -349,7 +350,10 @@ pub use rcg::{
     RCG_WOLFE_MAX_ITER, RcgBeta, RcgMin, RcgOptions, RcgTransport, minimize_rcg, scaled_transport,
 };
 pub use report::{Report, Status, StopReason};
-pub use rigid::{RigidMode, RigidRequest, RigidWorkspace, align_rigid};
+pub use rigid::{
+    RigidMode, RigidRequest, RigidWorkspace, SuperpositionError, align_rigid,
+    quaternion_from_spectrum, rigid_quaternion, rigid_rotation, rotation_about_origin,
+};
 pub use rlbfgs::{
     HUANG_ARMIJO, HUANG_BACKTRACK, HUANG_CAUTIOUS_SLOPE, HUANG_GRADIENT_RATIO,
     HUANG_LINESEARCH_MAX, HUANG_MEMORY, Rlbfgs, minimize_rlbfgs,
@@ -372,8 +376,8 @@ pub use slq::{
 };
 pub use small_eigen::{
     SmallEigenError, SymmetricEig, TridiagVectors, TridiagonalEig, TrustStep, jacobi_symmetric,
-    jacobi_symmetric_limited, symmetric_eigh, symmetric_tridiagonalized, tridiagonal_eig,
-    trust_region_step,
+    jacobi_symmetric_fixed, jacobi_symmetric_limited, symmetric_eigh, symmetric_tridiagonalized,
+    tridiagonal_eig, tridiagonal_eig_in_place, trust_region_step,
 };
 pub use sqnm::{Sqnm, SqnmConfig, SqnmPlane, SqnmStep};
 pub use stationary::{

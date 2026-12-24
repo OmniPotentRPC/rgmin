@@ -414,6 +414,11 @@ pub(crate) struct Taken {
     /// ASE's search set `no_update`. The trial is kept and the BFGS
     /// inverse Hessian is left unchanged.
     pub no_update: bool,
+    /// The point the search would keep is not finite, or every trial it
+    /// evaluated was not finite. A finite trial that the search then
+    /// rejects is not this case: the caller can still shorten and accept
+    /// another point.
+    pub non_finite: bool,
 }
 
 /// The report of a driver that runs no session: `||g||_2`, no gradient.
@@ -542,12 +547,13 @@ where
     let amax = cap_alpha(dir, control, atom_maxmove);
     let mut best_decrease = f64::NEG_INFINITY;
     let mut saw_trial = false;
+    let mut saw_non_finite = false;
     let stalled = |saw: bool, best: f64| {
         saw && control
             .noise_floor
             .is_some_and(|floor| floor.stalled_on_energy(best))
     };
-    let unmoved = |energy_noise: bool, line_stop| Taken {
+    let unmoved = |energy_noise: bool, line_stop, non_finite: bool| Taken {
         x: pos.clone(),
         f: value,
         g: grad.clone(),
@@ -557,13 +563,18 @@ where
         line_stop,
         line_failed: false,
         no_update: false,
+        non_finite,
     };
     let result = linesearch.search_from_result_with_options(
         |x| {
             let (f, g) = obj.value_and_gradient(x);
-            if f.is_finite() {
+            // A finite value with a non-finite gradient is not a trial the
+            // energy test can use. Counting it would hide the refusal.
+            if finite(f, g.view()) {
                 saw_trial = true;
                 best_decrease = best_decrease.max(value - f);
+            } else {
+                saw_non_finite = true;
             }
             (f, g)
         },
@@ -576,22 +587,32 @@ where
         options,
     );
     let line_stop = result.stop_reason;
+    // No accepted trial. The search failed because every answer was
+    // non-finite only when it never saw a finite one.
     let Some(out) = result.step else {
-        return unmoved(stalled(saw_trial, best_decrease), line_stop);
+        return unmoved(
+            stalled(saw_trial, best_decrease),
+            line_stop,
+            saw_non_finite && !saw_trial,
+        );
     };
     let trial = obj.bounds().clip(out.x.view());
     let (x, f, g) = if trial == out.x {
         (out.x, out.f, out.g)
     } else {
         let (f, g) = obj.value_and_gradient(trial.view());
-        if f.is_finite() {
+        if finite(f, g.view()) {
             saw_trial = true;
             best_decrease = best_decrease.max(value - f);
         }
         (trial, f, g)
     };
-    if !f.is_finite() || g.iter().any(|value| !value.is_finite()) {
-        return unmoved(stalled(saw_trial, best_decrease), line_stop);
+    // The search selected this point and it is not finite, so it is not
+    // kept. That is the error only when no trial in the search was finite.
+    // A finite trial that was not selected is a rejected step, and the
+    // start stays.
+    if !finite(f, g.view()) {
+        return unmoved(stalled(saw_trial, best_decrease), line_stop, !saw_trial);
     }
     let accepted = match control.ftol_rel {
         Some(_) => f - value <= control.ftol_slack(value),
@@ -633,9 +654,10 @@ where
             line_stop,
             line_failed: false,
             no_update: false,
+            non_finite: false,
         }
     } else {
-        unmoved(energy_noise, line_stop)
+        unmoved(energy_noise, line_stop, false)
     }
 }
 
@@ -676,6 +698,7 @@ where
         line_stop: None,
         line_failed: true,
         no_update: false,
+        non_finite: false,
     };
     let LineSearch::Wolfe { c1, c2, maxiter } = linesearch else {
         return unmoved();
@@ -700,6 +723,21 @@ where
     if obj.bounds().clip(out.x.view()) != out.x {
         return unmoved();
     }
+    // The search ended on this point. A non-finite answer is not a step.
+    if !finite(out.f, out.g.view()) {
+        return Taken {
+            x: pos.clone(),
+            f: value,
+            g: grad.clone(),
+            alpha: 0.0,
+            moved: false,
+            energy_noise: false,
+            line_stop: None,
+            line_failed: false,
+            no_update: false,
+            non_finite: true,
+        };
+    }
     Taken {
         x: out.x,
         f: out.f,
@@ -710,6 +748,7 @@ where
         line_stop: None,
         line_failed: false,
         no_update: result.no_update,
+        non_finite: false,
     }
 }
 

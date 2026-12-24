@@ -8,9 +8,9 @@
 
 use ndarray::{Array1, ArrayView1};
 
-/// Bounds on the length a step takes, in the units of the host.
+/// Floor of the fallback length, used only when the pair measures none.
+/// A positive finite spectral length is not raised or lowered to it.
 const ALPHA_MIN: f64 = 1e-12;
-const ALPHA_MAX: f64 = 1e12;
 
 /// Barzilai-Borwein length `(s · s) / (s · y)` of a move `s` and the change
 /// `y` of the gradient along it: the inverse of the curvature the move has
@@ -44,6 +44,10 @@ pub fn bb1_length(s: ArrayView1<'_, f64>, y: ArrayView1<'_, f64>) -> Option<f64>
 }
 
 /// Spectral descent direction `-α g`.
+///
+/// A positive finite length from [`bb1_length`] is the step. A pair that
+/// measures no positive curvature, or a missing pair, uses `istep`, and
+/// an `istep` below the fallback floor is raised to that floor.
 pub fn bb_direction(
     s: Option<&Array1<f64>>,
     y: Option<&Array1<f64>>,
@@ -54,7 +58,7 @@ pub fn bb_direction(
         (Some(s), Some(y)) => bb1_length(s.view(), y.view()),
         _ => None,
     };
-    let alpha = alpha.map_or(istep.max(ALPHA_MIN), |a| a.clamp(ALPHA_MIN, ALPHA_MAX));
+    let alpha = alpha.unwrap_or_else(|| istep.max(ALPHA_MIN));
     g.mapv(|v| -alpha * v)
 }
 
@@ -83,5 +87,21 @@ mod tests {
         let g = array![1.0];
         assert_eq!(bb_direction(Some(&s), Some(&y), &g, 0.3), array![-0.3]);
         assert_eq!(bb_direction(None, None, &g, 0.3), array![-0.3]);
+    }
+
+    /// Curvature `1e13` has length `1e-13`. A positive length is the step,
+    /// so the direction is that length times the gradient.
+    #[test]
+    fn a_curvature_of_1e13_keeps_its_length() {
+        let s = array![1.0];
+        let y = array![1.0e13];
+        let length = bb1_length(s.view(), y.view()).unwrap();
+        let d = bb_direction(Some(&s), Some(&y), &array![1.0], 0.5);
+        assert_eq!(d[0], -length);
+        // A curvature of 1e-13 is a positive length as well, and it is kept.
+        let y_small = array![1.0e-13];
+        let long = bb1_length(s.view(), y_small.view()).unwrap();
+        let d_long = bb_direction(Some(&s), Some(&y_small), &array![1.0], 0.5);
+        assert_eq!(d_long[0], -long);
     }
 }

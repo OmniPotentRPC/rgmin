@@ -43,6 +43,7 @@ periodic-product = ["dep:rug"]
 
 [dependencies]
 eindir-core = { version = "0.6.0", features = ["capi"] }
+gauss-jacobi-quad = { version = "0.6.0", default-features = false, features = ["spectral"] }
 dlpk = { version = "0.1.5", features = ["ndarray"] }
 ndarray = "0.17"
 libm = "0.2.16"
@@ -75,11 +76,11 @@ pkg-config = { version = "0.3", optional = true }
 min_version = "0.10.17"
 
 [package.metadata.capi.header]
-name = "rgmin.h"
 subdirectory = ""
-# cbindgen output is not the installed header. It exports the internal
-# HiGHS imports (undefined HighsInt), wraps callbacks as Option_ structs,
-# and cargo-c turns the filename rgmin.h into the token RGMIN.H_MAJOR.
+# The installed header is the hand-written include/rgmin.h, which the include
+# section below copies. cbindgen output is not installed: it exports the
+# internal HiGHS imports (undefined HighsInt) and wraps callbacks as Option_
+# structs.
 generation = false
 enabled = true
 emit_version_constants = false

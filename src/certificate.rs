@@ -358,10 +358,12 @@ pub fn adjoint_functional_bar(
 
 /// Estimate the Morse gap of a projected self-adjoint operator.
 ///
-/// By Weyl's eigenvalue perturbation inequality for self-adjoint operators
-/// (Weyl 1912, <https://doi.org/10.1007/BF01456804>), each exact eigenvalue
-/// differs from the corresponding unperturbed eigenvalue by at most the
-/// spectral norm (Euclidean operator 2-norm) of the perturbation. Therefore
+/// By Weyl's inequality for the ordered eigenvalues of a sum of symmetric
+/// kernels (Weyl 1912, Satz I, <https://doi.org/10.1007/BF01456804>), each
+/// exact eigenvalue differs from the corresponding unperturbed eigenvalue
+/// by at most the leading eigenvalue of the perturbation. For a
+/// self-adjoint perturbation that leading eigenvalue is the spectral norm,
+/// the Euclidean operator 2-norm. Therefore
 /// `operator_lipschitz` must bound the spectral-norm Lipschitz constant of the
 /// projected self-adjoint operator over the existence ball (for example on
 /// `B(x0, 2 eta)`), so that `operator_lipschitz * ball.radius()` bounds the
