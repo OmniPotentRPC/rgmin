@@ -2934,6 +2934,24 @@ mod tests {
         assert!(lbfgs.stored);
     }
 
+    /// `replace_pairs` folds the previous flag into the last push. The
+    /// two-loop direction reads the pairs, not that flag, so flipping the
+    /// flag leaves the direction in place.
+    #[test]
+    fn the_direction_after_replace_pairs_ignores_the_stored_flag() {
+        let mut lbfgs = Lbfgs::with_capacity(4);
+        assert!(lbfgs.push(array![1.0, 0.0], array![2.0, 0.0]));
+        assert!(!lbfgs.push(array![0.0, 1.0], array![0.0, -1.0]));
+        assert!(!lbfgs.stored);
+        lbfgs.replace_pairs(vec![(array![0.0, 1.0], array![0.0, 4.0])]);
+        let g = array![1.0, -2.0];
+        let kept = lbfgs.direction(g.view());
+        let flag = lbfgs.stored;
+        lbfgs.stored = !flag;
+        let flipped = lbfgs.direction(g.view());
+        assert_eq!(kept, flipped, "stored was {flag}");
+    }
+
     /// `f = 1/2 (x^2 + 4 y^2 + 9 z^2)`. One atom. The gradient is `H x`.
     fn stiff(x: ArrayView1<f64>) -> (f64, Array1<f64>) {
         let g = array![x[0], 4.0 * x[1], 9.0 * x[2]];
