@@ -1,1 +1,0 @@
-`Accept::Step` refuses a non-finite trial and reports the last finite point. That refusal is not `Error::Oracle`. The error stays the trial the default policy would keep, and a search whose every trial is not finite.
