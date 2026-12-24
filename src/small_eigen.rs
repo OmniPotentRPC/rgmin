@@ -308,6 +308,47 @@ pub fn tridiagonal_eig(
     implicit_ql(diag, off, which)
 }
 
+/// Every eigenpair of a symmetric tridiagonal matrix, in storage of the caller.
+///
+/// A loop that solves one small matrix per iteration keeps the three slices
+/// between its solves, and nothing is allocated. `diag` holds the `n` diagonal
+/// entries. `off` holds the `n - 1` couplings and one spare entry behind them,
+/// whose value is not read. `vectors` has `n * n` entries, whose values are not
+/// read.
+///
+/// On return `diag[j]` is an eigenvalue and `vectors[j * n..(j + 1) * n]` its
+/// eigenvector. The pairs are those of [`tridiagonal_eig`], but they stay in the
+/// order in which the iteration leaves them, which is not the ascending one.
+/// `off` is used up. After an error the slices hold no result.
+///
+/// # Errors
+///
+/// [`SmallEigenError::NotFinite`], [`SmallEigenError::Shape`], and
+/// [`SmallEigenError::NotConverged`].
+pub fn tridiagonal_eig_in_place(
+    diag: &mut [f64],
+    off: &mut [f64],
+    vectors: &mut [f64],
+) -> Result<(), SmallEigenError> {
+    let n = diag.len();
+    let cells = n.checked_mul(n).ok_or(SmallEigenError::Shape)?;
+    if off.len() != n || vectors.len() != cells {
+        return Err(SmallEigenError::Shape);
+    }
+    if let Some(spare) = off.last_mut() {
+        *spare = 0.0;
+    }
+    if !slice_finite(diag) || !slice_finite(off) {
+        return Err(SmallEigenError::NotFinite);
+    }
+    set_identity(vectors, n);
+    ql_sweeps(diag, off, &mut Columns::Full(vectors), n)?;
+    if !slice_finite(diag) || !slice_finite(vectors) {
+        return Err(SmallEigenError::NotFinite);
+    }
+    Ok(())
+}
+
 /// Trust-region step from an eigendecomposition, by the secular equation.
 ///
 /// `values` and the columns of row-major `vectors` are eigenpairs of `B`.
@@ -374,10 +415,15 @@ fn load_symmetric(a: &[f64], n: usize) -> Result<Vec<f64>, SmallEigenError> {
 
 fn identity(n: usize) -> Vec<f64> {
     let mut vectors = vec![0.0; n * n];
+    set_identity(&mut vectors, n);
+    vectors
+}
+
+fn set_identity(vectors: &mut [f64], n: usize) {
+    vectors.fill(0.0);
     for i in 0..n {
         vectors[i * n + i] = 1.0;
     }
-    vectors
 }
 
 /// Sweeps of [`jacobi_symmetric`]. Cyclic Jacobi converges quadratically once
@@ -572,10 +618,13 @@ fn norm_bound(entries: &[f64]) -> f64 {
     blue_norm2(entries) * (1.0 + gamma(ROUNDINGS))
 }
 
-enum Columns {
+/// The part of the eigenvectors that the QL iteration rotates along.
+enum Columns<'a> {
     Skip,
-    First(Vec<f64>),
-    Full(Vec<f64>),
+    /// The first component of each vector.
+    First(&'a mut [f64]),
+    /// Vector `j` in entries `j * m .. (j + 1) * m`.
+    Full(&'a mut [f64]),
 }
 
 fn implicit_ql(
@@ -587,26 +636,25 @@ fn implicit_ql(
     let mut d = diag.to_vec();
     let mut e = vec![0.0; m];
     e[..m - 1].copy_from_slice(off);
-    let mut columns = match which {
-        TridiagVectors::Values => Columns::Skip,
+    let mut table = match which {
+        TridiagVectors::Values => Vec::new(),
         TridiagVectors::First => {
             let mut first = vec![0.0; m];
             first[0] = 1.0;
-            Columns::First(first)
+            first
         }
-        TridiagVectors::All => {
-            let mut z = vec![0.0; m * m];
-            for i in 0..m {
-                z[i * m + i] = 1.0;
-            }
-            Columns::Full(z)
-        }
+        TridiagVectors::All => identity(m),
+    };
+    let mut columns = match which {
+        TridiagVectors::Values => Columns::Skip,
+        TridiagVectors::First => Columns::First(&mut table),
+        TridiagVectors::All => Columns::Full(&mut table),
     };
     ql_sweeps(&mut d, &mut e, &mut columns, m)?;
-    if !slice_finite(&d) || !columns_finite(&columns) {
+    if !slice_finite(&d) || !slice_finite(&table) {
         return Err(SmallEigenError::NotFinite);
     }
-    pack_tridiagonal(&d, columns, m)
+    Ok(pack_tridiagonal(&d, &table, which, m))
 }
 
 /// Iterations of the implicit QL for one eigenvalue.
@@ -615,7 +663,7 @@ const QL_ITERATIONS: usize = 60;
 fn ql_sweeps(
     d: &mut [f64],
     e: &mut [f64],
-    columns: &mut Columns,
+    columns: &mut Columns<'_>,
     m: usize,
 ) -> Result<(), SmallEigenError> {
     if m <= 1 {
@@ -653,7 +701,7 @@ fn deflated_end(d: &[f64], e: &[f64], start: usize, m: usize) -> usize {
 fn wilkinson_chase(
     d: &mut [f64],
     e: &mut [f64],
-    columns: &mut Columns,
+    columns: &mut Columns<'_>,
     m: usize,
     start: usize,
     end: usize,
@@ -694,7 +742,7 @@ fn wilkinson_chase(
     }
 }
 
-fn rotate_columns(columns: &mut Columns, m: usize, i: usize, sine: f64, cosine: f64) {
+fn rotate_columns(columns: &mut Columns<'_>, m: usize, i: usize, sine: f64, cosine: f64) {
     match columns {
         Columns::Skip => {}
         Columns::First(first) => {
@@ -716,44 +764,32 @@ fn rotate_columns(columns: &mut Columns, m: usize, i: usize, sine: f64, cosine: 
     }
 }
 
-fn columns_finite(columns: &Columns) -> bool {
-    match columns {
-        Columns::Skip => true,
-        Columns::First(first) => slice_finite(first),
-        Columns::Full(z) => slice_finite(z),
-    }
-}
-
-fn pack_tridiagonal(
-    d: &[f64],
-    columns: Columns,
-    m: usize,
-) -> Result<TridiagonalEig, SmallEigenError> {
+fn pack_tridiagonal(d: &[f64], table: &[f64], which: TridiagVectors, m: usize) -> TridiagonalEig {
     let mut order: Vec<usize> = (0..m).collect();
     order.sort_by(|&left, &right| d[left].total_cmp(&d[right]));
     let values = order.iter().map(|&old| d[old]).collect();
-    let (first, vectors) = match columns {
-        Columns::Skip => (None, None),
-        Columns::First(row) => {
-            let first = order.iter().map(|&old| row[old]).collect();
+    let (first, vectors) = match which {
+        TridiagVectors::Values => (None, None),
+        TridiagVectors::First => {
+            let first = order.iter().map(|&old| table[old]).collect();
             (Some(first), None)
         }
-        Columns::Full(z) => {
+        TridiagVectors::All => {
             let mut vectors = vec![0.0; m * m];
             for (new_col, &old_col) in order.iter().enumerate() {
                 let src = old_col * m;
                 for row in 0..m {
-                    vectors[row * m + new_col] = z[src + row];
+                    vectors[row * m + new_col] = table[src + row];
                 }
             }
             (None, Some(vectors))
         }
     };
-    Ok(TridiagonalEig {
+    TridiagonalEig {
         values,
         first,
         vectors,
-    })
+    }
 }
 
 fn householder_tridiagonal(a: &[f64], m: usize) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
@@ -1461,6 +1497,65 @@ mod tests {
         for (left, right) in reduced.values.iter().zip(&jac.values) {
             assert!((left - right).abs() <= reduced.residual_bound + jac.residual_bound);
         }
+    }
+
+    #[test]
+    fn a_solve_in_borrowed_storage_returns_the_pairs_of_the_owned_one() {
+        const LARGEST: usize = 12;
+        let mut rng = StdRng::seed_from_u64(20261224);
+        // One set of slices serves every order, so each solve finds used storage.
+        let mut values = [f64::NAN; LARGEST];
+        let mut couplings = [f64::NAN; LARGEST];
+        let mut vectors = [f64::NAN; LARGEST * LARGEST];
+        for n in 0..=LARGEST {
+            let diag: Vec<f64> = (0..n).map(|_| rng.random_range(-1.0..1.0)).collect();
+            let off: Vec<f64> = (1..n).map(|_| rng.random_range(-1.0..1.0)).collect();
+            let owned = tridiagonal_eig(&diag, &off, TridiagVectors::All).unwrap();
+            let table = owned.vectors.unwrap();
+
+            let values = &mut values[..n];
+            let vectors = &mut vectors[..n * n];
+            values.copy_from_slice(&diag);
+            couplings[..off.len()].copy_from_slice(&off);
+            tridiagonal_eig_in_place(values, &mut couplings[..n], vectors).unwrap();
+
+            let mut order: Vec<usize> = (0..n).collect();
+            order.sort_by(|&left, &right| values[left].total_cmp(&values[right]));
+            for (col, &j) in order.iter().enumerate() {
+                assert_eq!(values[j].to_bits(), owned.values[col].to_bits());
+                for row in 0..n {
+                    assert_eq!(
+                        vectors[j * n + row].to_bits(),
+                        table[row * n + col].to_bits(),
+                        "order {n}, vector {j}, component {row}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_solve_in_borrowed_storage_refuses_bad_entries_and_shapes() {
+        let solve = |diag: &[f64], off: &[f64], cells: usize| {
+            tridiagonal_eig_in_place(&mut diag.to_vec(), &mut off.to_vec(), &mut vec![0.0; cells])
+        };
+        assert_eq!(
+            solve(&[1.0, f64::NAN], &[0.5, 0.0], 4),
+            Err(SmallEigenError::NotFinite)
+        );
+        assert_eq!(
+            solve(&[1.0, 2.0], &[f64::INFINITY, 0.0], 4),
+            Err(SmallEigenError::NotFinite)
+        );
+        for (couplings, cells) in [(1, 4), (3, 4), (2, 3), (2, 5)] {
+            assert_eq!(
+                solve(&[1.0, 2.0], &vec![0.0; couplings], cells),
+                Err(SmallEigenError::Shape),
+                "{couplings} couplings, {cells} cells"
+            );
+        }
+        // The spare entry is not an entry of the matrix.
+        assert_eq!(solve(&[1.0, 2.0], &[0.5, f64::NAN], 4), Ok(()));
     }
 
     #[test]
