@@ -128,27 +128,32 @@ pub fn rigid_quaternion(
     Ok(fit(source, target, masses)?.quaternion)
 }
 
-/// Quaternion selected from a Horn spectrum.
+/// Unit quaternion of the largest eigenvalue of a Horn matrix.
 ///
-/// `values` and `vectors` are the spectrum of the Horn matrix with the sums
-/// `S_ab = sum m source_a target_b` over the points of `source` and `target`.
-/// Column `j` of `vectors` is the eigenvector of `values[j]`. The clouds are
-/// taken about the origin, as in [`rotation_about_origin`]; a caller that fits
-/// a translation as well centres them first. The selection is the one
-/// [`rigid_quaternion`] uses. The scalar component is non-negative.
+/// Column `j` of `vectors` is the eigenvector of `values[j]`. An eigenvalue
+/// that is at most `tie` times the largest magnitude below the largest one
+/// counts as equal to it, and the result is the vector of their eigenspace
+/// closest to the identity. A `tie` that is negative or NaN counts as zero. The
+/// scalar component is non-negative. A spectrum that is all zero returns the
+/// identity quaternion.
+///
+/// The derivative of the quaternion divides by the gaps between the
+/// eigenvalues, and it has to leave out the columns that count as equal here.
+/// The caller therefore names the tolerance and uses it in both places.
+/// [`rigid_quaternion`] has no such caller. It decides a tie from the points,
+/// and turns a chain about its axis for any bend above their rounding.
 ///
 /// # Errors
 ///
-/// The errors of [`rigid_rotation`].
+/// [`SuperpositionError::NotFinite`] when an entry of the spectrum is not
+/// finite.
 pub fn quaternion_from_spectrum(
     values: &[f64; 4],
     vectors: &[[f64; 4]; 4],
-    source: &[f64],
-    target: &[f64],
-    masses: Option<&[f64]>,
+    tie: f64,
 ) -> Result<[f64; 4], SuperpositionError> {
-    check(source, target, masses)?;
-    Ok(select(values, vectors, source, target, masses)?.quaternion)
+    let (columns, count) = largest_columns(values, vectors, tie.max(0.0))?;
+    nearest_identity(&columns[..count])
 }
 
 fn fit(
@@ -269,6 +274,21 @@ fn select(
     target: &[f64],
     masses: Option<&[f64]>,
 ) -> Result<Placement, SuperpositionError> {
+    let (mut columns, mut count) = largest_columns(values, vectors, NEAR_TIE)?;
+    if count > 1 {
+        count = keep_least_residuals(&mut columns, count, source, target, masses)?;
+    }
+    nearest_identity(&columns[..count]).map(Placement::of)
+}
+
+/// The columns whose eigenvalue is at most `tie` times the largest magnitude
+/// below the largest one, and their number. They come first. A spectrum that is
+/// all zero has none.
+fn largest_columns(
+    values: &[f64; 4],
+    vectors: &[[f64; 4]; 4],
+    tie: f64,
+) -> Result<([[f64; 4]; 4], usize), SuperpositionError> {
     if !values
         .iter()
         .chain(vectors.iter().flatten())
@@ -279,28 +299,28 @@ fn select(
     let scale = values
         .iter()
         .fold(0.0_f64, |top, value| top.max(value.abs()));
-    if scale == 0.0 {
-        return Ok(Placement {
-            quaternion: [1.0, 0.0, 0.0, 0.0],
-            rotation: IDENTITY,
-        });
-    }
-    let top = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let mut columns = [[0.0; 4]; 4];
     let mut count = 0;
-    for column in (0..4).filter(|&column| top - values[column] <= NEAR_TIE * scale) {
-        columns[count] = vectors.map(|row| row[column]);
-        count += 1;
+    if scale > 0.0 {
+        let top = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        for column in (0..4).filter(|&column| top - values[column] <= tie * scale) {
+            columns[count] = vectors.map(|row| row[column]);
+            count += 1;
+        }
     }
-    if count > 1 {
-        count = keep_least_residuals(&mut columns, count, source, target, masses)?;
-    }
+    Ok((columns, count))
+}
 
+/// The unit vector closest to the identity in the span of orthonormal
+/// `columns`. Without a column every rotation is as good as the identity.
+fn nearest_identity(columns: &[[f64; 4]]) -> Result<[f64; 4], SuperpositionError> {
+    let Some(mut largest) = columns.first().copied() else {
+        return Ok([1.0, 0.0, 0.0, 0.0]);
+    };
     // One column goes through the same product with its scalar component as
     // several do, so a tie that comes or goes does not change the rounding.
     let mut projection = [0.0; 4];
-    let mut largest = columns[0];
-    for column in &columns[..count] {
+    for column in columns {
         for (entry, component) in projection.iter_mut().zip(column) {
             *entry += column[0] * component;
         }
@@ -313,7 +333,6 @@ fn select(
     let shortest = 1.0e-12;
     unit(projection, shortest)
         .or_else(|| unit(largest, 0.0))
-        .map(Placement::of)
         .ok_or(SuperpositionError::NotFinite)
 }
 

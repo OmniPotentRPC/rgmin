@@ -348,23 +348,75 @@ fn rounding_of_the_residual_does_not_split_a_tie() {
     );
 }
 
+fn horn_spectrum(source: &[f64], target: &[f64]) -> ([f64; 4], [[f64; 4]; 4]) {
+    let horn = horn_matrix(source, target, None);
+    crate::small_eigen::jacobi_symmetric_fixed(&horn, 4).unwrap()
+}
+
 #[test]
 fn a_spectrum_of_the_caller_gives_the_quaternion_of_the_fit() {
     let mut rng = StdRng::seed_from_u64(20);
     for atoms in 1..12 {
         let (source, _) = centred(&random_cloud(&mut rng, atoms), None, atoms as f64);
         let (target, _) = centred(&random_cloud(&mut rng, atoms), None, atoms as f64);
-        let horn = horn_matrix(&source, &target, None);
-        let (values, vectors) = crate::small_eigen::jacobi_symmetric_fixed(&horn, 4).unwrap();
-        let own = quaternion_from_spectrum(&values, &vectors, &source, &target, None).unwrap();
+        let (values, vectors) = horn_spectrum(&source, &target);
+        let own = quaternion_from_spectrum(&values, &vectors, 1.0e-10).unwrap();
         let fitted = fit_about_origin(&source, &target, None).unwrap().quaternion;
-        assert_eq!(own.map(f64::to_bits), fitted.map(f64::to_bits));
+        // Two atoms leave the turn about their line free. The fit takes another
+        // basis of the same span there.
+        let bound = if atoms == 2 {
+            gamma(FIT_ROUNDINGS)
+        } else {
+            0.0
+        };
+        let gap = widest(&own, &fitted);
+        assert!(gap <= bound, "{atoms} atoms: {gap:e}");
     }
-    let cloud = [0.0; 6];
-    let mut vectors = [[0.0; 4]; 4];
+    let nothing = [[0.0; 4]; 4];
+    assert_eq!(
+        quaternion_from_spectrum(&[0.0; 4], &nothing, 0.0),
+        Ok([1.0, 0.0, 0.0, 0.0])
+    );
+    let mut vectors = nothing;
     vectors[2][3] = f64::NAN;
     assert_eq!(
-        quaternion_from_spectrum(&[1.0; 4], &vectors, &cloud, &cloud, None),
+        quaternion_from_spectrum(&[1.0; 4], &vectors, 0.0),
         Err(SuperpositionError::NotFinite)
     );
+}
+
+/// A path through a straight chain changes the side of the bend. Below the tie
+/// of the caller the chain keeps its turn about the axis there, and the
+/// quaternion moves with the bend. Its best fit turns by half a turn.
+#[test]
+fn a_bend_below_the_tie_of_the_caller_does_not_turn_the_chain() {
+    let chain = |bend: f64, unit: f64| {
+        let cloud = [-0.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.8, bend, 0.0];
+        centred(&cloud.map(|value| value * unit), None, 3.0).0
+    };
+    let bend = 1.0e-11;
+    for unit in [1.0e-6, 1.0, 1.0e6] {
+        let target = chain(0.6, unit);
+        let quaternion = |bend: f64, tie: f64| {
+            let (values, vectors) = horn_spectrum(&chain(bend, unit), &target);
+            quaternion_from_spectrum(&values, &vectors, tie).unwrap()
+        };
+        let straight = quaternion(0.0, 1.0e-10);
+        // The bend changes the Horn matrix by 0.9 of itself, and the other two
+        // eigenvalues are 2.7 away. The two columns turn by 0.33 of the bend,
+        // and so does the projection of the identity on them, of length 0.98.
+        for side in [bend, -bend] {
+            let gap = widest(&quaternion(side, 1.0e-10), &straight);
+            assert!(
+                gap <= 0.34 * bend + gamma(FIT_ROUNDINGS),
+                "{side:e}: {gap:e}"
+            );
+        }
+        let fitted = rigid_quaternion(&chain(-bend, unit), &target, None).unwrap();
+        assert!(fitted[0] < 1.0e-3 && fitted[1].abs() > 0.9, "{fitted:?}");
+        for tie in [0.0, -1.0, f64::NAN] {
+            let turned = quaternion(-bend, tie);
+            assert!(turned[0] < 1.0e-3 && turned[1].abs() > 0.9, "{turned:?}");
+        }
+    }
 }
