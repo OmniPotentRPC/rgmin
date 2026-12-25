@@ -1,6 +1,7 @@
 #ifdef COUNT_WITHOUT_WRAP
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <stdlib.h>
 #endif
 #include "rgmin.h"
 
@@ -22,7 +23,11 @@ static manifold_free_fn real_manifold_free;
 static objective_free_fn real_objective_free;
 
 static void *next_symbol(const char *name) {
-    return dlsym(RTLD_NEXT, name);
+    void *sym = dlsym(RTLD_NEXT, name);
+    if (!sym) {
+        abort();
+    }
+    return sym;
 }
 #else
 void __real_rgmin_solver_free(rgmin_solver_t *solver);
@@ -44,87 +49,73 @@ static int objective_frees = 0;
 
 #ifdef COUNT_WITHOUT_WRAP
 void rgmin_solver_free(rgmin_solver_t *solver) {
-    if (solver) {
-        solver_frees++;
-    }
     if (!real_solver_free) {
         real_solver_free = (solver_free_fn)next_symbol("rgmin_solver_free");
     }
-    if (real_solver_free) {
-        real_solver_free(solver);
+    if (solver) {
+        solver_frees++;
     }
+    real_solver_free(solver);
 }
 
 void rgmin_lbfgs_pairs_free(rgmin_lbfgs_pairs_t *pairs) {
-    if (pairs) {
-        lbfgs_frees++;
-    }
     if (!real_lbfgs_free) {
         real_lbfgs_free = (lbfgs_free_fn)next_symbol("rgmin_lbfgs_pairs_free");
     }
-    if (real_lbfgs_free) {
-        real_lbfgs_free(pairs);
+    if (pairs) {
+        lbfgs_frees++;
     }
+    real_lbfgs_free(pairs);
 }
 
 void rgmin_rigid_workspace_free(rgmin_rigid_workspace_t *ws) {
-    if (ws) {
-        rigid_frees++;
-    }
     if (!real_rigid_free) {
         real_rigid_free = (rigid_free_fn)next_symbol("rgmin_rigid_workspace_free");
     }
-    if (real_rigid_free) {
-        real_rigid_free(ws);
+    if (ws) {
+        rigid_frees++;
     }
+    real_rigid_free(ws);
 }
 
 void rgmin_constraints_free(rgmin_constraints_t *set) {
-    if (set) {
-        constraints_frees++;
-    }
     if (!real_constraints_free) {
         real_constraints_free = (constraints_free_fn)next_symbol("rgmin_constraints_free");
     }
-    if (real_constraints_free) {
-        real_constraints_free(set);
+    if (set) {
+        constraints_frees++;
     }
+    real_constraints_free(set);
 }
 
 void rgmin_linesearch_free(rgmin_linesearch_t *search) {
-    if (search) {
-        linesearch_frees++;
-    }
     if (!real_linesearch_free) {
         real_linesearch_free = (linesearch_free_fn)next_symbol("rgmin_linesearch_free");
     }
-    if (real_linesearch_free) {
-        real_linesearch_free(search);
+    if (search) {
+        linesearch_frees++;
     }
+    real_linesearch_free(search);
 }
 
 void rgmin_manifold_free(rgmin_manifold_handle_t *manifold) {
-    if (manifold) {
-        manifold_frees++;
-    }
     if (!real_manifold_free) {
         real_manifold_free = (manifold_free_fn)next_symbol("rgmin_manifold_free");
     }
-    if (real_manifold_free) {
-        real_manifold_free(manifold);
+    if (manifold) {
+        manifold_frees++;
     }
+    real_manifold_free(manifold);
 }
 
 void eindir_objective_free(eindir_objective_t *obj) {
-    if (obj) {
-        objective_frees++;
-    }
     if (!real_objective_free) {
         real_objective_free = (objective_free_fn)next_symbol("eindir_objective_free");
     }
-    if (real_objective_free) {
-        real_objective_free(obj);
+    if (obj) {
+        objective_frees++;
     }
+    real_objective_free(obj);
 }
 #else
 void __wrap_rgmin_solver_free(rgmin_solver_t *solver) {

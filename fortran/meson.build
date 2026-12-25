@@ -4,7 +4,7 @@ fortran_moduledir = get_option('includedir') / 'rgmin' / 'fortran'
 # this target. The project warning level would also pass -Wpedantic.
 rgmin_fortran_lib = static_library(
     'rgmin_fortran',
-    files('rgmin_ffi.f90', 'rgmin.f90', 'rgmin_capnp.f90'),
+    files('rgmin_ffi.f90', 'rgmin.f90', 'rgmin_highs.f90', 'rgmin_capnp.f90'),
     fortran_args: ['-std=f2008', '-Wall', '-Wextra', '-Werror', '-fcheck=all'],
     override_options: ['warning_level=0'],
     install: true,

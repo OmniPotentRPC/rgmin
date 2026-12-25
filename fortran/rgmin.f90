@@ -96,10 +96,28 @@ module rgmin
     integer(c_int32_t) :: failed = RGMIN_SUCCESS
   end type rgmin_callbacks
 
+  type, private :: session_owner
+    type(c_ptr) :: raw
+    logical :: dead
+  end type session_owner
+
+  type, private :: solver_owner
+    type(c_ptr) :: raw
+    type(c_ptr) :: highs_box
+    logical :: dead
+  end type solver_owner
+
+  type, private :: session_slot
+    type(session_owner), pointer :: owner
+  end type session_slot
+
+  type, private :: solver_slot
+    type(solver_owner), pointer :: owner
+  end type solver_slot
+
   type, public :: solver_handle
     private
-    type(c_ptr), allocatable :: raw
-    type(c_ptr), allocatable :: highs_box
+    type(solver_slot), allocatable :: slot
   contains
     final :: solver_final
     procedure, private :: assign_solver
@@ -115,7 +133,7 @@ module rgmin
 
   type, public :: constraints_handle
     private
-    type(c_ptr), allocatable :: raw
+    type(session_slot), allocatable :: slot
   contains
     final :: constraints_final
     procedure, private :: assign_constraints
@@ -127,7 +145,7 @@ module rgmin
 
   type, public :: linesearch_handle
     private
-    type(c_ptr), allocatable :: raw
+    type(session_slot), allocatable :: slot
   contains
     final :: linesearch_final
     procedure, private :: assign_linesearch
@@ -139,7 +157,7 @@ module rgmin
 
   type, public :: lbfgs_pairs_handle
     private
-    type(c_ptr), allocatable :: raw
+    type(session_slot), allocatable :: slot
   contains
     final :: lbfgs_final
     procedure, private :: assign_lbfgs
@@ -154,7 +172,7 @@ module rgmin
 
   type, public :: rigid_workspace_handle
     private
-    type(c_ptr), allocatable :: raw
+    type(session_slot), allocatable :: slot
   contains
     final :: rigid_final
     procedure, private :: assign_rigid
@@ -167,7 +185,7 @@ module rgmin
 
   type, public :: manifold_handle
     private
-    type(c_ptr), allocatable :: raw
+    type(session_slot), allocatable :: slot
   contains
     final :: manifold_final
     procedure, private :: assign_manifold
@@ -179,7 +197,7 @@ module rgmin
 
   type, public :: objective_handle
     private
-    type(c_ptr), allocatable :: raw
+    type(session_slot), allocatable :: slot
   contains
     final :: objective_final
     procedure, private :: assign_objective
@@ -208,12 +226,17 @@ module rgmin
     module function highs_funptr() result(fun)
       type(c_funptr) :: fun
     end function highs_funptr
+    module recursive function c_string(raw) result(text)
+      type(c_ptr), intent(in) :: raw
+      character(len=:), allocatable :: text
+    end function c_string
   end interface
 
   private :: minimize_fortran, minimize_cfun
   private :: minimize_hess_fortran, minimize_hess_cfun
   private :: minimize_hvp_fortran, minimize_hvp_cfun
-  private :: raw_ptr, store_raw, note_failure, view_f64, c_string
+  private :: solver_live, session_live, solver_dead, session_dead
+  private :: put_solver, put_session, note_failure, view_f64, c_string
   private :: borrow_vector, user_ptr, drop_highs, highs_funptr
   private :: eval_proc, grad_proc, hess_proc, evalgrad_proc, curv_proc
   private :: hvp_proc, precond_proc, vec_precond_proc, h0_proc, highs_proc
@@ -419,7 +442,7 @@ contains
       return
     end if
     call solver_finalize(self)
-    call store_raw(self%raw, ptr)
+    call put_solver(self%slot, ptr)
     status = RGMIN_SUCCESS
   end subroutine solver_create
 
@@ -433,6 +456,10 @@ contains
     type(c_ptr), intent(in), optional :: user
     type(rgmin_callbacks), target :: box
     type(c_ptr) :: tensor
+    if (solver_dead(self%slot) .or. .not. c_associated(solver_live(self%slot))) then
+      status = RGMIN_INVALID_PARAMETER
+      return
+    end if
     box%eval => eval
     box%grad => grad
     box%user = user_ptr(user)
@@ -440,7 +467,7 @@ contains
     tensor = borrow_vector(x, status)
     if (status /= RGMIN_SUCCESS) return
     status = rgmin_solver_step( &
-      raw_ptr(self%raw), c_funloc(eval_trampoline), c_funloc(grad_trampoline), &
+      solver_live(self%slot), c_funloc(eval_trampoline), c_funloc(grad_trampoline), &
       c_loc(box), tensor, c_loc(report))
     call rgmin_tensor_free(tensor)
     if (box%failed /= RGMIN_SUCCESS) status = box%failed
@@ -455,10 +482,14 @@ contains
     integer(c_int32_t), intent(out) :: status
     type(c_ptr), intent(in), optional :: user
     type(c_ptr) :: tensor
+    if (solver_dead(self%slot) .or. .not. c_associated(solver_live(self%slot))) then
+      status = RGMIN_INVALID_PARAMETER
+      return
+    end if
     tensor = borrow_vector(x, status)
     if (status /= RGMIN_SUCCESS) return
     status = rgmin_solver_step( &
-      raw_ptr(self%raw), eval, grad, user_ptr(user), tensor, c_loc(report))
+      solver_live(self%slot), eval, grad, user_ptr(user), tensor, c_loc(report))
     call rgmin_tensor_free(tensor)
   end subroutine solver_step_c
 
@@ -469,10 +500,14 @@ contains
     type(c_ptr), intent(in), optional :: user
     type(rgmin_callbacks), pointer :: fresh
     type(c_ptr) :: fresh_ptr
+    if (solver_dead(self%slot) .or. .not. c_associated(solver_live(self%slot))) then
+      status = RGMIN_INVALID_PARAMETER
+      return
+    end if
     if (.not. present(callback)) then
       status = rgmin_solver_set_highs_callback( &
-        raw_ptr(self%raw), c_null_funptr, c_null_ptr)
-      if (status == 0) call drop_highs(self)
+        solver_live(self%slot), c_null_funptr, c_null_ptr)
+      if (status == 0) call drop_highs(self%slot%owner)
       return
     end if
     allocate(fresh)
@@ -481,14 +516,13 @@ contains
     fresh%failed = RGMIN_SUCCESS
     fresh_ptr = c_loc(fresh)
     status = rgmin_solver_set_highs_callback( &
-      raw_ptr(self%raw), highs_funptr(), fresh_ptr)
+      solver_live(self%slot), highs_funptr(), fresh_ptr)
     if (status /= 0) then
       deallocate(fresh)
       return
     end if
-    call drop_highs(self)
-    allocate(self%highs_box)
-    self%highs_box = fresh_ptr
+    call drop_highs(self%slot%owner)
+    self%slot%owner%highs_box = fresh_ptr
   end subroutine solver_set_highs
 
   recursive subroutine lbfgs_create(self, n, capacity, status)
@@ -503,7 +537,7 @@ contains
       return
     end if
     call lbfgs_finalize(self)
-    call store_raw(self%raw, ptr)
+    call put_session(self%slot, ptr)
     status = RGMIN_SUCCESS
   end subroutine lbfgs_create
 
@@ -514,7 +548,19 @@ contains
     integer(c_int32_t), intent(out), target :: stored
     integer(c_int32_t), intent(out) :: status
     stored = 0_c_int32_t
-    if (.not. allocated(self%raw) .or. .not. c_associated(self%raw)) then
+    if (.not. allocated(self%slot)) then
+      status = RGMIN_INVALID_PARAMETER
+      return
+    end if
+    if (.not. associated(self%slot%owner)) then
+      status = RGMIN_INVALID_PARAMETER
+      return
+    end if
+    if (self%slot%owner%dead) then
+      status = RGMIN_INVALID_PARAMETER
+      return
+    end if
+    if (.not. c_associated(self%slot%owner%raw)) then
       status = RGMIN_INVALID_PARAMETER
       return
     end if
@@ -523,19 +569,34 @@ contains
       return
     end if
     status = rgmin_lbfgs_pairs_push( &
-      self%raw, c_loc(s), c_loc(y), int(size(s), c_size_t), c_loc(stored))
+      self%slot%owner%raw, c_loc(s), c_loc(y), int(size(s), c_size_t), c_loc(stored))
   end subroutine lbfgs_push
 
   recursive subroutine lbfgs_count(self, n, status)
     class(lbfgs_pairs_handle), intent(in) :: self
     integer(c_size_t), intent(out) :: n
     integer(c_int32_t), intent(out) :: status
-    if (.not. allocated(self%raw) .or. .not. c_associated(self%raw)) then
+    if (.not. allocated(self%slot)) then
       n = 0_c_size_t
       status = RGMIN_INVALID_PARAMETER
       return
     end if
-    n = rgmin_lbfgs_pairs_count(self%raw)
+    if (.not. associated(self%slot%owner)) then
+      n = 0_c_size_t
+      status = RGMIN_INVALID_PARAMETER
+      return
+    end if
+    if (self%slot%owner%dead) then
+      n = 0_c_size_t
+      status = RGMIN_INVALID_PARAMETER
+      return
+    end if
+    if (.not. c_associated(self%slot%owner%raw)) then
+      n = 0_c_size_t
+      status = RGMIN_INVALID_PARAMETER
+      return
+    end if
+    n = rgmin_lbfgs_pairs_count(self%slot%owner%raw)
     status = RGMIN_SUCCESS
   end subroutine lbfgs_count
 
@@ -543,13 +604,13 @@ contains
     class(rigid_workspace_handle), intent(inout) :: self
     integer(c_int32_t), intent(out) :: status
     type(c_ptr) :: ptr
-    call rigid_finalize(self)
     ptr = rgmin_rigid_workspace_new()
     if (.not. c_associated(ptr)) then
       status = RGMIN_INVALID_PARAMETER
       return
     end if
-    call store_raw(self%raw, ptr)
+    call rigid_finalize(self)
+    call put_session(self%slot, ptr)
     status = RGMIN_SUCCESS
   end subroutine rigid_create
 
@@ -557,49 +618,49 @@ contains
     class(solver_handle), intent(inout) :: self
     type(c_ptr), intent(in) :: ptr
     call solver_finalize(self)
-    call store_raw(self%raw, ptr)
+    call put_solver(self%slot, ptr)
   end subroutine adopt_solver
 
   recursive subroutine adopt_constraints(self, ptr)
     class(constraints_handle), intent(inout) :: self
     type(c_ptr), intent(in) :: ptr
     call constraints_finalize(self)
-    call store_raw(self%raw, ptr)
+    call put_session(self%slot, ptr)
   end subroutine adopt_constraints
 
   recursive subroutine adopt_linesearch(self, ptr)
     class(linesearch_handle), intent(inout) :: self
     type(c_ptr), intent(in) :: ptr
     call linesearch_finalize(self)
-    call store_raw(self%raw, ptr)
+    call put_session(self%slot, ptr)
   end subroutine adopt_linesearch
 
   recursive subroutine adopt_lbfgs(self, ptr)
     class(lbfgs_pairs_handle), intent(inout) :: self
     type(c_ptr), intent(in) :: ptr
     call lbfgs_finalize(self)
-    call store_raw(self%raw, ptr)
+    call put_session(self%slot, ptr)
   end subroutine adopt_lbfgs
 
   recursive subroutine adopt_rigid(self, ptr)
     class(rigid_workspace_handle), intent(inout) :: self
     type(c_ptr), intent(in) :: ptr
     call rigid_finalize(self)
-    call store_raw(self%raw, ptr)
+    call put_session(self%slot, ptr)
   end subroutine adopt_rigid
 
   recursive subroutine adopt_manifold(self, ptr)
     class(manifold_handle), intent(inout) :: self
     type(c_ptr), intent(in) :: ptr
     call manifold_finalize(self)
-    call store_raw(self%raw, ptr)
+    call put_session(self%slot, ptr)
   end subroutine adopt_manifold
 
   recursive subroutine adopt_objective(self, ptr)
     class(objective_handle), intent(inout) :: self
     type(c_ptr), intent(in) :: ptr
     call objective_finalize(self)
-    call store_raw(self%raw, ptr)
+    call put_session(self%slot, ptr)
   end subroutine adopt_objective
 
   recursive subroutine release_solver(self)
@@ -640,164 +701,226 @@ contains
   recursive subroutine move_solver(self, src)
     class(solver_handle), intent(inout) :: self
     type(solver_handle), intent(inout) :: src
-    if (c_associated(raw_ptr(self%raw), raw_ptr(src%raw))) return
+    if (c_associated(solver_live(self%slot), solver_live(src%slot))) return
+    if (solver_dead(src%slot)) return
     call solver_finalize(self)
-    if (allocated(src%raw)) call move_alloc(src%raw, self%raw)
-    if (allocated(src%highs_box)) call move_alloc(src%highs_box, self%highs_box)
+    if (allocated(src%slot)) then
+      call move_alloc(src%slot, self%slot)
+    else if (allocated(self%slot)) then
+      deallocate(self%slot)
+    end if
   end subroutine move_solver
 
   recursive subroutine move_constraints(self, src)
     class(constraints_handle), intent(inout) :: self
     type(constraints_handle), intent(inout) :: src
-    if (c_associated(raw_ptr(self%raw), raw_ptr(src%raw))) return
+    if (c_associated(session_live(self%slot), session_live(src%slot))) return
+    if (session_dead(src%slot)) return
     call constraints_finalize(self)
-    if (allocated(src%raw)) call move_alloc(src%raw, self%raw)
+    if (allocated(src%slot)) then
+      call move_alloc(src%slot, self%slot)
+    else if (allocated(self%slot)) then
+      deallocate(self%slot)
+    end if
   end subroutine move_constraints
 
   recursive subroutine move_linesearch(self, src)
     class(linesearch_handle), intent(inout) :: self
     type(linesearch_handle), intent(inout) :: src
-    if (c_associated(raw_ptr(self%raw), raw_ptr(src%raw))) return
+    if (c_associated(session_live(self%slot), session_live(src%slot))) return
+    if (session_dead(src%slot)) return
     call linesearch_finalize(self)
-    if (allocated(src%raw)) call move_alloc(src%raw, self%raw)
+    if (allocated(src%slot)) then
+      call move_alloc(src%slot, self%slot)
+    else if (allocated(self%slot)) then
+      deallocate(self%slot)
+    end if
   end subroutine move_linesearch
 
   recursive subroutine move_lbfgs(self, src)
     class(lbfgs_pairs_handle), intent(inout) :: self
     type(lbfgs_pairs_handle), intent(inout) :: src
-    if (c_associated(raw_ptr(self%raw), raw_ptr(src%raw))) return
+    if (c_associated(session_live(self%slot), session_live(src%slot))) return
+    if (session_dead(src%slot)) return
     call lbfgs_finalize(self)
-    if (allocated(src%raw)) call move_alloc(src%raw, self%raw)
+    if (allocated(src%slot)) then
+      call move_alloc(src%slot, self%slot)
+    else if (allocated(self%slot)) then
+      deallocate(self%slot)
+    end if
   end subroutine move_lbfgs
 
   recursive subroutine move_rigid(self, src)
     class(rigid_workspace_handle), intent(inout) :: self
     type(rigid_workspace_handle), intent(inout) :: src
-    if (c_associated(raw_ptr(self%raw), raw_ptr(src%raw))) return
+    if (c_associated(session_live(self%slot), session_live(src%slot))) return
+    if (session_dead(src%slot)) return
     call rigid_finalize(self)
-    if (allocated(src%raw)) call move_alloc(src%raw, self%raw)
+    if (allocated(src%slot)) then
+      call move_alloc(src%slot, self%slot)
+    else if (allocated(self%slot)) then
+      deallocate(self%slot)
+    end if
   end subroutine move_rigid
 
   recursive subroutine move_manifold(self, src)
     class(manifold_handle), intent(inout) :: self
     type(manifold_handle), intent(inout) :: src
-    if (c_associated(raw_ptr(self%raw), raw_ptr(src%raw))) return
+    if (c_associated(session_live(self%slot), session_live(src%slot))) return
+    if (session_dead(src%slot)) return
     call manifold_finalize(self)
-    if (allocated(src%raw)) call move_alloc(src%raw, self%raw)
+    if (allocated(src%slot)) then
+      call move_alloc(src%slot, self%slot)
+    else if (allocated(self%slot)) then
+      deallocate(self%slot)
+    end if
   end subroutine move_manifold
 
   recursive subroutine move_objective(self, src)
     class(objective_handle), intent(inout) :: self
     type(objective_handle), intent(inout) :: src
-    if (c_associated(raw_ptr(self%raw), raw_ptr(src%raw))) return
+    if (c_associated(session_live(self%slot), session_live(src%slot))) return
+    if (session_dead(src%slot)) return
     call objective_finalize(self)
-    if (allocated(src%raw)) call move_alloc(src%raw, self%raw)
+    if (allocated(src%slot)) then
+      call move_alloc(src%slot, self%slot)
+    else if (allocated(self%slot)) then
+      deallocate(self%slot)
+    end if
   end subroutine move_objective
 
   recursive subroutine assign_solver(lhs, rhs)
     class(solver_handle), intent(inout) :: lhs
     class(solver_handle), intent(in) :: rhs
-    if (c_associated(raw_ptr(lhs%raw), raw_ptr(rhs%raw))) error stop RGMIN_HANDLE_NOT_ASSIGNABLE
+    if (c_associated(solver_live(lhs%slot), solver_live(rhs%slot))) error stop RGMIN_HANDLE_NOT_ASSIGNABLE
     error stop RGMIN_HANDLE_NOT_ASSIGNABLE
   end subroutine assign_solver
 
   recursive subroutine assign_constraints(lhs, rhs)
     class(constraints_handle), intent(inout) :: lhs
     class(constraints_handle), intent(in) :: rhs
-    if (c_associated(raw_ptr(lhs%raw), raw_ptr(rhs%raw))) error stop RGMIN_HANDLE_NOT_ASSIGNABLE
+    if (c_associated(session_live(lhs%slot), session_live(rhs%slot))) error stop RGMIN_HANDLE_NOT_ASSIGNABLE
     error stop RGMIN_HANDLE_NOT_ASSIGNABLE
   end subroutine assign_constraints
 
   recursive subroutine assign_linesearch(lhs, rhs)
     class(linesearch_handle), intent(inout) :: lhs
     class(linesearch_handle), intent(in) :: rhs
-    if (c_associated(raw_ptr(lhs%raw), raw_ptr(rhs%raw))) error stop RGMIN_HANDLE_NOT_ASSIGNABLE
+    if (c_associated(session_live(lhs%slot), session_live(rhs%slot))) error stop RGMIN_HANDLE_NOT_ASSIGNABLE
     error stop RGMIN_HANDLE_NOT_ASSIGNABLE
   end subroutine assign_linesearch
 
   recursive subroutine assign_lbfgs(lhs, rhs)
     class(lbfgs_pairs_handle), intent(inout) :: lhs
     class(lbfgs_pairs_handle), intent(in) :: rhs
-    if (c_associated(raw_ptr(lhs%raw), raw_ptr(rhs%raw))) error stop RGMIN_HANDLE_NOT_ASSIGNABLE
+    if (c_associated(session_live(lhs%slot), session_live(rhs%slot))) error stop RGMIN_HANDLE_NOT_ASSIGNABLE
     error stop RGMIN_HANDLE_NOT_ASSIGNABLE
   end subroutine assign_lbfgs
 
   recursive subroutine assign_rigid(lhs, rhs)
     class(rigid_workspace_handle), intent(inout) :: lhs
     class(rigid_workspace_handle), intent(in) :: rhs
-    if (c_associated(raw_ptr(lhs%raw), raw_ptr(rhs%raw))) error stop RGMIN_HANDLE_NOT_ASSIGNABLE
+    if (c_associated(session_live(lhs%slot), session_live(rhs%slot))) error stop RGMIN_HANDLE_NOT_ASSIGNABLE
     error stop RGMIN_HANDLE_NOT_ASSIGNABLE
   end subroutine assign_rigid
 
   recursive subroutine assign_manifold(lhs, rhs)
     class(manifold_handle), intent(inout) :: lhs
     class(manifold_handle), intent(in) :: rhs
-    if (c_associated(raw_ptr(lhs%raw), raw_ptr(rhs%raw))) error stop RGMIN_HANDLE_NOT_ASSIGNABLE
+    if (c_associated(session_live(lhs%slot), session_live(rhs%slot))) error stop RGMIN_HANDLE_NOT_ASSIGNABLE
     error stop RGMIN_HANDLE_NOT_ASSIGNABLE
   end subroutine assign_manifold
 
   recursive subroutine assign_objective(lhs, rhs)
     class(objective_handle), intent(inout) :: lhs
     class(objective_handle), intent(in) :: rhs
-    if (c_associated(raw_ptr(lhs%raw), raw_ptr(rhs%raw))) error stop RGMIN_HANDLE_NOT_ASSIGNABLE
+    if (c_associated(session_live(lhs%slot), session_live(rhs%slot))) error stop RGMIN_HANDLE_NOT_ASSIGNABLE
     error stop RGMIN_HANDLE_NOT_ASSIGNABLE
   end subroutine assign_objective
 
   recursive subroutine solver_finalize(self)
     type(solver_handle), intent(inout) :: self
-    if (allocated(self%raw)) then
-      if (c_associated(self%raw)) call rgmin_solver_free(self%raw)
-      deallocate(self%raw)
-    end if
-    call drop_highs(self)
+    type(c_ptr) :: ptr
+    if (.not. allocated(self%slot)) return
+    if (.not. associated(self%slot%owner)) return
+    if (self%slot%owner%dead) return
+    ptr = self%slot%owner%raw
+    self%slot%owner%raw = c_null_ptr
+    self%slot%owner%dead = .true.
+    if (c_associated(ptr)) call rgmin_solver_free(ptr)
+    call drop_highs(self%slot%owner)
   end subroutine solver_finalize
 
   recursive subroutine constraints_finalize(self)
     type(constraints_handle), intent(inout) :: self
-    if (allocated(self%raw)) then
-      if (c_associated(self%raw)) call rgmin_constraints_free(self%raw)
-      deallocate(self%raw)
-    end if
+    type(c_ptr) :: ptr
+    if (.not. allocated(self%slot)) return
+    if (.not. associated(self%slot%owner)) return
+    if (self%slot%owner%dead) return
+    ptr = self%slot%owner%raw
+    self%slot%owner%raw = c_null_ptr
+    self%slot%owner%dead = .true.
+    if (c_associated(ptr)) call rgmin_constraints_free(ptr)
   end subroutine constraints_finalize
 
   recursive subroutine linesearch_finalize(self)
     type(linesearch_handle), intent(inout) :: self
-    if (allocated(self%raw)) then
-      if (c_associated(self%raw)) call rgmin_linesearch_free(self%raw)
-      deallocate(self%raw)
-    end if
+    type(c_ptr) :: ptr
+    if (.not. allocated(self%slot)) return
+    if (.not. associated(self%slot%owner)) return
+    if (self%slot%owner%dead) return
+    ptr = self%slot%owner%raw
+    self%slot%owner%raw = c_null_ptr
+    self%slot%owner%dead = .true.
+    if (c_associated(ptr)) call rgmin_linesearch_free(ptr)
   end subroutine linesearch_finalize
 
   recursive subroutine lbfgs_finalize(self)
     type(lbfgs_pairs_handle), intent(inout) :: self
-    if (allocated(self%raw)) then
-      if (c_associated(self%raw)) call rgmin_lbfgs_pairs_free(self%raw)
-      deallocate(self%raw)
-    end if
+    type(c_ptr) :: ptr
+    if (.not. allocated(self%slot)) return
+    if (.not. associated(self%slot%owner)) return
+    if (self%slot%owner%dead) return
+    ptr = self%slot%owner%raw
+    self%slot%owner%raw = c_null_ptr
+    self%slot%owner%dead = .true.
+    if (c_associated(ptr)) call rgmin_lbfgs_pairs_free(ptr)
   end subroutine lbfgs_finalize
 
   recursive subroutine rigid_finalize(self)
     type(rigid_workspace_handle), intent(inout) :: self
-    if (allocated(self%raw)) then
-      if (c_associated(self%raw)) call rgmin_rigid_workspace_free(self%raw)
-      deallocate(self%raw)
-    end if
+    type(c_ptr) :: ptr
+    if (.not. allocated(self%slot)) return
+    if (.not. associated(self%slot%owner)) return
+    if (self%slot%owner%dead) return
+    ptr = self%slot%owner%raw
+    self%slot%owner%raw = c_null_ptr
+    self%slot%owner%dead = .true.
+    if (c_associated(ptr)) call rgmin_rigid_workspace_free(ptr)
   end subroutine rigid_finalize
 
   recursive subroutine manifold_finalize(self)
     type(manifold_handle), intent(inout) :: self
-    if (allocated(self%raw)) then
-      if (c_associated(self%raw)) call rgmin_manifold_free(self%raw)
-      deallocate(self%raw)
-    end if
+    type(c_ptr) :: ptr
+    if (.not. allocated(self%slot)) return
+    if (.not. associated(self%slot%owner)) return
+    if (self%slot%owner%dead) return
+    ptr = self%slot%owner%raw
+    self%slot%owner%raw = c_null_ptr
+    self%slot%owner%dead = .true.
+    if (c_associated(ptr)) call rgmin_manifold_free(ptr)
   end subroutine manifold_finalize
 
   recursive subroutine objective_finalize(self)
     type(objective_handle), intent(inout) :: self
-    if (allocated(self%raw)) then
-      if (c_associated(self%raw)) call eindir_objective_free(self%raw)
-      deallocate(self%raw)
-    end if
+    type(c_ptr) :: ptr
+    if (.not. allocated(self%slot)) return
+    if (.not. associated(self%slot%owner)) return
+    if (self%slot%owner%dead) return
+    ptr = self%slot%owner%raw
+    self%slot%owner%raw = c_null_ptr
+    self%slot%owner%dead = .true.
+    if (c_associated(ptr)) call eindir_objective_free(ptr)
   end subroutine objective_finalize
 
   impure elemental subroutine solver_final(self)
@@ -835,15 +958,14 @@ contains
     call objective_finalize(self)
   end subroutine objective_final
 
-  recursive subroutine drop_highs(self)
-    class(solver_handle), intent(inout) :: self
+  recursive subroutine drop_highs(owner)
+    type(solver_owner), pointer, intent(inout) :: owner
     type(rgmin_callbacks), pointer :: box
-    if (.not. allocated(self%highs_box)) return
-    if (c_associated(self%highs_box)) then
-      call c_f_pointer(self%highs_box, box)
-      if (associated(box)) deallocate(box)
-    end if
-    deallocate(self%highs_box)
+    if (.not. associated(owner)) return
+    if (.not. c_associated(owner%highs_box)) return
+    call c_f_pointer(owner%highs_box, box)
+    if (associated(box)) deallocate(box)
+    owner%highs_box = c_null_ptr
   end subroutine drop_highs
 
   recursive function eval_trampoline(user, x, value_out) bind(C) result(status)
@@ -1195,76 +1317,73 @@ contains
     end if
   end function user_ptr
 
-  recursive function c_string(raw) result(text)
-    type(c_ptr), intent(in) :: raw
-    character(len=:), allocatable :: text
-    character(kind=c_char), pointer :: bytes(:)
-    character(kind=c_char), pointer :: ch
-    type(c_ptr) :: letter
-    integer(c_intptr_t) :: addr
-    integer :: n, i
-    if (.not. c_associated(raw)) then
-      text = ""
-      return
-    end if
-    n = 0
-    addr = transfer(raw, addr)
-    do
-      letter = transfer(addr, letter)
-      call c_f_pointer(letter, ch)
-      if (ch == c_null_char) exit
-      n = n + 1
-      addr = addr + 1_c_intptr_t
-      if (n >= 1048576) exit
-    end do
-    allocate(character(len=n) :: text)
-    if (n == 0) return
-    call c_f_pointer(raw, bytes, [n])
-    do i = 1, n
-      text(i:i) = bytes(i)
-    end do
-  end function c_string
-
-  pure recursive function raw_ptr(slot) result(ptr)
-    type(c_ptr), allocatable, intent(in) :: slot
+  recursive function solver_live(slot) result(ptr)
+    type(solver_slot), allocatable, intent(in) :: slot
     type(c_ptr) :: ptr
-    if (allocated(slot)) then
-      ptr = slot
-    else
-      ptr = c_null_ptr
-    end if
-  end function raw_ptr
+    ptr = c_null_ptr
+    if (.not. allocated(slot)) return
+    if (.not. associated(slot%owner)) return
+    if (slot%owner%dead) return
+    ptr = slot%owner%raw
+  end function solver_live
 
-  recursive subroutine store_raw(slot, ptr)
-    type(c_ptr), allocatable, intent(inout) :: slot
+  recursive function session_live(slot) result(ptr)
+    type(session_slot), allocatable, intent(in) :: slot
+    type(c_ptr) :: ptr
+    ptr = c_null_ptr
+    if (.not. allocated(slot)) return
+    if (.not. associated(slot%owner)) return
+    if (slot%owner%dead) return
+    ptr = slot%owner%raw
+  end function session_live
+
+  recursive function solver_dead(slot) result(dead)
+    type(solver_slot), allocatable, intent(in) :: slot
+    logical :: dead
+    dead = .false.
+    if (.not. allocated(slot)) return
+    if (.not. associated(slot%owner)) return
+    dead = slot%owner%dead
+  end function solver_dead
+
+  recursive function session_dead(slot) result(dead)
+    type(session_slot), allocatable, intent(in) :: slot
+    logical :: dead
+    dead = .false.
+    if (.not. allocated(slot)) return
+    if (.not. associated(slot%owner)) return
+    dead = slot%owner%dead
+  end function session_dead
+
+  recursive subroutine put_solver(slot, ptr)
+    type(solver_slot), allocatable, intent(inout) :: slot
     type(c_ptr), intent(in) :: ptr
-    if (allocated(slot)) deallocate(slot)
-    if (c_associated(ptr)) then
+    type(solver_owner), pointer :: fresh
+    if (.not. c_associated(ptr)) return
+    if (.not. allocated(slot)) then
       allocate(slot)
-      slot = ptr
+      nullify(slot%owner)
     end if
-  end subroutine store_raw
+    allocate(fresh)
+    fresh%raw = ptr
+    fresh%highs_box = c_null_ptr
+    fresh%dead = .false.
+    slot%owner => fresh
+  end subroutine put_solver
+
+  recursive subroutine put_session(slot, ptr)
+    type(session_slot), allocatable, intent(inout) :: slot
+    type(c_ptr), intent(in) :: ptr
+    type(session_owner), pointer :: fresh
+    if (.not. c_associated(ptr)) return
+    if (.not. allocated(slot)) then
+      allocate(slot)
+      nullify(slot%owner)
+    end if
+    allocate(fresh)
+    fresh%raw = ptr
+    fresh%dead = .false.
+    slot%owner => fresh
+  end subroutine put_session
 
 end module rgmin
-
-submodule (rgmin) rgmin_highs
-  implicit none
-contains
-  module procedure highs_funptr
-    fun = c_funloc(highs_trampoline)
-  end procedure highs_funptr
-
-  recursive subroutine highs_trampoline(kind, message, interrupt, user) bind(C)
-    integer(c_int32_t), value :: kind
-    type(c_ptr), value :: message
-    integer(c_int32_t), intent(inout) :: interrupt
-    type(c_ptr), value :: user
-    type(rgmin_callbacks), pointer :: box
-    character(len=:), allocatable :: text
-    call c_f_pointer(user, box)
-    if (.not. associated(box)) return
-    if (.not. associated(box%highs)) return
-    text = c_string(message)
-    call box%highs(kind, text, interrupt, box%user)
-  end subroutine highs_trampoline
-end submodule rgmin_highs

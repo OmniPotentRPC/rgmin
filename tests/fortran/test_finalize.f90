@@ -1,6 +1,33 @@
+module finalize_probes
+  use, intrinsic :: iso_c_binding
+  use rgmin
+  implicit none
+contains
+  subroutine plain_eval(point, value, status, user)
+    real(c_double), intent(in) :: point(:)
+    real(c_double), intent(out) :: value
+    integer(c_int32_t), intent(out) :: status
+    type(c_ptr), intent(in) :: user
+    value = point(1) * point(1)
+    status = RGMIN_SUCCESS
+    if (c_associated(user)) status = RGMIN_SUCCESS
+  end subroutine plain_eval
+
+  subroutine plain_grad(point, gradient, status, user)
+    real(c_double), intent(in) :: point(:)
+    real(c_double), intent(inout) :: gradient(:)
+    integer(c_int32_t), intent(out) :: status
+    type(c_ptr), intent(in) :: user
+    gradient(1) = 2.0_c_double * point(1)
+    status = RGMIN_SUCCESS
+    if (size(point) < 1 .or. c_associated(user)) status = RGMIN_SUCCESS
+  end subroutine plain_grad
+end module finalize_probes
+
 program test_finalize
   use, intrinsic :: iso_c_binding
   use rgmin
+  use finalize_probes
   implicit none
 
   interface
@@ -50,6 +77,14 @@ program test_finalize
   if (free_counter_linesearch() /= 2) stop 11
   if (free_counter_manifold() /= 2) stop 12
   if (free_counter_objective() /= 2) stop 13
+  call alloc_scope()
+  if (free_counter_solver() /= 11) stop 19
+  call alias_scope()
+  if (free_counter_solver() /= 13) stop 20
+  call mold_scope()
+  if (free_counter_solver() /= 15) stop 21
+  call dead_move_scope()
+  if (free_counter_solver() /= 16) stop 22
 
 contains
 
@@ -151,6 +186,75 @@ contains
     call rgmin_tensor_free(high_tensor)
   end subroutine adopted_scope
 
+  subroutine alloc_scope()
+    type(solver_handle) :: src(2)
+    type(solver_handle), allocatable :: sessions(:)
+    integer :: i
+    allocate(sessions, source=src)
+    do i = 1, size(sessions)
+      call open_solver(sessions(i))
+    end do
+    deallocate(sessions)
+  end subroutine alloc_scope
+
+  subroutine alias_scope()
+    type(solver_handle) :: src(2)
+    type(solver_handle), allocatable :: dst(:)
+    type(rgmin_report_t) :: report
+    real(c_double) :: x(2)
+    integer(c_int32_t) :: status
+    integer :: before
+    integer :: i
+    do i = 1, 2
+      call open_solver(src(i))
+    end do
+    allocate(dst, source=src)
+    before = free_counter_solver()
+    deallocate(dst)
+    if (free_counter_solver() - before /= 2) stop 23
+    x = [0.2_c_double, 0.3_c_double]
+    call src(1)%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_INVALID_PARAMETER) stop 24
+    call src(2)%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_INVALID_PARAMETER) stop 25
+  end subroutine alias_scope
+
+  subroutine mold_scope()
+    type(solver_handle) :: proto
+    type(solver_handle), allocatable :: sessions(:)
+    integer :: n
+    integer :: i
+    n = 2
+    allocate(sessions(n), mold=proto)
+    do i = 1, n
+      call open_solver(sessions(i))
+    end do
+    deallocate(sessions)
+  end subroutine mold_scope
+
+  subroutine dead_move_scope()
+    type(solver_handle) :: src
+    type(solver_handle) :: other
+    type(solver_handle), allocatable :: dst
+    type(rgmin_report_t) :: report
+    real(c_double) :: x(2)
+    integer(c_int32_t) :: status
+    integer :: before
+    call open_solver(src)
+    allocate(dst, source=src)
+    before = free_counter_solver()
+    deallocate(dst)
+    if (free_counter_solver() - before /= 1) stop 26
+    before = free_counter_solver()
+    call other%move_from(src)
+    x = [0.2_c_double, 0.3_c_double]
+    call other%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_INVALID_PARAMETER) stop 27
+    call src%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_INVALID_PARAMETER) stop 28
+    if (free_counter_solver() /= before) stop 29
+  end subroutine dead_move_scope
+
   subroutine open_solver(session)
     type(solver_handle), intent(inout) :: session
     type(rgmin_control_t), target :: ctrl
@@ -159,24 +263,4 @@ contains
     call session%create(RGMIN_LBFGS, ctrl, 2_c_size_t, status)
     if (status /= RGMIN_SUCCESS) stop 9
   end subroutine open_solver
-
-  subroutine plain_eval(point, value, status, user)
-    real(c_double), intent(in) :: point(:)
-    real(c_double), intent(out) :: value
-    integer(c_int32_t), intent(out) :: status
-    type(c_ptr), intent(in) :: user
-    value = point(1) * point(1)
-    status = RGMIN_SUCCESS
-    if (c_associated(user)) status = RGMIN_SUCCESS
-  end subroutine plain_eval
-
-  subroutine plain_grad(point, gradient, status, user)
-    real(c_double), intent(in) :: point(:)
-    real(c_double), intent(inout) :: gradient(:)
-    integer(c_int32_t), intent(out) :: status
-    type(c_ptr), intent(in) :: user
-    gradient(1) = 2.0_c_double * point(1)
-    status = RGMIN_SUCCESS
-    if (size(point) < 1 .or. c_associated(user)) status = RGMIN_SUCCESS
-  end subroutine plain_grad
 end program test_finalize

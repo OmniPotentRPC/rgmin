@@ -228,6 +228,7 @@ run_finalize() {
 module_sources() {
   echo "$root/fortran/rgmin_ffi.f90"
   echo "$root/fortran/rgmin.f90"
+  echo "$root/fortran/rgmin_highs.f90"
   if grep -q '^ *use rgmin_capnp' "$1"; then
     echo "$root/fortran/rgmin_capnp.f90"
   fi
@@ -239,6 +240,47 @@ sources() {
 
 assign_kinds() {
   echo solver-empty solver-live constraints linesearch lbfgs rigid manifold objective
+}
+
+check_plain_counter() {
+  local exe="$work/test_finalize.gfortran.plain.x"
+  local rc
+  # shellcheck disable=SC2086
+  gfortran -std=f2008 -Wall -Wextra -Werror -fcheck=all \
+    -J"$work/gfortran-mods" \
+    $pc_cflags \
+    "$test_dir/test_finalize.f90" \
+    "$work/free_counter_plain.o" \
+    $(link_runtime) \
+    $pc_libs \
+    -ldl \
+    -o "$exe"
+  if "$exe"; then
+    pass=$((pass + 1))
+  else
+    echo "FAIL gfortran test_finalize plain counter" >&2
+    fail=$((fail + 1))
+  fi
+  cat >"$work/free_counter_missing.c" <<'EOF'
+#include "rgmin.h"
+int main(void) {
+    rgmin_solver_free(0);
+    return 0;
+}
+EOF
+  gcc -std=c11 -Wall -Wextra -Werror -I"$root/include" -DCOUNT_WITHOUT_WRAP \
+    "$test_dir/free_counter.c" "$work/free_counter_missing.c" -ldl \
+    -o "$work/free_counter_missing"
+  set +e
+  "$work/free_counter_missing"
+  rc=$?
+  set -e
+  if [[ "$rc" -eq 134 ]]; then
+    pass=$((pass + 1))
+  else
+    echo "FAIL plain counter continued without the real free rc=$rc" >&2
+    fail=$((fail + 1))
+  fi
 }
 
 if ! command -v gfortran >/dev/null 2>&1; then
@@ -257,6 +299,7 @@ for name in "${tests[@]}"; do
       $(sources "$name") \
       $(link_runtime) \
       $pc_libs
+    check_plain_counter
     continue
   fi
   # shellcheck disable=SC2046

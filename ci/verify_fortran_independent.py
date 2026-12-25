@@ -407,6 +407,7 @@ def main() -> int:
                 "-fcheck=all",
                 str(ROOT / "fortran" / "rgmin_ffi.f90"),
                 str(ROOT / "fortran" / "rgmin.f90"),
+                str(ROOT / "fortran" / "rgmin_highs.f90"),
                 str(work / "verify.f90"),
                 str(work / "layout.o"),
                 f"-J{work}",

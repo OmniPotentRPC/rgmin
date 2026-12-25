@@ -11,6 +11,7 @@ program test_handles
   call once(ctrl)
   call pairs_and_rigid()
   call empty_frees()
+  call empty_pair_queries()
   call failed_recreate(ctrl)
   status = RGMIN_SUCCESS
   if (status /= RGMIN_SUCCESS) stop 1
@@ -111,6 +112,26 @@ contains
     if (status /= RGMIN_SUCCESS .or. nkept /= 2_c_size_t) stop 15
     call pairs%release()
   end subroutine failed_recreate
+
+  subroutine empty_pair_queries()
+    type(lbfgs_pairs_handle) :: pairs
+    real(c_double) :: s(4)
+    real(c_double) :: y(4)
+    integer(c_int32_t) :: status
+    integer(c_int32_t) :: stored
+    integer(c_size_t) :: nkept
+    s = 1.0_c_double
+    y = 1.0_c_double
+    call pairs%count(nkept, status)
+    if (status /= RGMIN_INVALID_PARAMETER .or. nkept /= 0_c_size_t) stop 16
+    call pairs%push(s, y, stored, status)
+    if (status /= RGMIN_INVALID_PARAMETER) stop 17
+    call pairs%release()
+    call pairs%count(nkept, status)
+    if (status /= RGMIN_INVALID_PARAMETER .or. nkept /= 0_c_size_t) stop 18
+    call pairs%push(s, y, stored, status)
+    if (status /= RGMIN_INVALID_PARAMETER) stop 19
+  end subroutine empty_pair_queries
 
   subroutine keep_eval(point, value, stat, user)
     real(c_double), intent(in) :: point(:)
