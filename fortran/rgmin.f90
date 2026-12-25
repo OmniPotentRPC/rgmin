@@ -968,7 +968,8 @@ contains
     owner%highs_box = c_null_ptr
   end subroutine drop_highs
 
-  recursive function eval_trampoline(user, x, value_out) bind(C) result(status)
+  recursive function eval_trampoline(user, x, value_out) &
+      bind(C, name="rgmin_fortran_eval_trampoline") result(status)
     type(c_ptr), value :: user
     type(c_ptr), value :: x
     real(c_double), intent(out) :: value_out
@@ -990,7 +991,8 @@ contains
     call note_failure(box, status)
   end function eval_trampoline
 
-  recursive function grad_trampoline(user, x, grad_out) bind(C) result(status)
+  recursive function grad_trampoline(user, x, grad_out) &
+      bind(C, name="rgmin_fortran_grad_trampoline") result(status)
     type(c_ptr), value :: user
     type(c_ptr), value :: x
     type(c_ptr), value :: grad_out
@@ -1017,7 +1019,8 @@ contains
     call note_failure(box, status)
   end function grad_trampoline
 
-  recursive function hess_trampoline(user, x, hess_out) bind(C) result(status)
+  recursive function hess_trampoline(user, x, hess_out) &
+      bind(C, name="rgmin_fortran_hess_trampoline") result(status)
     type(c_ptr), value :: user
     type(c_ptr), value :: x
     type(c_ptr), value :: hess_out
@@ -1044,7 +1047,8 @@ contains
     call note_failure(box, status)
   end function hess_trampoline
 
-  recursive function evalgrad_trampoline(user, x, value_out, grad_out) bind(C) result(status)
+  recursive function evalgrad_trampoline(user, x, value_out, grad_out) &
+      bind(C, name="rgmin_fortran_evalgrad_trampoline") result(status)
     type(c_ptr), value :: user
     type(c_ptr), value :: x
     real(c_double), intent(out) :: value_out
@@ -1073,7 +1077,8 @@ contains
     call note_failure(box, status)
   end function evalgrad_trampoline
 
-  recursive function curv_trampoline(user, x, direction, curv_out) bind(C) result(status)
+  recursive function curv_trampoline(user, x, direction, curv_out) &
+      bind(C, name="rgmin_fortran_curv_trampoline") result(status)
     type(c_ptr), value :: user
     type(c_ptr), value :: x
     type(c_ptr), value :: direction
@@ -1102,7 +1107,8 @@ contains
     call note_failure(box, status)
   end function curv_trampoline
 
-  recursive function hvp_trampoline(user, x, vector, product) bind(C) result(status)
+  recursive function hvp_trampoline(user, x, vector, product) &
+      bind(C, name="rgmin_fortran_hvp_trampoline") result(status)
     type(c_ptr), value :: user
     type(c_ptr), value :: x
     type(c_ptr), value :: vector
@@ -1136,7 +1142,8 @@ contains
     call note_failure(box, status)
   end function hvp_trampoline
 
-  recursive function precond_trampoline(user, block, out) bind(C) result(status)
+  recursive function precond_trampoline(user, block, out) &
+      bind(C, name="rgmin_fortran_precond_trampoline") result(status)
     type(c_ptr), value :: user
     type(c_ptr), value :: block
     type(c_ptr), value :: out
@@ -1163,7 +1170,8 @@ contains
     call note_failure(box, status)
   end function precond_trampoline
 
-  recursive function vec_precond_trampoline(user, residual, solution) bind(C) result(status)
+  recursive function vec_precond_trampoline(user, residual, solution) &
+      bind(C, name="rgmin_fortran_vec_precond_trampoline") result(status)
     type(c_ptr), value :: user
     type(c_ptr), value :: residual
     type(c_ptr), value :: solution
@@ -1190,7 +1198,8 @@ contains
     call note_failure(box, status)
   end function vec_precond_trampoline
 
-  recursive function h0_trampoline(user, vector, out, n) bind(C) result(status)
+  recursive function h0_trampoline(user, vector, out, n) &
+      bind(C, name="rgmin_fortran_h0_trampoline") result(status)
     type(c_ptr), value :: user
     type(c_ptr), value :: vector
     type(c_ptr), value :: out

@@ -33,7 +33,8 @@ contains
     end do
   end procedure c_string
 
-  recursive subroutine highs_trampoline(kind, message, interrupt, user) bind(C)
+  recursive subroutine highs_trampoline(kind, message, interrupt, user) &
+      bind(C, name="rgmin_fortran_highs_trampoline")
     integer(c_int32_t), value :: kind
     type(c_ptr), value :: message
     integer(c_int32_t), intent(inout) :: interrupt

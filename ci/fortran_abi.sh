@@ -80,6 +80,15 @@ pc_dir="$moved/lib/pkgconfig:${moved}/share/pkgconfig"
 pc_file="$moved/lib/pkgconfig/rgmin-fortran.pc"
 cmake_file="$moved/lib/cmake/rgminFortran/rgminFortranConfig.cmake"
 
+# librgmin_fortran.a links beside librgmin.
+# A defined C name starts with rgmin_.
+# A compiler-generated symbol starts with an underscore.
+if nm -g --defined-only "$fortran_lib" | awk '$2 == "T" {print $3}' |
+  grep -E '^[A-Za-z]' | grep -vE '^rgmin_' >&2; then
+  echo "librgmin_fortran.a defines a C name without the rgmin_ prefix" >&2
+  exit 1
+fi
+
 pc_cflags="$(PKG_CONFIG_PATH="$pc_dir" pkg-config --define-prefix --cflags rgmin-fortran)"
 pc_libs="$(PKG_CONFIG_PATH="$pc_dir" pkg-config --define-prefix --libs rgmin-fortran)"
 case "$pc_cflags" in
