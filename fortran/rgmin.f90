@@ -1139,7 +1139,11 @@ contains
     real(c_double), intent(in), target, contiguous :: x(:)
     integer(c_int32_t), intent(out) :: status
     type(c_ptr) :: tensor
-    tensor = rgmin_tensor_borrow_cpu_f64(c_loc(x), int(size(x), c_size_t))
+    if (size(x) == 0) then
+      tensor = rgmin_tensor_borrow_cpu_f64(c_null_ptr, 0_c_size_t)
+    else
+      tensor = rgmin_tensor_borrow_cpu_f64(c_loc(x), int(size(x), c_size_t))
+    end if
     if (c_associated(tensor)) then
       status = RGMIN_SUCCESS
     else

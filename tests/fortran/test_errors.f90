@@ -3,6 +3,7 @@ program test_errors
   use rgmin
   implicit none
   real(c_double), target :: x(2)
+  real(c_double), target :: none(0)
   type(rgmin_control_t), target :: ctrl
   type(rgmin_report_t), target :: report
   type(c_ptr) :: tensor
@@ -68,6 +69,11 @@ program test_errors
   call eindir_objective_free(c_null_ptr)
   call empty%release()
   if (sentinel /= 17_c_int32_t) stop 15
+
+  call minimize(c_null_funptr, c_null_funptr, none, ctrl, RGMIN_LBFGS, report, status)
+  if (status /= RGMIN_INVALID_PARAMETER) stop 16
+  text = last_error_string()
+  if (index(text, "empty") == 0) stop 17
 
   call rgmin_tensor_free(tensor)
   call rgmin_tensor_free(c_null_ptr)

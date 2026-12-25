@@ -114,6 +114,7 @@ The arrays have kind =real(c_double)=.
 They borrow each array with =rgmin_tensor_borrow_cpu_f64=.
 They free the tensor with =rgmin_tensor_free= before returning.
 The Fortran array must stay allocated and unmoved for that call.
+An empty array returns =RGMIN_INVALID_PARAMETER= without a callback.
 An omitted optional =user= pointer becomes =c_null_ptr=.
 A null session is passed to the C function.
 That call returns =RGMIN_INVALID_PARAMETER= and stores =rgmin_last_error=.
