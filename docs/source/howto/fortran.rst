@@ -2,23 +2,23 @@
 Use the Fortran bindings
 ========================
 
-
 The optional Fortran layer is Fortran 2008 and uses ``iso_c_binding``.
-Module ``rgmin_ffi`` owns the ``bind(C)`` interfaces, the ``bind(C)`` derived types
-and the C constants.
-Module ``rgmin`` uses that module and adds Fortran arrays, session handles and
-callback trampolines.
+Module ``rgmin_ffi`` owns the ``bind(C)`` interfaces.
+It also owns the ``bind(C)`` derived types and the C constants.
+Module ``rgmin`` uses that module.
+It adds Fortran arrays, session handles and callback trampolines.
 ``use rgmin`` is the interface a program should use.
-Module ``rgmin_capnp`` binds ``rgmin_control_from_capnp`` in its own object file, so
-a program that uses only ``rgmin`` still links a library built with the ``capi``
-feature alone.
+Module ``rgmin_capnp`` binds ``rgmin_control_from_capnp``.
+That binding is its own object file.
+A program that uses only ``rgmin`` still links a ``capi`` library.
+The ``conf`` feature is not required for that program.
 
 Build and link
 --------------
 
 The ``fortran`` feature is off by default in the top-level ``meson.build``.
-Build the C ABI library with Cargo, then configure meson with the Fortran
-feature enabled.
+Build the C ABI library with Cargo.
+Then configure meson with the Fortran feature enabled.
 
 .. code:: sh
 
@@ -29,38 +29,37 @@ feature enabled.
 
 The install layout under ``--prefix`` contains:
 
-- ``<libdir>/librgmin_fortran.a``, the compiled Fortran wrapper archive
-
-- ``<includedir>/rgmin/fortran/rgmin_ffi.mod``, ``rgmin.mod`` and ``rgmin_capnp.mod``
-
-- ``<libdir>/pkgconfig/rgmin-fortran.pc``, pkg-config metadata naming
-  ``-lrgmin_fortran`` and ``-lrgmin``
-
-- ``<libdir>/cmake/rgminFortran/rgminFortranConfig.cmake`` and its version file,
-  defining the ``rgmin::fortran`` imported target
+- ``<libdir>/librgmin_fortran.a`` is the compiled Fortran wrapper archive.
+- Module files are ``rgmin_ffi.mod``, ``rgmin.mod`` and ``rgmin_capnp.mod``.
+- Those files are installed under ``<includedir>/rgmin/fortran/``.
+- ``<libdir>/pkgconfig/rgmin-fortran.pc`` is the pkg-config metadata.
+- It names ``-lrgmin_fortran`` and ``-lrgmin``.
+- ``<libdir>/cmake/rgminFortran/`` holds ``rgminFortranConfig.cmake``.
+- The version file sits next to that config.
+- The package defines the imported target ``rgmin::fortran``.
 
 Fortran ``.mod`` files are specific to the compiler vendor and major version.
-Configure meson with the same Fortran compiler (``FC=...``) that builds the
-consumer, or compile ``fortran/rgmin_ffi.f90`` and then ``fortran/rgmin.f90``
-directly alongside the consumer sources.
-``ci/fortran_abi.sh`` does that for ``flang`` and ``ifx`` when those compilers are on
-``PATH``.
-``librgmin`` is built by cargo (``cargo build --locked --features capi``), not by
-the Fortran objects.
-``rgmin_control_from_capnp`` is exported only when the crate is built with ``capi``
-and ``conf``.
+Configure meson with the same Fortran compiler (``FC=...``) as the consumer.
+You can also compile the module sources next to the consumer.
+Compile ``fortran/rgmin_ffi.f90``, then ``fortran/rgmin.f90``.
+``ci/fortran_abi.sh`` does that for ``flang`` and ``ifx``.
+It does so when those compilers are on ``PATH``.
+``librgmin`` is built by cargo, not by the Fortran objects.
+The command is ``cargo build --locked --features capi``.
+``rgmin_control_from_capnp`` is exported only with ``capi`` and ``conf``.
 A program that uses ``rgmin_capnp`` must link that library.
-All three build-system integrations reference the library:
+All three build-system integrations reference the library.
 
-- **pkg-config**: pass ``-L`` (and ``-Wl,-rpath,`` for a shared build) for the
-  directory holding ``librgmin`` before ``$(pkg-config --libs rgmin-fortran)``.
-  When an installed prefix is moved, pass ``--define-prefix`` to ``pkg-config`` so
-  ``${prefix}`` is recomputed from the ``.pc`` file path.
-
-- **CMake**: call ``find_package(rgminFortran REQUIRED)`` and link ``rgmin::fortran``.
-  Paths in ``rgminFortranConfig.cmake`` are computed relative to the config file.
-  Pass ``-DrgminFortran_CAPI_LIBRARY="$PWD/target/debug/librgmin.so"`` when
-  ``librgmin`` is not on the default search path.
+- **pkg-config** passes ``-L`` for the directory that holds ``librgmin``.
+  A shared build also passes ``-Wl,-rpath,`` for that directory.
+  Put the directory before ``$(pkg-config --libs rgmin-fortran)``.
+  After a prefix move, pass ``--define-prefix`` to ``pkg-config``.
+  ``${prefix}`` is then recomputed from the ``.pc`` file path.
+- **CMake** calls ``find_package(rgminFortran REQUIRED)``.
+  Link the imported target ``rgmin::fortran``.
+  Paths in ``rgminFortranConfig.cmake`` are relative to that file.
+  Pass ``-DrgminFortran_CAPI_LIBRARY="$PWD/target/debug/librgmin.so"``.
+  Do that when ``librgmin`` is not on the default search path.
 
 .. code:: cmake
 
@@ -70,106 +69,113 @@ All three build-system integrations reference the library:
     add_executable(app main.f90)
     target_link_libraries(app PRIVATE rgmin::fortran)
 
-- **Meson**: resolve ``dependency('rgmin-fortran')`` from ``PKG_CONFIG_PATH`` and pass
-  the link directory for ``librgmin``.
-
+- **Meson** resolves ``dependency('rgmin-fortran')`` from ``PKG_CONFIG_PATH``.
+  Also pass the link directory for ``librgmin``.
 The same checks are ``ci/fortran_abi.sh`` and the pixi task ``fortran-abi``.
 
 What the modules export
 -----------------------
 
-``rgmin_ffi`` binds every exported ``rgmin_`` symbol in
-``scripts/abi_baseline.txt`` except the fourteen header-inline names and ``rgmin_control_from_capnp``.
-The header-inline names are Fortran procedures in
-``rgmin_ffi`` that call the ``_sized`` symbols and pass
-``c_sizeof`` of ``rgmin_control_t``.
+``rgmin_ffi`` binds every exported ``rgmin_`` symbol.
+The inventory is ``scripts/abi_baseline.txt``.
+Fourteen header-inline names are not bound that way.
+``rgmin_control_from_capnp`` is not bound in ``rgmin_ffi`` either.
+The header-inline names are Fortran procedures in ``rgmin_ffi``.
+Those procedures call the ``_sized`` symbols.
+They pass ``c_sizeof`` of ``rgmin_control_t``.
 They are not a second ``bind(C)`` of the legacy plain-name symbols.
-``rgmin_control_default`` calls ``rgmin_control_init`` with the address and size of
-a ``rgmin_control_t``.
+``rgmin_control_default`` calls ``rgmin_control_init``.
+The call passes the address and size of a ``rgmin_control_t``.
 ``rgmin_control_from_capnp`` is the only procedure in ``rgmin_capnp``.
 C ``enum`` values are ``integer(c_int32_t)``.
-Unsigned C integers are signed Fortran integers of the same width, and the bit
-pattern is unchanged.
-``RGMIN_ABI_VERSION_MAJOR`` is 1, ``RGMIN_ABI_VERSION_MINOR`` is 79 and
+Unsigned C integers are signed Fortran integers of the same width.
+The bit pattern is unchanged.
+``RGMIN_ABI_VERSION_MAJOR`` is 1.
+``RGMIN_ABI_VERSION_MINOR`` is 79.
 ``RGMIN_ABI_LAYOUT_REVISION`` is 7.
 ``rgmin_abi_stamp`` returns that record by value.
-``rgmin_abi_compatible`` accepts a pointer to it and rejects a different major or
-layout revision.
+``rgmin_abi_compatible`` accepts a pointer to that record.
+It rejects a different major or layout revision.
 ``rgmin_version`` and ``rgmin_last_error`` are borrowed C strings.
-``version_string`` and ``last_error_string`` copy them into allocatable Fortran
-character strings.
+``version_string`` and ``last_error_string`` copy them.
+The copies are allocatable Fortran character strings.
 The caller does not free the C pointer.
 ``last_error`` stays valid until the next rgmin call on the thread.
 
-The C enumerators ``RGMIN_MANIFOLD_STIEFEL``, ``RGMIN_MANIFOLD_SPD`` and
-``RGMIN_MANIFOLD_RIGID_QUOTIENT`` differ from the C functions ``rgmin_manifold_stiefel``, ``rgmin_manifold_spd`` and ``rgmin_manifold_rigid_quotient``
-only by case.
-Fortran has one spelling for each of those pairs, so the procedures are
-``rgmin_manifold_stiefel_f``, ``rgmin_manifold_spd_f`` and
-``rgmin_manifold_rigid_quotient_f``.
-Each still has ``bind(C, name``...)= of the C symbol.
+Three C enumerators differ from three C functions only by case.
+The enumerators are ``RGMIN_MANIFOLD_STIEFEL`` and ``RGMIN_MANIFOLD_SPD``.
+The third enumerator is ``RGMIN_MANIFOLD_RIGID_QUOTIENT``.
+The functions are ``rgmin_manifold_stiefel`` and ``rgmin_manifold_spd``.
+The third function is ``rgmin_manifold_rigid_quotient``.
+Fortran has one spelling for each of those pairs.
+The procedures are ``rgmin_manifold_stiefel_f`` and ``rgmin_manifold_spd_f``.
+The third procedure is ``rgmin_manifold_rigid_quotient_f``.
+Each procedure's binding name is that C symbol.
 The enumerator parameters keep the C names.
 
 Arrays, indices and callbacks
 -----------------------------
 
-``minimize``, ``minimize_hess`` and ``minimize_hvp`` take contiguous ``real(c_double)``
-arrays.
-They borrow each array with ``rgmin_tensor_borrow_cpu_f64`` and free the tensor
-with ``rgmin_tensor_free`` before returning.
+``minimize``, ``minimize_hess`` and ``minimize_hvp`` take contiguous arrays.
+The arrays have kind ``real(c_double)``.
+They borrow each array with ``rgmin_tensor_borrow_cpu_f64``.
+They free the tensor with ``rgmin_tensor_free`` before returning.
 The Fortran array must stay allocated and unmoved for that call.
 An omitted optional ``user`` pointer becomes ``c_null_ptr``.
-A null session is passed to the C function, which returns
-``RGMIN_INVALID_PARAMETER`` and stores ``rgmin_last_error``, rather than being
-dereferenced in Fortran.
-C array indices, and the ``i``, ``j`` and ``vertex`` fields of ``rgmin_bond_t`` and
-``rgmin_angle_t``, are zero-based.
+A null session is passed to the C function.
+That call returns ``RGMIN_INVALID_PARAMETER`` and stores ``rgmin_last_error``.
+Fortran does not dereference the null session.
+C array indices are zero-based.
+The ``i``, ``j`` and ``vertex`` fields of ``rgmin_bond_t`` are zero-based.
+The same fields of ``rgmin_angle_t`` are zero-based.
 Fortran arrays are one-based.
-A callback receives the tensor elements in storage order as a rank-1 Fortran
-array.
+A callback receives the tensor elements in storage order.
+The view is a rank-1 Fortran array.
 
 A Fortran procedure and a raw ``c_funptr`` are both accepted.
-The Fortran procedure is reached through a ``bind(C)`` trampoline, because
+The Fortran procedure is reached through a ``bind(C)`` trampoline.
 ``c_funloc`` cannot take an internal procedure.
 The procedure and its user pointer need to stay valid only for that call.
-``callback_funptr`` returns the trampoline for ``eval``, ``grad``, ``hess``, ``evalgrad``, ``curv``, ``hvp``, ``precond``, ``vec_precond``,
-``h0`` or ``highs``.
-The C ``user`` argument is then the address of an ``rgmin_callbacks`` value whose
-matching procedure pointer is associated.
+``callback_funptr`` returns the trampoline for one of ten names.
+The names are ``eval``, ``grad``, ``hess``, ``evalgrad`` and ``curv``.
+They also include ``hvp``, ``precond``, ``vec_precond``, ``h0`` and ``highs``.
+The C ``user`` argument is the address of an ``rgmin_callbacks`` value.
+The matching procedure pointer of that value is associated.
 There is no module-level callback.
-A nested ``minimize`` keeps its own ``rgmin_callbacks`` value, so it does not
-replace the caller's.
-When the Fortran procedure returns a status other than ``RGMIN_SUCCESS``, that
-status is the status the caller observes.
-``solver_handle%set_highs_callback`` stores a HiGHS callback until a later call
-clears it or the session is released.
-The callback may run on any thread that steps the session, so the procedure and
-the user pointer stay valid for that whole lifetime.
+A nested ``minimize`` keeps its own ``rgmin_callbacks`` value.
+That call does not replace the caller's callback.
+A Fortran procedure may return a status other than ``RGMIN_SUCCESS``.
+That status is the status the caller observes.
+``solver_handle%set_highs_callback`` stores a HiGHS callback.
+A later call clears it, and releasing the session clears it too.
+The callback may run on any thread that steps the session.
+The procedure and the user pointer stay valid for that whole lifetime.
 Releasing the session does not call the callback.
-A library built without the ``highs`` feature returns 1 and does not store the
-callback.
+A library built without the ``highs`` feature returns 1.
+That return does not store the callback.
 The heap record for that callback is dropped when the setter fails.
 
 Handles
 -------
 
-``solver_handle``, ``constraints_handle``,
-``linesearch_handle``, ``lbfgs_pairs_handle``, ``rigid_workspace_handle``, ``manifold_handle``
-and ``objective_handle`` own one C pointer each.
-``create`` is available where the C constructor takes no extra buffers: a solver,
-an L-BFGS pair store and a rigid workspace.
+``solver_handle`` and ``constraints_handle`` each own one C pointer.
+``linesearch_handle`` and ``lbfgs_pairs_handle`` each own one C pointer.
+``rigid_workspace_handle`` and ``manifold_handle`` each own one C pointer.
+``objective_handle`` also owns one C pointer.
+``create`` is available where the C constructor takes no extra buffers.
+That covers a solver, an L-BFGS pair store and a rigid workspace.
 ``adopt`` takes ownership of a pointer the program already obtained.
-Assignment (``b = a``) stops with ``error stop RGMIN_HANDLE_NOT_ASSIGNABLE`` (exit
-code 17), including when both handles are empty.
-``call b%move_from(a)`` frees any session ``b`` holds, transfers the pointer, and
-leaves ``a`` empty.
+Assigning one handle to another stops with ``error stop``.
+The stop code is ``RGMIN_HANDLE_NOT_ASSIGNABLE``.
+The process exits with code 17, including when both handles are empty.
+``call b%move_from(a)`` frees any session ``b`` holds.
+It transfers the pointer and leaves ``a`` empty.
 A move of a handle onto itself does nothing.
 ``call a%release()`` frees the session and leaves the handle empty.
 Freeing a null pointer is a no-op.
-Under Fortran 2008 a local variable of a procedure is finalized when the
-procedure returns, and a variable in the main program is not.
-Call ``release`` in a main program when the session must be freed before the
-process exits.
+Under Fortran 2008 a local variable of a procedure is finalized on return.
+A variable in the main program is not finalized.
+Call ``release`` in a main program when the session must be freed before exit.
 ``eindir_abi_stamp_t`` is a value returned by ``eindir_core_abi_stamp``.
 It is not a handle, and assigning it does not free anything.
 The objective handle's finalizer calls ``eindir_objective_free``.
@@ -178,8 +184,8 @@ The caller of ``rgmin_minimize_eindir`` keeps ownership of the objective.
 Rosenbrock
 ----------
 
-This program minimizes the two-dimensional Rosenbrock function from ``(-1.2, 1)``
-with L-BFGS.
+This program minimizes the Rosenbrock function from ``(-1.2, 1)``.
+The function is two-dimensional, and the method is L-BFGS.
 It expects ``RGMIN_SUCCESS`` and a point near ``(1, 1)``.
 
 .. code:: fortran
