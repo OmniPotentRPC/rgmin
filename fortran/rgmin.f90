@@ -202,11 +202,35 @@ module rgmin
     module procedure minimize_hvp_cfun
   end interface minimize_hvp
 
+  interface
+    module function highs_funptr() result(fun)
+      type(c_funptr) :: fun
+    end function highs_funptr
+  end interface
+
   private :: minimize_fortran, minimize_cfun
   private :: minimize_hess_fortran, minimize_hess_cfun
   private :: minimize_hvp_fortran, minimize_hvp_cfun
   private :: raw_ptr, store_raw, note_failure, view_f64, c_string
-  private :: borrow_vector, user_ptr, drop_highs
+  private :: borrow_vector, user_ptr, drop_highs, highs_funptr
+  private :: eval_proc, grad_proc, hess_proc, evalgrad_proc, curv_proc
+  private :: hvp_proc, precond_proc, vec_precond_proc, h0_proc, highs_proc
+  private :: eval_trampoline, grad_trampoline, hess_trampoline
+  private :: evalgrad_trampoline, curv_trampoline, hvp_trampoline
+  private :: precond_trampoline, vec_precond_trampoline, h0_trampoline
+  private :: solver_create, solver_step_f, solver_step_c, solver_set_highs
+  private :: lbfgs_create, rigid_create
+  private :: adopt_solver, adopt_constraints, adopt_linesearch, adopt_lbfgs
+  private :: adopt_rigid, adopt_manifold, adopt_objective
+  private :: release_solver, release_constraints, release_linesearch
+  private :: release_lbfgs, release_rigid, release_manifold, release_objective
+  private :: move_solver, move_constraints, move_linesearch, move_lbfgs
+  private :: move_rigid, move_manifold, move_objective
+  private :: assign_solver, assign_constraints, assign_linesearch, assign_lbfgs
+  private :: assign_rigid, assign_manifold, assign_objective
+  private :: solver_finalize, constraints_finalize, linesearch_finalize
+  private :: lbfgs_finalize, rigid_finalize, manifold_finalize
+  private :: objective_finalize
 
 contains
 
@@ -243,7 +267,7 @@ contains
     case ("h0")
       fun = c_funloc(h0_trampoline)
     case ("highs")
-      fun = c_funloc(highs_trampoline)
+      fun = highs_funptr()
     case default
       fun = c_null_funptr
     end select
@@ -453,7 +477,7 @@ contains
     fresh%failed = RGMIN_SUCCESS
     fresh_ptr = c_loc(fresh)
     status = rgmin_solver_set_highs_callback( &
-      raw_ptr(self%raw), c_funloc(highs_trampoline), fresh_ptr)
+      raw_ptr(self%raw), highs_funptr(), fresh_ptr)
     if (status /= 0) then
       deallocate(fresh)
       return
@@ -1002,20 +1026,6 @@ contains
     call note_failure(box, status)
   end function h0_trampoline
 
-  recursive subroutine highs_trampoline(kind, message, interrupt, user) bind(C)
-    integer(c_int32_t), value :: kind
-    type(c_ptr), value :: message
-    integer(c_int32_t), intent(inout) :: interrupt
-    type(c_ptr), value :: user
-    type(rgmin_callbacks), pointer :: box
-    character(len=:), allocatable :: text
-    call c_f_pointer(user, box)
-    if (.not. associated(box)) return
-    if (.not. associated(box%highs)) return
-    text = c_string(message)
-    call box%highs(kind, text, interrupt, box%user)
-  end subroutine highs_trampoline
-
   recursive subroutine note_failure(box, status)
     type(rgmin_callbacks), intent(inout) :: box
     integer(c_int32_t), intent(in) :: status
@@ -1161,3 +1171,25 @@ contains
   end subroutine store_raw
 
 end module rgmin
+
+submodule (rgmin) rgmin_highs
+  implicit none
+contains
+  module procedure highs_funptr
+    fun = c_funloc(highs_trampoline)
+  end procedure highs_funptr
+
+  recursive subroutine highs_trampoline(kind, message, interrupt, user) bind(C)
+    integer(c_int32_t), value :: kind
+    type(c_ptr), value :: message
+    integer(c_int32_t), intent(inout) :: interrupt
+    type(c_ptr), value :: user
+    type(rgmin_callbacks), pointer :: box
+    character(len=:), allocatable :: text
+    call c_f_pointer(user, box)
+    if (.not. associated(box)) return
+    if (.not. associated(box%highs)) return
+    text = c_string(message)
+    call box%highs(kind, text, interrupt, box%user)
+  end subroutine highs_trampoline
+end submodule rgmin_highs

@@ -218,6 +218,38 @@ for name in "${assign_tests[@]}"; do
   run_assign gfortran "$work/$name.gfortran.x" $(assign_kinds)
 done
 
+hide_module_name() {
+  local name="$1"
+  cat >"$work/hide-${name}.f90" <<EOF
+program hide_${name}
+  use rgmin, only: ${name}
+  implicit none
+end program hide_${name}
+EOF
+  if gfortran -std=f2008 -Wall -Wextra -Werror -fcheck=all \
+      -I"$mod_dir" \
+      -c "$work/hide-${name}.f90" -o "$work/hide-${name}.o" \
+      >"$work/hide-${name}.err" 2>&1; then
+    echo "FAIL ${name} is visible from module rgmin" >&2
+    fail=$((fail + 1))
+  elif grep -q "not found in module" "$work/hide-${name}.err"; then
+    pass=$((pass + 1))
+  else
+    echo "FAIL ${name} visibility check did not report a missing module symbol" >&2
+    cat "$work/hide-${name}.err" >&2
+    fail=$((fail + 1))
+  fi
+}
+
+for name in \
+  eval_trampoline solver_finalize assign_solver \
+  highs_trampoline highs_funptr \
+  eval_proc grad_proc hess_proc evalgrad_proc curv_proc \
+  hvp_proc precond_proc vec_precond_proc h0_proc highs_proc
+do
+  hide_module_name "$name"
+done
+
 mkdir -p "$work/doc-examples" "$work/doc-mods"
 python3 - "$root/docs/orgmode/howto/fortran.org" "$work/doc-examples" <<'PY'
 import pathlib, re, sys

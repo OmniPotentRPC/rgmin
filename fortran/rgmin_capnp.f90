@@ -2,6 +2,8 @@ module rgmin_capnp
   use, intrinsic :: iso_c_binding
   use rgmin_ffi, only: rgmin_control_t
   implicit none
+  private
+  public :: rgmin_control_from_capnp
 
   interface
     function rgmin_control_from_capnp(bytes, nbytes, out) &

@@ -33,6 +33,7 @@ program test_highs
   if (status /= 1_c_int32_t) stop 9
   call session%release()
   if (hits /= 0) stop 10
+  if (.not. c_associated(callback_funptr("highs"))) stop 11
 
 contains
 
