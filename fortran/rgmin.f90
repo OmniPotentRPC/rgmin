@@ -580,8 +580,7 @@ contains
   recursive subroutine move_solver(self, src)
     class(solver_handle), intent(inout) :: self
     type(solver_handle), intent(inout) :: src
-    if (c_associated(raw_ptr(self%raw), raw_ptr(src%raw)) .and. &
-        c_associated(raw_ptr(self%highs_box), raw_ptr(src%highs_box))) return
+    if (c_associated(raw_ptr(self%raw), raw_ptr(src%raw))) return
     call solver_finalize(self)
     if (allocated(src%raw)) call move_alloc(src%raw, self%raw)
     if (allocated(src%highs_box)) call move_alloc(src%highs_box, self%highs_box)

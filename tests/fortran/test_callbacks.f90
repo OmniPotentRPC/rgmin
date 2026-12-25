@@ -15,6 +15,8 @@ program test_callbacks
   integer :: inner_hits
   integer :: fail_hits
   integer :: after
+  real(c_double) :: held(2)
+  character(len=:), allocatable :: text
 
   outer_hits = 0
   inner_hits = 0
@@ -50,6 +52,26 @@ program test_callbacks
   call session%release()
   if (outer_hits /= after) stop 9
   if (token /= 17_c_int32_t) stop 10
+
+  call session%create(RGMIN_LBFGS, ctrl, 2_c_size_t, status)
+  if (status /= RGMIN_SUCCESS) stop 11
+  call session%move_from(session)
+  after = outer_hits
+  call session%step(outer_eval, outer_grad, x, report, status, c_loc(token))
+  if (status /= RGMIN_SUCCESS .and. status /= RGMIN_NOT_CONVERGED) stop 12
+  if (outer_hits <= after) stop 13
+  if (token /= 17_c_int32_t) stop 14
+  call session%release()
+  call session%move_from(session)
+
+  held = [0.4_c_double, 0.2_c_double]
+  x = held
+  call minimize(constraint_eval, outer_grad, x, ctrl, RGMIN_LBFGS, report, status, c_loc(token))
+  if (status /= RGMIN_CONSTRAINT_ERROR) stop 15
+  if (abs(x(1) - held(1)) > 0.0_c_double .or. abs(x(2) - held(2)) > 0.0_c_double) stop 16
+  text = last_error_string()
+  if (len(text) == 0) stop 17
+  if (token /= 17_c_int32_t) stop 18
 
 contains
 
@@ -203,4 +225,19 @@ contains
     end if
     status = RGMIN_INTERNAL_ERROR
   end subroutine fail_eval
+
+  subroutine constraint_eval(point, value, status, user)
+    real(c_double), intent(in) :: point(:)
+    real(c_double), intent(out) :: value
+    integer(c_int32_t), intent(out) :: status
+    type(c_ptr), intent(in) :: user
+    integer(c_int32_t), pointer :: got
+    value = 0.0_c_double
+    call c_f_pointer(user, got)
+    if (.not. associated(got) .or. got /= 17_c_int32_t .or. size(point) /= 2) then
+      status = RGMIN_INVALID_PARAMETER
+      return
+    end if
+    status = RGMIN_CONSTRAINT_ERROR
+  end subroutine constraint_eval
 end program test_callbacks
