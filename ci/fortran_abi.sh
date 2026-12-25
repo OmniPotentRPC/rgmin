@@ -33,6 +33,14 @@ case "$(nm -D --defined-only target/debug/librgmin.so)" in
 esac
 
 export FFLAGS="${FFLAGS:--std=f2008 -Wall -Wextra -fcheck=all}"
+if ! echo 'int main(){return 0;}' | "${CXX:-c++}" -x c++ - -o "$work/cxx-probe" >/dev/null 2>&1; then
+  if echo 'int main(){return 0;}' | g++ -x c++ - -o "$work/cxx-probe" >/dev/null 2>&1; then
+    export CXX=g++
+  else
+    echo "no working C++ compiler for the Meson project" >&2
+    exit 1
+  fi
+fi
 meson setup "$build_dir" -Dfortran=enabled -Drgmin_features=capi --buildtype=debug --werror \
   --prefix="$prefix_dir" --libdir=lib
 meson compile -C "$build_dir"
@@ -92,15 +100,19 @@ esac
 "${CC:-gcc}" -std=c11 -Wall -Wextra -Werror -I"$root/include" \
   -o "$work/layout_probe" "$test_dir/layout_probe.c"
 "$work/layout_probe" >"$work/layout.txt"
+"${CC:-gcc}" -std=c11 -Wall -Wextra -Werror -I"$root/include" \
+  -c "$test_dir/enum_probe.c" -o "$work/enum_probe.o"
 
 declare -a tests=(
   test_layout
   test_abi
   test_minimize
+  test_eindir
   test_errors
   test_callbacks
   test_handles
   test_highs
+  test_enums
 )
 declare -a assign_tests=(
   test_assign
@@ -154,6 +166,12 @@ link_runtime() {
   printf '%s\n' -L"$lib_dir" -lrgmin -Wl,-rpath,"$lib_dir"
 }
 
+link_objects() {
+  if [[ "$1" == "test_enums" ]]; then
+    printf '%s\n' "$work/enum_probe.o"
+  fi
+}
+
 module_sources() {
   echo "$root/fortran/rgmin_ffi.f90"
   echo "$root/fortran/rgmin.f90"
@@ -183,6 +201,7 @@ for name in "${tests[@]}"; do
     -J"$work/gfortran-mods" \
     $pc_cflags \
     $(sources "$name") \
+    $(link_objects "$name") \
     $(link_runtime) \
     $pc_libs
 done
@@ -301,6 +320,7 @@ if command -v flang >/dev/null 2>&1 || command -v flang-20 >/dev/null 2>&1; then
       -module-dir "$work/flang-mods" \
       $(module_sources "$test_dir/$name.f90") \
       $(sources "$name") \
+      $(link_objects "$name") \
       $(link_runtime)
   done
 fi
@@ -314,6 +334,7 @@ if command -v ifx >/dev/null 2>&1; then
       -module "$work/ifx-mods" \
       $(module_sources "$test_dir/$name.f90") \
       $(sources "$name") \
+      $(link_objects "$name") \
       $(link_runtime)
   done
 fi
@@ -330,6 +351,13 @@ if "$work/smoke.archive.x"; then
   pass=$((pass + 1))
 else
   echo "FAIL static archive smoke" >&2
+  fail=$((fail + 1))
+fi
+
+if python3 "$root/ci/verify_fortran_independent.py"; then
+  pass=$((pass + 1))
+else
+  echo "FAIL independent layout" >&2
   fail=$((fail + 1))
 fi
 

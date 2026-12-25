@@ -62,6 +62,10 @@ contains
     real(c_double) :: gap
     type(rgmin_report_t) :: inner_report
     integer(c_int32_t) :: inner_status
+    type(solver_handle) :: nested
+    real(c_double) :: nested_x(2)
+    type(rgmin_report_t) :: nested_report
+    integer(c_int32_t) :: nested_status
     outer_hits = outer_hits + 1
     call c_f_pointer(user, got)
     if (.not. associated(got)) then
@@ -84,6 +88,27 @@ contains
         value = 0.0_c_double
         return
       end if
+      if (got /= 17_c_int32_t .or. inner_token /= 29_c_int32_t) then
+        status = RGMIN_INTERNAL_ERROR
+        value = 0.0_c_double
+        return
+      end if
+      nested_x = [0.3_c_double, 0.2_c_double]
+      call nested%create(RGMIN_LBFGS, inner_ctrl, 2_c_size_t, nested_status)
+      if (nested_status /= RGMIN_SUCCESS) then
+        status = nested_status
+        value = 0.0_c_double
+        return
+      end if
+      call nested%step( &
+        inner_eval, inner_grad, nested_x, nested_report, nested_status, c_loc(inner_token))
+      if (nested_status /= RGMIN_SUCCESS .or. nested_report%steps < 1_c_size_t) then
+        status = RGMIN_INTERNAL_ERROR
+        value = 0.0_c_double
+        call nested%release()
+        return
+      end if
+      call nested%release()
       if (got /= 17_c_int32_t .or. inner_token /= 29_c_int32_t) then
         status = RGMIN_INTERNAL_ERROR
         value = 0.0_c_double
