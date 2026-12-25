@@ -2,6 +2,7 @@
 Use the Fortran bindings
 ========================
 
+
 The optional Fortran layer is Fortran 2008 and uses ``iso_c_binding``.
 Module ``rgmin_ffi`` owns the ``bind(C)`` interfaces.
 It also owns the ``bind(C)`` derived types and the C constants.
@@ -30,12 +31,19 @@ Then configure meson with the Fortran feature enabled.
 The install layout under ``--prefix`` contains:
 
 - ``<libdir>/librgmin_fortran.a`` is the compiled Fortran wrapper archive.
+
 - Module files are ``rgmin_ffi.mod``, ``rgmin.mod`` and ``rgmin_capnp.mod``.
+
 - Those files are installed under ``<includedir>/rgmin/fortran/``.
+
 - ``<libdir>/pkgconfig/rgmin-fortran.pc`` is the pkg-config metadata.
+
 - It names ``-lrgmin_fortran`` and ``-lrgmin``.
+
 - ``<libdir>/cmake/rgminFortran/`` holds ``rgminFortranConfig.cmake``.
+
 - The version file sits next to that config.
+
 - The package defines the imported target ``rgmin::fortran``.
 
 Fortran ``.mod`` files are specific to the compiler vendor and major version.
@@ -56,6 +64,7 @@ All three build-system integrations reference the library.
   Put the directory before ``$(pkg-config --libs rgmin-fortran)``.
   After a prefix move, pass ``--define-prefix`` to ``pkg-config``.
   ``${prefix}`` is then recomputed from the ``.pc`` file path.
+
 - **CMake** calls ``find_package(rgminFortran REQUIRED)``.
   Link the imported target ``rgmin::fortran``.
   Paths in ``rgminFortranConfig.cmake`` are relative to that file.
@@ -72,6 +81,7 @@ All three build-system integrations reference the library.
 
 - **Meson** resolves ``dependency('rgmin-fortran')`` from ``PKG_CONFIG_PATH``.
   Also pass the link directory for ``librgmin``.
+
 The same checks are ``ci/fortran_abi.sh`` and the pixi task ``fortran-abi``.
 
 What the modules export
