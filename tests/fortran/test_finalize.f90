@@ -94,6 +94,16 @@ program test_finalize
   if (free_counter_linesearch() /= 3) stop 33
   if (free_counter_manifold() /= 3) stop 34
   if (free_counter_objective() /= 3) stop 35
+  call failed_create_share()
+  if (free_counter_solver() /= 17) stop 36
+  call dead_move_live()
+  if (free_counter_solver() /= 19) stop 37
+  call stale_scope()
+  if (free_counter_solver() /= 87) stop 38
+  call move_from_empty()
+  if (free_counter_solver() /= 88) stop 93
+  call live_alias_move()
+  if (free_counter_solver() /= 89) stop 94
 
 contains
 
@@ -261,6 +271,8 @@ contains
     if (status /= RGMIN_INVALID_PARAMETER) stop 27
     call src%step(plain_eval, plain_grad, x, report, status)
     if (status /= RGMIN_INVALID_PARAMETER) stop 28
+    call src%release()
+    call other%release()
     if (free_counter_solver() /= before) stop 29
   end subroutine dead_move_scope
 
@@ -396,6 +408,159 @@ contains
     if (free_counter_manifold() - manifold_before /= 1) stop 64
     if (free_counter_objective() - objective_before /= 1) stop 65
   end subroutine alias_adopted
+
+  subroutine failed_create_share()
+    type(solver_handle) :: src
+    type(solver_handle), allocatable :: dst
+    type(rgmin_control_t), target :: ctrl
+    type(rgmin_report_t) :: report
+    real(c_double) :: x(2)
+    integer(c_int32_t) :: status
+    integer :: before
+    ctrl = rgmin_control_default()
+    call open_solver(src)
+    allocate(dst, source=src)
+    before = free_counter_solver()
+    call src%create(RGMIN_LBFGS, ctrl, 0_c_size_t, status)
+    if (status /= RGMIN_INVALID_PARAMETER) stop 66
+    x = [0.2_c_double, 0.3_c_double]
+    call src%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_SUCCESS .and. status /= RGMIN_NOT_CONVERGED) stop 67
+    call dst%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_SUCCESS .and. status /= RGMIN_NOT_CONVERGED) stop 68
+    if (free_counter_solver() /= before) stop 69
+    deallocate(dst)
+    if (free_counter_solver() - before /= 1) stop 70
+    call src%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_INVALID_PARAMETER) stop 71
+  end subroutine failed_create_share
+
+  subroutine dead_move_live()
+    type(solver_handle) :: src
+    type(solver_handle) :: live
+    type(solver_handle), allocatable :: copy
+    type(rgmin_report_t) :: report
+    real(c_double) :: x(2)
+    integer(c_int32_t) :: status
+    integer :: before
+    call open_solver(live)
+    call open_solver(src)
+    allocate(copy, source=src)
+    deallocate(copy)
+    before = free_counter_solver()
+    call live%move_from(src)
+    if (free_counter_solver() /= before) stop 72
+    x = [0.2_c_double, 0.3_c_double]
+    call live%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_SUCCESS .and. status /= RGMIN_NOT_CONVERGED) stop 73
+    call src%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_INVALID_PARAMETER) stop 74
+    call live%release()
+  end subroutine dead_move_live
+
+  subroutine stale_scope()
+    type(solver_handle) :: src
+    type(solver_handle) :: churn
+    type(solver_handle), allocatable :: first
+    type(solver_handle), allocatable :: second
+    type(rgmin_control_t), target :: ctrl
+    type(rgmin_report_t) :: report
+    real(c_double) :: x(2)
+    integer(c_int32_t) :: status
+    integer :: before
+    integer :: i
+    type(c_ptr) :: ptr
+    ctrl = rgmin_control_default()
+    call open_solver(src)
+    allocate(first, source=src)
+    allocate(second, source=src)
+    before = free_counter_solver()
+    deallocate(first)
+    if (free_counter_solver() - before /= 1) stop 75
+    x = [0.2_c_double, 0.3_c_double]
+    call second%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_INVALID_PARAMETER) stop 76
+    call src%create(RGMIN_LBFGS, ctrl, 0_c_size_t, status)
+    if (status /= RGMIN_INVALID_PARAMETER) stop 77
+    call second%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_INVALID_PARAMETER) stop 78
+    if (free_counter_solver() /= before + 1) stop 79
+    call src%create(RGMIN_LBFGS, ctrl, 2_c_size_t, status)
+    if (status /= RGMIN_SUCCESS) stop 80
+    call second%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_INVALID_PARAMETER) stop 81
+    do i = 1, 64
+      call churn%create(RGMIN_LBFGS, ctrl, 2_c_size_t, status)
+      if (status /= RGMIN_SUCCESS) stop 82
+      call churn%release()
+    end do
+    call second%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_INVALID_PARAMETER) stop 83
+    call src%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_SUCCESS .and. status /= RGMIN_NOT_CONVERGED) stop 84
+    before = free_counter_solver()
+    deallocate(second)
+    if (free_counter_solver() /= before) stop 85
+    call src%release()
+    if (free_counter_solver() - before /= 1) stop 86
+    call open_solver(src)
+    allocate(first, source=src)
+    allocate(second, source=src)
+    before = free_counter_solver()
+    deallocate(first)
+    if (free_counter_solver() - before /= 1) stop 87
+    ptr = rgmin_solver_create(RGMIN_LBFGS, c_loc(ctrl), 2_c_size_t)
+    if (.not. c_associated(ptr)) stop 88
+    call src%adopt(ptr)
+    call src%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_SUCCESS .and. status /= RGMIN_NOT_CONVERGED) stop 89
+    call second%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_INVALID_PARAMETER) stop 90
+    before = free_counter_solver()
+    deallocate(second)
+    if (free_counter_solver() /= before) stop 91
+    call src%release()
+    if (free_counter_solver() - before /= 1) stop 92
+  end subroutine stale_scope
+
+  subroutine move_from_empty()
+    type(solver_handle) :: empty
+    type(solver_handle) :: live
+    type(rgmin_report_t) :: report
+    real(c_double) :: x(2)
+    integer(c_int32_t) :: status
+    integer :: before
+    call open_solver(live)
+    before = free_counter_solver()
+    call live%move_from(empty)
+    if (free_counter_solver() - before /= 1) stop 95
+    x = [0.2_c_double, 0.3_c_double]
+    call live%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_INVALID_PARAMETER) stop 96
+  end subroutine move_from_empty
+
+  subroutine live_alias_move()
+    type(solver_handle) :: src
+    type(solver_handle), allocatable :: dst
+    type(rgmin_report_t) :: report
+    real(c_double) :: x(2)
+    integer(c_int32_t) :: status
+    integer :: before
+    call open_solver(src)
+    allocate(dst, source=src)
+    before = free_counter_solver()
+    call src%move_from(dst)
+    if (free_counter_solver() /= before) stop 97
+    x = [0.2_c_double, 0.3_c_double]
+    call src%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_SUCCESS .and. status /= RGMIN_NOT_CONVERGED) stop 98
+    call dst%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_SUCCESS .and. status /= RGMIN_NOT_CONVERGED) stop 99
+    deallocate(dst)
+    if (free_counter_solver() - before /= 1) stop 100
+    call src%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_INVALID_PARAMETER) stop 101
+  end subroutine live_alias_move
 
   subroutine open_solver(session)
     type(solver_handle), intent(inout) :: session
