@@ -478,6 +478,8 @@ else
   fail=$((fail + 1))
 fi
 
+# flang 20 rejects -std=f2008 and accepts -std=f2018.
+# The gfortran loop above is the Fortran 2008 check.
 if command -v flang >/dev/null 2>&1 || command -v flang-20 >/dev/null 2>&1; then
   flang_bin="$(command -v flang-20 || command -v flang)"
   mkdir -p "$work/flang-mods"
@@ -485,7 +487,6 @@ if command -v flang >/dev/null 2>&1 || command -v flang-20 >/dev/null 2>&1; then
     if [[ "$name" == "test_finalize" ]]; then
       # shellcheck disable=SC2046
       run_finalize "$flang_bin" 1 \
-        -std=f2008 \
         -module-dir "$work/flang-mods" \
         $(module_sources "$test_dir/$name.f90") \
         $(sources "$name") \
@@ -494,7 +495,6 @@ if command -v flang >/dev/null 2>&1 || command -v flang-20 >/dev/null 2>&1; then
     fi
     # shellcheck disable=SC2046
     compile_and_run "$flang_bin" "$name" \
-      -std=f2008 \
       -module-dir "$work/flang-mods" \
       $(module_sources "$test_dir/$name.f90") \
       $(sources "$name") \
