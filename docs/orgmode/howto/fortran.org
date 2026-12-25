@@ -172,7 +172,7 @@ The process exits with code 17, including when both handles are empty.
 The first finalizer frees the session.
 A dead copy returns =RGMIN_INVALID_PARAMETER= from step, push, and count.
 =set_highs_callback= on a dead copy returns the same status.
-A later move or release does not free that session again.
+A later move or release leaves that session freed.
 =create= on one copy attaches a new owner.
 =adopt= does the same.
 The other copies of the old owner stay dead.
