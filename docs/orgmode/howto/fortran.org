@@ -170,16 +170,23 @@ The stop code is =RGMIN_HANDLE_NOT_ASSIGNABLE=.
 The process exits with code 17, including when both handles are empty.
 =allocate(copy, source=live)= shares that session's owner.
 The first finalizer frees the session.
-A later call on any other copy returns =RGMIN_INVALID_PARAMETER=.
+A dead copy returns =RGMIN_INVALID_PARAMETER= from step, push, and count.
+=set_highs_callback= on a dead copy returns the same status.
+A later move or release does not free that session again.
+=create= on one copy attaches a new owner.
+=adopt= does the same.
+The other copies of the old owner stay dead.
+A move of a handle onto itself does nothing.
+A move between two live copies of one owner does nothing.
+A move from a dead copy leaves both handles as they are.
+=call b%move_from(a)= otherwise frees the session =b= holds.
+It transfers the session from =a= and leaves =a= empty.
+=call a%release()= frees the session and leaves the handle empty.
+Freeing a null pointer is a no-op.
 A runtime-sized array uses =allocate(items(n), mold=proto)=.
 =proto= is an empty scalar of that handle type.
 gfortran with =-std=f2008 -Werror= rejects =allocate(items(n))=.
 It also rejects =type(solver_handle) :: items(n)= when =n= is not constant.
-=call b%move_from(a)= frees any session =b= holds.
-It transfers the pointer and leaves =a= empty.
-A move of a handle onto itself does nothing.
-=call a%release()= frees the session and leaves the handle empty.
-Freeing a null pointer is a no-op.
 Under Fortran 2008 a local variable of a procedure is finalized on return.
 Each element of an array of handles is finalized the same way.
 A variable in the main program is not finalized.
