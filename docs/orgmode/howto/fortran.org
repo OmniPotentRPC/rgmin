@@ -182,9 +182,11 @@ A move between two live copies of one owner does nothing.
 A move from a dead copy leaves a live destination in place.
 The source and the destination stay as they are.
 A move from a handle that was never created frees the destination.
-=call b%move_from(a)= otherwise frees the session =b= holds.
-It transfers the session from =a= and leaves =a= empty.
-=call a%release()= frees the session and leaves the handle empty.
+That move transfers nothing.
+If =a= has a different live owner, =b%move_from(a)= frees =b='s session.
+That call transfers the session from =a= and leaves =a= empty.
+=call a%release()= frees the session and marks that owner dead.
+A later move from the released handle leaves a live destination in place.
 Freeing a null pointer is a no-op.
 A runtime-sized array uses =allocate(items(n), mold=proto)=.
 =proto= is an empty scalar of that handle type.
