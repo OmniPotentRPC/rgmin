@@ -145,6 +145,8 @@ module rgmin
     procedure, private :: assign_lbfgs
     generic, public :: assignment(=) => assign_lbfgs
     procedure, public :: create => lbfgs_create
+    procedure, public :: push => lbfgs_push
+    procedure, public :: count => lbfgs_count
     procedure, public :: adopt => adopt_lbfgs
     procedure, public :: release => release_lbfgs
     procedure, public :: move_from => move_lbfgs
@@ -219,7 +221,7 @@ module rgmin
   private :: evalgrad_trampoline, curv_trampoline, hvp_trampoline
   private :: precond_trampoline, vec_precond_trampoline, h0_trampoline
   private :: solver_create, solver_step_f, solver_step_c, solver_set_highs
-  private :: lbfgs_create, rigid_create
+  private :: lbfgs_create, lbfgs_push, lbfgs_count, rigid_create
   private :: adopt_solver, adopt_constraints, adopt_linesearch, adopt_lbfgs
   private :: adopt_rigid, adopt_manifold, adopt_objective
   private :: release_solver, release_constraints, release_linesearch
@@ -411,12 +413,12 @@ contains
     integer(c_size_t), intent(in) :: dim
     integer(c_int32_t), intent(out) :: status
     type(c_ptr) :: ptr
-    call solver_finalize(self)
     ptr = rgmin_solver_create(method, c_loc(ctrl), dim)
     if (.not. c_associated(ptr)) then
       status = RGMIN_INVALID_PARAMETER
       return
     end if
+    call solver_finalize(self)
     call store_raw(self%raw, ptr)
     status = RGMIN_SUCCESS
   end subroutine solver_create
@@ -495,15 +497,47 @@ contains
     integer(c_size_t), intent(in) :: capacity
     integer(c_int32_t), intent(out) :: status
     type(c_ptr) :: ptr
-    call lbfgs_finalize(self)
     ptr = rgmin_lbfgs_pairs_create(n, capacity)
     if (.not. c_associated(ptr)) then
       status = RGMIN_INVALID_PARAMETER
       return
     end if
+    call lbfgs_finalize(self)
     call store_raw(self%raw, ptr)
     status = RGMIN_SUCCESS
   end subroutine lbfgs_create
+
+  recursive subroutine lbfgs_push(self, s, y, stored, status)
+    class(lbfgs_pairs_handle), intent(inout) :: self
+    real(c_double), intent(in), target, contiguous :: s(:)
+    real(c_double), intent(in), target, contiguous :: y(:)
+    integer(c_int32_t), intent(out), target :: stored
+    integer(c_int32_t), intent(out) :: status
+    stored = 0_c_int32_t
+    if (.not. allocated(self%raw) .or. .not. c_associated(self%raw)) then
+      status = RGMIN_INVALID_PARAMETER
+      return
+    end if
+    if (size(s) == 0 .or. size(s) /= size(y)) then
+      status = RGMIN_INVALID_PARAMETER
+      return
+    end if
+    status = rgmin_lbfgs_pairs_push( &
+      self%raw, c_loc(s), c_loc(y), int(size(s), c_size_t), c_loc(stored))
+  end subroutine lbfgs_push
+
+  recursive subroutine lbfgs_count(self, n, status)
+    class(lbfgs_pairs_handle), intent(in) :: self
+    integer(c_size_t), intent(out) :: n
+    integer(c_int32_t), intent(out) :: status
+    if (.not. allocated(self%raw) .or. .not. c_associated(self%raw)) then
+      n = 0_c_size_t
+      status = RGMIN_INVALID_PARAMETER
+      return
+    end if
+    n = rgmin_lbfgs_pairs_count(self%raw)
+    status = RGMIN_SUCCESS
+  end subroutine lbfgs_count
 
   recursive subroutine rigid_create(self, status)
     class(rigid_workspace_handle), intent(inout) :: self

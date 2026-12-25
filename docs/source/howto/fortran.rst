@@ -168,6 +168,7 @@ Handles
 ``objective_handle`` also owns one C pointer.
 ``create`` is available where the C constructor takes no extra buffers.
 That covers a solver, an L-BFGS pair store and a rigid workspace.
+A failed solver or L-BFGS ``create`` leaves that handle unchanged.
 ``adopt`` takes ownership of a pointer the program already obtained.
 Assigning one handle to another stops with ``error stop``.
 The stop code is ``RGMIN_HANDLE_NOT_ASSIGNABLE``.
