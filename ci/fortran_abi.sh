@@ -305,14 +305,43 @@ EOF
   fi
 }
 
-for name in \
-  eval_trampoline solver_finalize assign_solver \
-  highs_trampoline highs_funptr \
-  eval_proc grad_proc hess_proc evalgrad_proc curv_proc \
-  hvp_proc precond_proc vec_precond_proc h0_proc highs_proc
-do
+# Every procedure and abstract interface defined in fortran/rgmin.f90 is
+# hidden except the documented helpers in public_procs.
+public_procs=" version_string last_error_string callback_funptr "
+hidden_names="$(
+  sed -n -E 's/^ *((pure|impure|elemental|recursive|module) +)*(function|subroutine) +([a-z_0-9]+).*/\4/p' \
+    "$root/fortran/rgmin.f90" | sort -u
+)"
+hidden_count=0
+for name in $hidden_names; do
+  case "$public_procs" in
+    *" $name "*) continue ;;
+  esac
   hide_module_name "$name"
+  hidden_count=$((hidden_count + 1))
 done
+if [[ "$hidden_count" -lt 70 ]]; then
+  echo "FAIL visibility sweep found only $hidden_count names in fortran/rgmin.f90" >&2
+  fail=$((fail + 1))
+fi
+
+cat >"$work/show-public.f90" <<'EOF'
+program show_public
+  use rgmin, only: version_string, last_error_string, callback_funptr, &
+    minimize, minimize_hess, minimize_hvp, rgmin_callbacks, solver_handle, &
+    constraints_handle, linesearch_handle, lbfgs_pairs_handle, &
+    rigid_workspace_handle, manifold_handle, objective_handle, &
+    RGMIN_HANDLE_NOT_ASSIGNABLE, rgmin_control_t, rgmin_minimize_rcg
+  implicit none
+end program show_public
+EOF
+if gfortran -std=f2008 -Wall -Wextra -Werror -Wno-unused-parameter -fcheck=all \
+    -I"$mod_dir" -c "$work/show-public.f90" -o "$work/show-public.o"; then
+  pass=$((pass + 1))
+else
+  echo "FAIL a documented name of module rgmin is not visible" >&2
+  fail=$((fail + 1))
+fi
 
 mkdir -p "$work/doc-examples" "$work/doc-mods"
 python3 - "$root/docs/orgmode/howto/fortran.org" "$work/doc-examples" <<'PY'
