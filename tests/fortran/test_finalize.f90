@@ -104,6 +104,8 @@ program test_finalize
   if (free_counter_solver() /= 88) stop 93
   call live_alias_move()
   if (free_counter_solver() /= 89) stop 94
+  call release_then_move()
+  if (free_counter_solver() /= 91) stop 105
 
 contains
 
@@ -561,6 +563,27 @@ contains
     call src%step(plain_eval, plain_grad, x, report, status)
     if (status /= RGMIN_INVALID_PARAMETER) stop 101
   end subroutine live_alias_move
+
+  subroutine release_then_move()
+    type(solver_handle) :: src
+    type(solver_handle) :: live
+    type(rgmin_report_t) :: report
+    real(c_double) :: x(2)
+    integer(c_int32_t) :: status
+    integer :: before
+    call open_solver(src)
+    call open_solver(live)
+    call src%release()
+    before = free_counter_solver()
+    call live%move_from(src)
+    if (free_counter_solver() /= before) stop 102
+    x = [0.2_c_double, 0.3_c_double]
+    call live%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_SUCCESS .and. status /= RGMIN_NOT_CONVERGED) stop 103
+    call src%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_INVALID_PARAMETER) stop 104
+    call live%release()
+  end subroutine release_then_move
 
   subroutine open_solver(session)
     type(solver_handle), intent(inout) :: session
