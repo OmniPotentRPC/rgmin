@@ -1,0 +1,9 @@
+# Large files that stay in the history, one blob on a line. A new one is refused.
+0f6d8f3542d2727123993f19b40f89b4b568c332 bench/optimizers/results-analyzed.json
+3a3a310e89ffbb1330824aecf4df1d4e4a2b5f21 bench/optimizers/results-analyzed.json
+4b3dd5fa44f8c98c0af4855180f2d09824c1c322 bench/optimizers/results-analyzed.json
+6ec11a20a26cb69eff6726edfcab37437e918d9f bench/optimizers/results.json
+874e21c887d6288ba2df61bbaa0bc8382de7a62f bench/optimizers/results.json
+a6673b47450fc5552ac8616659a3a63f073c7570 bench/optimizers/results.json
+cbebdb5a70a0da403fa22008b73d4945d5a683cb bench/optimizers/results.json
+cfd62c3d284d19fa0db309619803b79ebbb755f1 bench/optimizers/results.json
