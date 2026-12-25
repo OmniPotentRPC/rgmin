@@ -158,8 +158,14 @@ if fortran_opt.enabled()
         include_directories: _incdir,
         fortran_args: ['-std=f2008', '-Wall', '-Wextra', '-Werror', '-fcheck=all'],
         c_args: ['-std=c11', '-Wall', '-Wextra', '-Werror'],
-        link_with: [rgmin_fortran_lib, rgmin_cargo[0]],
+        # A custom_target on link_with adds its private directory as a
+        # Fortran include. That directory is never created for the Cargo
+        # library, and gfortran -Werror rejects the missing path.
+        link_with: rgmin_fortran_lib,
+        link_depends: rgmin_cargo[0],
         link_args: [
+            '-L' + meson.current_build_dir(),
+            '-lrgmin',
             '-Wl,--wrap=rgmin_solver_free',
             '-Wl,--wrap=rgmin_lbfgs_pairs_free',
             '-Wl,--wrap=rgmin_rigid_workspace_free',
