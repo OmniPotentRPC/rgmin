@@ -38,6 +38,7 @@ The install layout under =--prefix= contains:
 Fortran =.mod= files are specific to the compiler vendor and major version.
 Configure meson with the same Fortran compiler (~FC=...~) as the consumer.
 Or compile =fortran/rgmin_ffi.f90= and then =fortran/rgmin.f90=.
+Compile =fortran/rgmin_highs.f90= after those two.
 Compile them directly alongside the consumer sources.
 =ci/fortran_abi.sh= does that for =flang= and =ifx=.
 It does so when those compilers are on =PATH=.
@@ -160,10 +161,20 @@ The heap record for that callback is dropped when the setter fails.
 =create= is available where the C constructor takes no extra buffers.
 That covers a solver, an L-BFGS pair store and a rigid workspace.
 A failed solver or L-BFGS =create= leaves that handle unchanged.
+=lbfgs_pairs_handle%push= appends one pair to that handle.
+=lbfgs_pairs_handle%count= reports how many pairs that handle stores.
+Either call returns =RGMIN_INVALID_PARAMETER= when the handle is empty.
 =adopt= takes ownership of a pointer the program already obtained.
 Assigning one handle to another stops with =error stop=.
 The stop code is =RGMIN_HANDLE_NOT_ASSIGNABLE=.
 The process exits with code 17, including when both handles are empty.
+=allocate(copy, source=live)= shares that session's owner.
+The first finalizer frees the session.
+A later call on any other copy returns =RGMIN_INVALID_PARAMETER=.
+A runtime-sized array uses =allocate(items(n), mold=proto)=.
+=proto= is an empty scalar of that handle type.
+gfortran with =-std=f2008 -Werror= rejects =allocate(items(n))=.
+It also rejects =type(solver_handle) :: items(n)= when =n= is not constant.
 =call b%move_from(a)= frees any session =b= holds.
 It transfers the pointer and leaves =a= empty.
 A move of a handle onto itself does nothing.
