@@ -106,6 +106,12 @@ program test_finalize
   if (free_counter_solver() /= 89) stop 94
   call release_then_move()
   if (free_counter_solver() /= 91) stop 105
+  call move_onto_empty()
+  if (free_counter_solver() /= 92) stop 109
+  call move_onto_released()
+  if (free_counter_solver() /= 94) stop 113
+  call move_two_live()
+  if (free_counter_solver() /= 96) stop 117
 
 contains
 
@@ -584,6 +590,66 @@ contains
     if (status /= RGMIN_INVALID_PARAMETER) stop 104
     call live%release()
   end subroutine release_then_move
+
+  subroutine move_onto_empty()
+    type(solver_handle) :: src
+    type(solver_handle) :: dst
+    type(rgmin_report_t) :: report
+    real(c_double) :: x(2)
+    integer(c_int32_t) :: status
+    integer :: before
+    call open_solver(src)
+    before = free_counter_solver()
+    call dst%move_from(src)
+    if (free_counter_solver() /= before) stop 106
+    x = [0.2_c_double, 0.3_c_double]
+    call dst%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_SUCCESS .and. status /= RGMIN_NOT_CONVERGED) stop 107
+    call src%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_INVALID_PARAMETER) stop 108
+    call dst%release()
+  end subroutine move_onto_empty
+
+  subroutine move_onto_released()
+    type(solver_handle) :: src
+    type(solver_handle) :: dst
+    type(rgmin_report_t) :: report
+    real(c_double) :: x(2)
+    integer(c_int32_t) :: status
+    integer :: before
+    call open_solver(src)
+    call open_solver(dst)
+    call dst%release()
+    before = free_counter_solver()
+    call dst%move_from(src)
+    if (free_counter_solver() /= before) stop 110
+    x = [0.2_c_double, 0.3_c_double]
+    call dst%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_SUCCESS .and. status /= RGMIN_NOT_CONVERGED) stop 111
+    call src%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_INVALID_PARAMETER) stop 112
+    call dst%release()
+  end subroutine move_onto_released
+
+  subroutine move_two_live()
+    type(solver_handle) :: src
+    type(solver_handle) :: dst
+    type(rgmin_report_t) :: report
+    real(c_double) :: x(2)
+    integer(c_int32_t) :: status
+    integer :: before
+    call open_solver(src)
+    call open_solver(dst)
+    before = free_counter_solver()
+    call dst%move_from(src)
+    if (free_counter_solver() - before /= 1) stop 114
+    x = [0.2_c_double, 0.3_c_double]
+    call dst%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_SUCCESS .and. status /= RGMIN_NOT_CONVERGED) stop 115
+    call src%step(plain_eval, plain_grad, x, report, status)
+    if (status /= RGMIN_INVALID_PARAMETER) stop 116
+    call dst%release()
+  end subroutine move_two_live
 
   subroutine open_solver(session)
     type(solver_handle), intent(inout) :: session
