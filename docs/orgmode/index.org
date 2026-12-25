@@ -53,6 +53,7 @@ cargo add rgmin@=2.2.1 ndarray@0.17 eindir-core@0.6.0
 
 @@rst::doc:`howto/install`@@ covers the build options, the Python packages and the LAMMPS plugin.
 For C and C++, start with @@rst::doc:`howto/c-abi`@@.
+Fortran programs use @@rst::doc:`howto/fortran`@@.
 For a calculation that stops before reaching the requested tolerance, check @@rst::doc:`howto/stopping`@@.
 
 * Choose who takes the steps
@@ -125,6 +126,7 @@ crate's ~Solver~; they do not grow a second optimizer.
    howto/lbfgs-box
    howto/sqnm
    howto/c-abi
+   howto/fortran
    howto/python
    howto/ase-migration
    howto/ase-bench

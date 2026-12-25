@@ -147,3 +147,35 @@ rgmin_dep = declare_dependency(
     compile_args: ['-DUSE_RGMIN'],
 )
 meson.override_dependency('rgmin', rgmin_dep)
+
+fortran_opt = get_option('fortran')
+if fortran_opt.enabled()
+    add_languages('fortran', native: false, required: true)
+    subdir('fortran')
+    test_finalize = executable(
+        'test_finalize',
+        files('tests/fortran/test_finalize.f90', 'tests/fortran/free_counter.c'),
+        include_directories: _incdir,
+        fortran_args: ['-std=f2008', '-Wall', '-Wextra', '-Werror', '-fcheck=all'],
+        c_args: ['-std=c11', '-Wall', '-Wextra', '-Werror'],
+        # A custom_target on link_with adds its private directory as a
+        # Fortran include. That directory is never created for the Cargo
+        # library, and gfortran -Werror rejects the missing path.
+        link_with: rgmin_fortran_lib,
+        link_depends: rgmin_cargo[0],
+        link_args: [
+            '-L' + meson.current_build_dir(),
+            '-lrgmin',
+            '-Wl,--wrap=rgmin_solver_free',
+            '-Wl,--wrap=rgmin_lbfgs_pairs_free',
+            '-Wl,--wrap=rgmin_rigid_workspace_free',
+            '-Wl,--wrap=rgmin_constraints_free',
+            '-Wl,--wrap=rgmin_linesearch_free',
+            '-Wl,--wrap=rgmin_manifold_free',
+            '-Wl,--wrap=eindir_objective_free',
+        ],
+        build_rpath: '$ORIGIN',
+        override_options: ['warning_level=0'],
+    )
+    test('test_finalize', test_finalize)
+endif
