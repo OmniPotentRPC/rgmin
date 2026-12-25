@@ -2,9 +2,7 @@ project(
     'rgmin',
     'c',
     'cpp',
-    # [[[cog import rgmin_version as v; cog.outl(f"    version: '{v.VERSION}',")]]]
     version: '2.2.1',
-    # [[[end]]]
     meson_version: '>=1.3.0',
     default_options: ['buildtype=debugoptimized', 'warning_level=3'],
     license: 'MIT',

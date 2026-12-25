@@ -1,30 +1,23 @@
 # Release bumps: cocogitto picks the version from the commits since the
 # last v* tag (or takes `cog bump --version X.Y.Z`), these hooks write
-# every copy and the changelogs, and cocogitto then commits and tags.
+# every copy and CHANGELOG.md, and cocogitto then commits and tags.
 # Nothing here is edited by hand.
 from_latest_tag = true
 ignore_merge_commits = true
+ignore_fixup_commits = true
 disable_changelog = true
 disable_bump_commit = false
 tag_prefix = "v"
 branch_whitelist = ["main"]
 
 pre_bump_hooks = [
-  "python3 ci/version/set_cargo_version.py {{version}}",
-  "RGMIN_RELEASE_DATE=$(date +%F) uvx --from cogapp==3.6.0 cog -I ci/version -r @ci/version/files.txt",
-  "RGMIN_RELEASE_DATE=$(date +%F) python3 ci/version/sync_json_versions.py",
-  "cargo update --workspace --offline",
-  "cd python && cargo update --workspace --offline",
-  "uvx --from towncrier==24.8.0 towncrier build --version {{version}} --date $(date +%F) --yes",
-  "python3 scripts/render_changelog_org.py",
-  # The docs environment pins Emacs 30, whose Org matches the export in CI.
-  "pixi run -e docs docs-export",
+  "uv run -q https://raw.githubusercontent.com/stackhands/.github/d926215bb3f54cb2bbeff4be1f9719d326a2812d/tools/release/prepare.py {{version}}",
+  "python3 scripts/sync_header_version.py",
+  "pandoc --sandbox -f org -t gfm --wrap=preserve README.org -o README.md",
 ]
 post_bump_hooks = [
-  "uvx --from cogapp==3.6.0 cog -I ci/version --check @ci/version/files.txt",
-  "python3 ci/version/sync_json_versions.py --check",
-  "python3 ci/version/check_lock_versions.py",
-  "python3 scripts/render_changelog_org.py --check",
+  "python3 scripts/sync_header_version.py --check",
+  "python3 scripts/check_lock_versions.py",
   "python3 scripts/check_changelog.py",
 ]
 

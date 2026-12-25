@@ -18,6 +18,7 @@ zenodo_records = [
 
 [antics]
 mode = "share"
+site_token = "347aab8034c4493ea30b11200d717c25"
 share_token = "6fd8787f-bd59-4692-aa09-a0e2784afaba"
 domain = "rgmin.rgoswami.me"
 dashboard_url = "https://antics.turtletech.us/share/6fd8787f-bd59-4692-aa09-a0e2784afaba"
@@ -35,3 +36,15 @@ author = "Rohit Goswami"
 privacy_note = "``rgmin`` contains **zero** runtime telemetry and never phones home. All figures below come exclusively from public package registries (crates.io, PyPI), GitHub, and cookieless Antics documentation aggregates."
 workflow_path = ".github/workflows/update_stats.yml"
 stats_json_url = "https://rgmin.rgoswami.me/_static/stats.json"
+
+[version]
+files = [
+  { path = ".zenodo.json", text = "https://github.com/OmniPotentRPC/rgmin/tree/v{version}" },
+  "README.org",
+  "README.md",
+  "docs/source/Doxyfile.cfg",
+  "docs/orgmode/index.org",
+  "docs/orgmode/tutorials/quickstart.org",
+  "docs/orgmode/howto/install.org",
+  "docs/orgmode/howto/cite.org",
+]

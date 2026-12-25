@@ -1,9 +1,8 @@
 name: version copies
 
-# `cog bump` writes every copy of the release version and the Org
-# changelog (cog.toml). These are its post-bump checks, so a copy edited
-# by hand, or one that a bump missed, fails here. The exported rst is
-# checked in docs.yml.
+# Shared policy.yml runs stackhands/.github tools/release/prepare.py --check
+# for the manifests and [version] files in meerkat.toml. This workflow checks
+# the C header version macros, the Cargo lock files, and the changelog rules.
 on:
   push:
     branches: [main, develop]
@@ -14,22 +13,24 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.ref != 'refs/heads/main' && github.ref != 'refs/heads/develop') }}
+
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - run: python -m pip install -q "cogapp==3.6.0"
-      - name: cogapp copies
-        run: python -m cogapp -I ci/version --check @ci/version/files.txt
-      - name: codemeta.json and .zenodo.json
-        run: python3 ci/version/sync_json_versions.py --check
+      - name: C header RGMIN_H_* macros
+        run: python3 scripts/sync_header_version.py --check
       - name: Cargo.lock and python/Cargo.lock
-        run: python3 ci/version/check_lock_versions.py
-      - name: Org changelog matches CHANGELOG.md
-        run: python3 scripts/render_changelog_org.py --check
+        run: python3 scripts/check_lock_versions.py
       - name: No Unreleased entry beside a fragment
         run: python3 scripts/check_changelog.py
