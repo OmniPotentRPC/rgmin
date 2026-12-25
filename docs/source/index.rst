@@ -36,8 +36,10 @@ With Rust 1.89 or newer, add the tutorial dependencies in a Cargo project.
 
     cargo add rgmin@=2.2.1 ndarray@0.17 eindir-core@0.6.0
 
-:doc:`howto/install` covers the build options, the Python packages and the LAMMPS plugin.
+:doc:`howto/install` covers the build options, the Python packages and
+the LAMMPS plugin.
 For C and C++, start with :doc:`howto/c-abi`.
+Fortran programs use :doc:`howto/fortran`.
 For a calculation that stops before reaching the requested tolerance, check :doc:`howto/stopping`.
 
 Choose who takes the steps
@@ -110,6 +112,7 @@ crate's ``Solver``; they do not grow a second optimizer.
    howto/lbfgs-box
    howto/sqnm
    howto/c-abi
+   howto/fortran
    howto/python
    howto/ase-migration
    howto/ase-bench

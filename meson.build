@@ -147,3 +147,9 @@ rgmin_dep = declare_dependency(
     compile_args: ['-DUSE_RGMIN'],
 )
 meson.override_dependency('rgmin', rgmin_dep)
+
+fortran_opt = get_option('fortran')
+if fortran_opt.enabled()
+    add_languages('fortran', native: false, required: true)
+    subdir('fortran')
+endif
