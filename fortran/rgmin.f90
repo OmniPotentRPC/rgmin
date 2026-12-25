@@ -101,7 +101,7 @@ module rgmin
     type(c_ptr), allocatable :: raw
     type(c_ptr), allocatable :: highs_box
   contains
-    final :: solver_finalize
+    final :: solver_final
     procedure, private :: assign_solver
     generic, public :: assignment(=) => assign_solver
     procedure, public :: create => solver_create
@@ -117,7 +117,7 @@ module rgmin
     private
     type(c_ptr), allocatable :: raw
   contains
-    final :: constraints_finalize
+    final :: constraints_final
     procedure, private :: assign_constraints
     generic, public :: assignment(=) => assign_constraints
     procedure, public :: adopt => adopt_constraints
@@ -129,7 +129,7 @@ module rgmin
     private
     type(c_ptr), allocatable :: raw
   contains
-    final :: linesearch_finalize
+    final :: linesearch_final
     procedure, private :: assign_linesearch
     generic, public :: assignment(=) => assign_linesearch
     procedure, public :: adopt => adopt_linesearch
@@ -141,7 +141,7 @@ module rgmin
     private
     type(c_ptr), allocatable :: raw
   contains
-    final :: lbfgs_finalize
+    final :: lbfgs_final
     procedure, private :: assign_lbfgs
     generic, public :: assignment(=) => assign_lbfgs
     procedure, public :: create => lbfgs_create
@@ -154,7 +154,7 @@ module rgmin
     private
     type(c_ptr), allocatable :: raw
   contains
-    final :: rigid_finalize
+    final :: rigid_final
     procedure, private :: assign_rigid
     generic, public :: assignment(=) => assign_rigid
     procedure, public :: create => rigid_create
@@ -167,7 +167,7 @@ module rgmin
     private
     type(c_ptr), allocatable :: raw
   contains
-    final :: manifold_finalize
+    final :: manifold_final
     procedure, private :: assign_manifold
     generic, public :: assignment(=) => assign_manifold
     procedure, public :: adopt => adopt_manifold
@@ -179,7 +179,7 @@ module rgmin
     private
     type(c_ptr), allocatable :: raw
   contains
-    final :: objective_finalize
+    final :: objective_final
     procedure, private :: assign_objective
     generic, public :: assignment(=) => assign_objective
     procedure, public :: adopt => adopt_objective
@@ -231,6 +231,8 @@ module rgmin
   private :: solver_finalize, constraints_finalize, linesearch_finalize
   private :: lbfgs_finalize, rigid_finalize, manifold_finalize
   private :: objective_finalize
+  private :: solver_final, constraints_final, linesearch_final, lbfgs_final
+  private :: rigid_final, manifold_final, objective_final
 
 contains
 
@@ -763,6 +765,41 @@ contains
       deallocate(self%raw)
     end if
   end subroutine objective_finalize
+
+  impure elemental subroutine solver_final(self)
+    type(solver_handle), intent(inout) :: self
+    call solver_finalize(self)
+  end subroutine solver_final
+
+  impure elemental subroutine constraints_final(self)
+    type(constraints_handle), intent(inout) :: self
+    call constraints_finalize(self)
+  end subroutine constraints_final
+
+  impure elemental subroutine linesearch_final(self)
+    type(linesearch_handle), intent(inout) :: self
+    call linesearch_finalize(self)
+  end subroutine linesearch_final
+
+  impure elemental subroutine lbfgs_final(self)
+    type(lbfgs_pairs_handle), intent(inout) :: self
+    call lbfgs_finalize(self)
+  end subroutine lbfgs_final
+
+  impure elemental subroutine rigid_final(self)
+    type(rigid_workspace_handle), intent(inout) :: self
+    call rigid_finalize(self)
+  end subroutine rigid_final
+
+  impure elemental subroutine manifold_final(self)
+    type(manifold_handle), intent(inout) :: self
+    call manifold_finalize(self)
+  end subroutine manifold_final
+
+  impure elemental subroutine objective_final(self)
+    type(objective_handle), intent(inout) :: self
+    call objective_finalize(self)
+  end subroutine objective_final
 
   recursive subroutine drop_highs(self)
     class(solver_handle), intent(inout) :: self

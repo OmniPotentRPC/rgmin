@@ -152,4 +152,24 @@ fortran_opt = get_option('fortran')
 if fortran_opt.enabled()
     add_languages('fortran', native: false, required: true)
     subdir('fortran')
+    test_finalize = executable(
+        'test_finalize',
+        files('tests/fortran/test_finalize.f90', 'tests/fortran/free_counter.c'),
+        include_directories: _incdir,
+        fortran_args: ['-std=f2008', '-Wall', '-Wextra', '-Werror', '-fcheck=all'],
+        c_args: ['-std=c11', '-Wall', '-Wextra', '-Werror'],
+        link_with: [rgmin_fortran_lib, rgmin_cargo[0]],
+        link_args: [
+            '-Wl,--wrap=rgmin_solver_free',
+            '-Wl,--wrap=rgmin_lbfgs_pairs_free',
+            '-Wl,--wrap=rgmin_rigid_workspace_free',
+            '-Wl,--wrap=rgmin_constraints_free',
+            '-Wl,--wrap=rgmin_linesearch_free',
+            '-Wl,--wrap=rgmin_manifold_free',
+            '-Wl,--wrap=eindir_objective_free',
+        ],
+        build_rpath: '$ORIGIN',
+        override_options: ['warning_level=0'],
+    )
+    test('test_finalize', test_finalize)
 endif

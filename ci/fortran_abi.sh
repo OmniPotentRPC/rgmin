@@ -102,6 +102,11 @@ esac
 "$work/layout_probe" >"$work/layout.txt"
 "${CC:-gcc}" -std=c11 -Wall -Wextra -Werror -I"$root/include" \
   -c "$test_dir/enum_probe.c" -o "$work/enum_probe.o"
+"${CC:-gcc}" -std=c11 -Wall -Wextra -Werror -I"$root/include" \
+  -c "$test_dir/free_counter.c" -o "$work/free_counter.o"
+"${CC:-gcc}" -std=c11 -Wall -Wextra -Werror -I"$root/include" \
+  -DCOUNT_WITHOUT_WRAP \
+  -c "$test_dir/free_counter.c" -o "$work/free_counter_plain.o"
 
 declare -a tests=(
   test_layout
@@ -113,6 +118,7 @@ declare -a tests=(
   test_handles
   test_highs
   test_enums
+  test_finalize
 )
 declare -a assign_tests=(
   test_assign
@@ -172,6 +178,53 @@ link_objects() {
   fi
 }
 
+run_finalize() {
+  local fc="$1"
+  local allow_plain="$2"
+  shift 2
+  local exe="$work/test_finalize.${fc##*/}.x"
+  local -a pre=()
+  local -a post=()
+  local -a wrap_flags=(
+    -Wl,--wrap=rgmin_solver_free
+    -Wl,--wrap=rgmin_lbfgs_pairs_free
+    -Wl,--wrap=rgmin_rigid_workspace_free
+    -Wl,--wrap=rgmin_constraints_free
+    -Wl,--wrap=rgmin_linesearch_free
+    -Wl,--wrap=rgmin_manifold_free
+    -Wl,--wrap=eindir_objective_free
+  )
+  local arg seen=0 rc
+  for arg in "$@"; do
+    if [[ "$seen" -eq 0 && "$arg" == -L* ]] || [[ "$seen" -eq 0 && "$arg" == -l* ]]; then
+      seen=1
+    fi
+    if [[ "$seen" -eq 0 ]]; then
+      pre+=("$arg")
+    else
+      post+=("$arg")
+    fi
+  done
+  if [[ "$allow_plain" -eq 0 ]]; then
+    "$fc" "${pre[@]}" "$work/free_counter.o" "${wrap_flags[@]}" "${post[@]}" -o "$exe"
+  else
+    set +e
+    "$fc" "${pre[@]}" "$work/free_counter.o" "${wrap_flags[@]}" "${post[@]}" -o "$exe"
+    rc=$?
+    set -e
+    if [[ "$rc" -ne 0 ]]; then
+      echo "linker cannot wrap; counting frees without --wrap" >&2
+      "$fc" "${pre[@]}" "$work/free_counter_plain.o" "${post[@]}" -ldl -o "$exe"
+    fi
+  fi
+  if "$exe"; then
+    pass=$((pass + 1))
+  else
+    echo "FAIL $fc test_finalize" >&2
+    fail=$((fail + 1))
+  fi
+}
+
 module_sources() {
   echo "$root/fortran/rgmin_ffi.f90"
   echo "$root/fortran/rgmin.f90"
@@ -195,6 +248,17 @@ fi
 
 mkdir -p "$work/gfortran-mods"
 for name in "${tests[@]}"; do
+  if [[ "$name" == "test_finalize" ]]; then
+    # shellcheck disable=SC2046
+    run_finalize gfortran 0 \
+      -std=f2008 -Wall -Wextra -Werror -fcheck=all \
+      -J"$work/gfortran-mods" \
+      $pc_cflags \
+      $(sources "$name") \
+      $(link_runtime) \
+      $pc_libs
+    continue
+  fi
   # shellcheck disable=SC2046
   compile_and_run gfortran "$name" \
     -std=f2008 -Wall -Wextra -Werror -fcheck=all \
@@ -346,6 +410,16 @@ if command -v flang >/dev/null 2>&1 || command -v flang-20 >/dev/null 2>&1; then
   flang_bin="$(command -v flang-20 || command -v flang)"
   mkdir -p "$work/flang-mods"
   for name in "${tests[@]}"; do
+    if [[ "$name" == "test_finalize" ]]; then
+      # shellcheck disable=SC2046
+      run_finalize "$flang_bin" 1 \
+        -std=f2008 \
+        -module-dir "$work/flang-mods" \
+        $(module_sources "$test_dir/$name.f90") \
+        $(sources "$name") \
+        $(link_runtime)
+      continue
+    fi
     # shellcheck disable=SC2046
     compile_and_run "$flang_bin" "$name" \
       -std=f2008 \
@@ -360,6 +434,16 @@ fi
 if command -v ifx >/dev/null 2>&1; then
   mkdir -p "$work/ifx-mods"
   for name in "${tests[@]}"; do
+    if [[ "$name" == "test_finalize" ]]; then
+      # shellcheck disable=SC2046
+      run_finalize ifx 1 \
+        -stand f08 \
+        -module "$work/ifx-mods" \
+        $(module_sources "$test_dir/$name.f90") \
+        $(sources "$name") \
+        $(link_runtime)
+      continue
+    fi
     # shellcheck disable=SC2046
     compile_and_run ifx "$name" \
       -stand f08 \
@@ -390,6 +474,11 @@ if python3 "$root/ci/verify_fortran_independent.py"; then
   pass=$((pass + 1))
 else
   echo "FAIL independent layout" >&2
+  fail=$((fail + 1))
+fi
+
+if ! meson test -C "$build_dir" --no-rebuild --print-errorlogs test_finalize; then
+  echo "FAIL meson test_finalize" >&2
   fail=$((fail + 1))
 fi
 

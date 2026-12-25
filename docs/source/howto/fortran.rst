@@ -174,6 +174,7 @@ A move of a handle onto itself does nothing.
 ``call a%release()`` frees the session and leaves the handle empty.
 Freeing a null pointer is a no-op.
 Under Fortran 2008 a local variable of a procedure is finalized on return.
+Each element of an array of handles is finalized the same way.
 A variable in the main program is not finalized.
 Call ``release`` in a main program when the session must be freed before exit.
 ``eindir_abi_stamp_t`` is a value returned by ``eindir_core_abi_stamp``.
