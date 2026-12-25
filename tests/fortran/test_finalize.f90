@@ -85,6 +85,15 @@ program test_finalize
   if (free_counter_solver() /= 15) stop 21
   call dead_move_scope()
   if (free_counter_solver() /= 16) stop 22
+  call alias_lbfgs()
+  if (free_counter_lbfgs() /= 3) stop 30
+  call alias_rigid()
+  if (free_counter_rigid() /= 4) stop 31
+  call alias_adopted()
+  if (free_counter_constraints() /= 3) stop 32
+  if (free_counter_linesearch() /= 3) stop 33
+  if (free_counter_manifold() /= 3) stop 34
+  if (free_counter_objective() /= 3) stop 35
 
 contains
 
@@ -254,6 +263,139 @@ contains
     if (status /= RGMIN_INVALID_PARAMETER) stop 28
     if (free_counter_solver() /= before) stop 29
   end subroutine dead_move_scope
+
+  subroutine alias_lbfgs()
+    type(lbfgs_pairs_handle) :: src
+    type(lbfgs_pairs_handle), allocatable :: dst
+    real(c_double) :: s(2)
+    real(c_double) :: y(2)
+    integer(c_int32_t) :: status
+    integer(c_int32_t) :: stored
+    integer(c_size_t) :: nkept
+    integer :: before
+    s = 1.0_c_double
+    y = 1.0_c_double
+    call src%create(2_c_size_t, 3_c_size_t, status)
+    if (status /= RGMIN_SUCCESS) stop 40
+    call src%push(s, y, stored, status)
+    if (status /= RGMIN_SUCCESS .or. stored /= 1_c_int32_t) stop 41
+    allocate(dst, source=src)
+    before = free_counter_lbfgs()
+    call src%create(0_c_size_t, 3_c_size_t, status)
+    if (status /= RGMIN_INVALID_PARAMETER) stop 42
+    call dst%count(nkept, status)
+    if (status /= RGMIN_SUCCESS .or. nkept /= 1_c_size_t) stop 43
+    call src%count(nkept, status)
+    if (status /= RGMIN_SUCCESS .or. nkept /= 1_c_size_t) stop 44
+    if (free_counter_lbfgs() /= before) stop 45
+    deallocate(dst)
+    if (free_counter_lbfgs() - before /= 1) stop 46
+    call src%count(nkept, status)
+    if (status /= RGMIN_INVALID_PARAMETER .or. nkept /= 0_c_size_t) stop 47
+    call src%push(s, y, stored, status)
+    if (status /= RGMIN_INVALID_PARAMETER) stop 48
+    call src%release()
+    if (free_counter_lbfgs() - before /= 1) stop 49
+  end subroutine alias_lbfgs
+
+  subroutine alias_rigid()
+    type(rigid_workspace_handle) :: src
+    type(rigid_workspace_handle), allocatable :: dst
+    integer(c_int32_t) :: status
+    integer :: before
+    call src%create(status)
+    if (status /= RGMIN_SUCCESS) stop 50
+    allocate(dst, source=src)
+    before = free_counter_rigid()
+    deallocate(dst)
+    if (free_counter_rigid() - before /= 1) stop 51
+    call src%release()
+    if (free_counter_rigid() - before /= 1) stop 52
+  end subroutine alias_rigid
+
+  subroutine alias_adopted()
+    type(constraints_handle) :: constraints
+    type(linesearch_handle) :: search
+    type(manifold_handle) :: manifold
+    type(objective_handle) :: objective
+    type(constraints_handle), allocatable :: constraints_copy
+    type(linesearch_handle), allocatable :: search_copy
+    type(manifold_handle), allocatable :: manifold_copy
+    type(objective_handle), allocatable :: objective_copy
+    type(rgmin_callbacks), target :: box
+    real(c_double), target :: low(2)
+    real(c_double), target :: high(2)
+    real(c_double), target :: origin(1)
+    real(c_double), target :: step(1)
+    integer(c_int32_t), target :: pair_i(1)
+    integer(c_int32_t), target :: pair_j(1)
+    real(c_double), target :: bond(1)
+    type(c_ptr) :: low_tensor
+    type(c_ptr) :: high_tensor
+    type(c_ptr) :: ptr
+    integer :: constraints_before
+    integer :: linesearch_before
+    integer :: manifold_before
+    integer :: objective_before
+    pair_i(1) = 0_c_int32_t
+    pair_j(1) = 1_c_int32_t
+    bond(1) = 1.0_c_double
+    origin(1) = 0.0_c_double
+    step(1) = 1.0_c_double
+    low = -2.0_c_double
+    high = 2.0_c_double
+    box%eval => plain_eval
+    box%grad => plain_grad
+    box%user = c_null_ptr
+    box%failed = RGMIN_SUCCESS
+    low_tensor = rgmin_tensor_borrow_cpu_f64(c_loc(low), 2_c_size_t)
+    high_tensor = rgmin_tensor_borrow_cpu_f64(c_loc(high), 2_c_size_t)
+    if (.not. c_associated(low_tensor) .or. .not. c_associated(high_tensor)) stop 53
+    ptr = rgmin_constraints_create( &
+      c_loc(pair_i), c_loc(pair_j), c_loc(bond), 1_c_size_t)
+    if (.not. c_associated(ptr)) stop 54
+    call constraints%adopt(ptr)
+    ptr = rgmin_linesearch_create( &
+      RGMIN_LINESEARCH_BRENT, c_loc(origin), c_loc(step), 1_c_size_t, &
+      1.0_c_double, 1.0e-4_c_double, 0.9_c_double, 0.5_c_double, &
+      20_c_size_t, 1.0e-8_c_double)
+    if (.not. c_associated(ptr)) stop 55
+    call search%adopt(ptr)
+    ptr = rgmin_manifold_spd_f(2_c_size_t, RGMIN_SPD_AFFINE_INVARIANT)
+    if (.not. c_associated(ptr)) stop 56
+    call manifold%adopt(ptr)
+    ptr = eindir_objective_new( &
+      2_c_size_t, low_tensor, high_tensor, &
+      callback_funptr("eval"), callback_funptr("grad"), c_loc(box), c_null_funptr)
+    if (.not. c_associated(ptr)) stop 57
+    call objective%adopt(ptr)
+    call rgmin_tensor_free(low_tensor)
+    call rgmin_tensor_free(high_tensor)
+    allocate(constraints_copy, source=constraints)
+    allocate(search_copy, source=search)
+    allocate(manifold_copy, source=manifold)
+    allocate(objective_copy, source=objective)
+    constraints_before = free_counter_constraints()
+    linesearch_before = free_counter_linesearch()
+    manifold_before = free_counter_manifold()
+    objective_before = free_counter_objective()
+    deallocate(constraints_copy)
+    deallocate(search_copy)
+    deallocate(manifold_copy)
+    deallocate(objective_copy)
+    if (free_counter_constraints() - constraints_before /= 1) stop 58
+    if (free_counter_linesearch() - linesearch_before /= 1) stop 59
+    if (free_counter_manifold() - manifold_before /= 1) stop 60
+    if (free_counter_objective() - objective_before /= 1) stop 61
+    call constraints%release()
+    call search%release()
+    call manifold%release()
+    call objective%release()
+    if (free_counter_constraints() - constraints_before /= 1) stop 62
+    if (free_counter_linesearch() - linesearch_before /= 1) stop 63
+    if (free_counter_manifold() - manifold_before /= 1) stop 64
+    if (free_counter_objective() - objective_before /= 1) stop 65
+  end subroutine alias_adopted
 
   subroutine open_solver(session)
     type(solver_handle), intent(inout) :: session
