@@ -187,7 +187,10 @@ A later move or release does not free that session again.
 The other copies of the old owner stay dead.
 A move of a handle onto itself does nothing.
 A move between two live copies of one owner does nothing.
-A move from a dead copy leaves both handles as they are.
+``move_from`` and ``release`` return no status.
+A move from a dead copy leaves a live destination in place.
+The source and the destination stay as they are.
+A move from a handle that was never created frees the destination.
 ``call b%move_from(a)`` otherwise frees the session ``b`` holds.
 It transfers the session from ``a`` and leaves ``a`` empty.
 ``call a%release()`` frees the session and leaves the handle empty.
