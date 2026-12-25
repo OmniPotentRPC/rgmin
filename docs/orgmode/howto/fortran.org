@@ -37,8 +37,8 @@ The install layout under =--prefix= contains:
 
 Fortran =.mod= files are specific to the compiler vendor and major version.
 Configure meson with the same Fortran compiler (~FC=...~) as the consumer.
-You can also compile the module sources next to the consumer.
-Compile =fortran/rgmin_ffi.f90=, then =fortran/rgmin.f90=.
+Or compile =fortran/rgmin_ffi.f90= and then =fortran/rgmin.f90=.
+Compile them directly alongside the consumer sources.
 =ci/fortran_abi.sh= does that for =flang= and =ifx=.
 It does so when those compilers are on =PATH=.
 =librgmin= is built by cargo, not by the Fortran objects.
@@ -78,7 +78,7 @@ Fourteen header-inline names are not bound that way.
 The header-inline names are Fortran procedures in =rgmin_ffi=.
 Those procedures call the =_sized= symbols.
 They pass =c_sizeof= of =rgmin_control_t=.
-They are not a second =bind(C)= of the legacy plain-name symbols.
+The legacy plain-name symbols stay unbound.
 =rgmin_control_default= calls =rgmin_control_init=.
 The call passes the address and size of a =rgmin_control_t=.
 =rgmin_control_from_capnp= is the only procedure in =rgmin_capnp=.
@@ -94,7 +94,7 @@ It rejects a different major or layout revision.
 =rgmin_version= and =rgmin_last_error= are borrowed C strings.
 =version_string= and =last_error_string= copy them.
 The copies are allocatable Fortran character strings.
-The caller does not free the C pointer.
+The library retains that borrowed C pointer.
 =last_error= stays valid until the next rgmin call on the thread.
 
 Three C enumerators differ from three C functions only by case.
@@ -118,7 +118,7 @@ An empty array returns =RGMIN_INVALID_PARAMETER= without a callback.
 An omitted optional =user= pointer becomes =c_null_ptr=.
 A null session is passed to the C function.
 That call returns =RGMIN_INVALID_PARAMETER= and stores =rgmin_last_error=.
-Fortran does not dereference the null session.
+The null check belongs to that C function.
 C array indices are zero-based.
 The =i=, =j= and =vertex= fields of =rgmin_bond_t= are zero-based.
 The same fields of =rgmin_angle_t= are zero-based.
@@ -128,8 +128,11 @@ The view is a rank-1 Fortran array.
 
 A Fortran procedure and a raw =c_funptr= are both accepted.
 The Fortran procedure is reached through a =bind(C)= trampoline.
-=c_funloc= cannot take an internal procedure.
+An internal procedure needs that trampoline before =c_funloc= can take it.
 The procedure and its user pointer need to stay valid only for that call.
+gfortran passes an internal procedure through a trampoline on the stack.
+The linker then warns that the program requires an executable stack.
+A module procedure as the callback needs no trampoline.
 =callback_funptr= returns the trampoline for one of ten names.
 The names are =eval=, =grad=, =hess=, =evalgrad= and =curv=.
 They also include =hvp=, =precond=, =vec_precond=, =h0= and =highs=.
@@ -137,16 +140,16 @@ The C =user= argument is the address of an =rgmin_callbacks= value.
 The matching procedure pointer of that value is associated.
 There is no module-level callback.
 A nested =minimize= keeps its own =rgmin_callbacks= value.
-That call does not replace the caller's callback.
+The caller's callback value stays in place.
 A Fortran procedure may return a status other than =RGMIN_SUCCESS=.
 That status is the status the caller observes.
 =solver_handle%set_highs_callback= stores a HiGHS callback.
 A later call clears it, and releasing the session clears it too.
 The callback may run on any thread that steps the session.
 The procedure and the user pointer stay valid for that whole lifetime.
-Releasing the session does not call the callback.
+Release leaves that callback idle.
 A library built without the =highs= feature returns 1.
-That return does not store the callback.
+The session keeps the callback it already had.
 The heap record for that callback is dropped when the setter fails.
 
 * Handles
@@ -170,7 +173,8 @@ Each element of an array of handles is finalized the same way.
 A variable in the main program is not finalized.
 Call =release= in a main program when the session must be freed before exit.
 =eindir_abi_stamp_t= is a value returned by =eindir_core_abi_stamp=.
-It is not a handle, and assigning it does not free anything.
+It is a plain value.
+Assignment copies that value.
 The objective handle's finalizer calls =eindir_objective_free=.
 The caller of =rgmin_minimize_eindir= keeps ownership of the objective.
 
