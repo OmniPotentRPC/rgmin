@@ -238,9 +238,17 @@ module rgmin_ffi
   integer(c_int32_t), parameter, public :: RGMIN_TCG_MAX_ITER = 3_c_int32_t
   integer(c_int32_t), parameter, public :: RGMIN_TCG_ZERO_GRADIENT = 4_c_int32_t
 
+  ! Release version. cog writes these constants from Cargo.toml.
+  ! [[[cog
+  ! import rgmin_version as v
+  ! for part in ("MAJOR", "MINOR", "PATCH"):
+  !     name = f"RGMIN_H_{part} = {getattr(v, part)}_c_int32_t"
+  !     cog.outl(f"  integer(c_int32_t), parameter, public :: {name}")
+  ! ]]]
   integer(c_int32_t), parameter, public :: RGMIN_H_MAJOR = 2_c_int32_t
   integer(c_int32_t), parameter, public :: RGMIN_H_MINOR = 2_c_int32_t
   integer(c_int32_t), parameter, public :: RGMIN_H_PATCH = 1_c_int32_t
+  ! [[[end]]]
   integer(c_int32_t), parameter, public :: RGMIN_ABI_VERSION_MAJOR = 1_c_int32_t
   integer(c_int32_t), parameter, public :: RGMIN_ABI_VERSION_MINOR = 79_c_int32_t
   integer(c_int32_t), parameter, public :: RGMIN_ABI_LAYOUT_REVISION = 7_c_int32_t

@@ -10,6 +10,7 @@ meson.build
 python/Cargo.toml
 python/pyproject.toml
 include/rgmin.h
+fortran/rgmin_ffi.f90
 docs/source/Doxyfile.cfg
 docs/orgmode/index.org
 docs/orgmode/tutorials/quickstart.org

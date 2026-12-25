@@ -6,14 +6,12 @@ program test_abi
   type(rgmin_abi_stamp_t), target :: bad
   type(eindir_abi_stamp_t) :: embedded
   character(len=:), allocatable :: text
+  character(len=32) :: release
   integer(c_int32_t) :: compatible
 
   if (RGMIN_ABI_VERSION_MAJOR /= 1_c_int32_t) stop 1
   if (RGMIN_ABI_VERSION_MINOR /= 79_c_int32_t) stop 2
   if (RGMIN_ABI_LAYOUT_REVISION /= 7_c_int32_t) stop 3
-  if (RGMIN_H_MAJOR /= 2_c_int32_t) stop 4
-  if (RGMIN_H_MINOR /= 2_c_int32_t) stop 5
-  if (RGMIN_H_PATCH /= 1_c_int32_t) stop 6
 
   stamp = rgmin_abi_stamp()
   if (int(stamp%abi_major, c_int32_t) /= RGMIN_ABI_VERSION_MAJOR) stop 7
@@ -38,7 +36,8 @@ program test_abi
   if (compatible /= 0_c_int32_t) stop 13
 
   text = version_string()
-  if (text /= "2.2.1") stop 14
+  write (release, "(i0,a,i0,a,i0)") RGMIN_H_MAJOR, ".", RGMIN_H_MINOR, ".", RGMIN_H_PATCH
+  if (text /= trim(release)) stop 14
 
   embedded = eindir_core_abi_stamp()
   if (embedded%abi_major /= 1_c_int32_t) stop 15
