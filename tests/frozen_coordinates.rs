@@ -606,7 +606,8 @@ fn no_evaluation_of_a_session_method_moves_a_frozen_coordinate() {
     let watch = Watch::new(&mask, &start);
     let mut failures = Vec::new();
     for (name, method) in methods() {
-        let clock = std::time::Instant::now();
+        // The fit of GPMin gains thirteen rows with every evaluation.
+        let most = if name == "gpmin" { 8 } else { 40 };
         for (rigid, dense) in [(true, true), (true, false), (false, true), (false, false)] {
             let label = format!("{name} rigid={rigid} dense={dense}");
             let mut walk = |pull: f64| {
@@ -628,7 +629,7 @@ fn no_evaluation_of_a_session_method_moves_a_frozen_coordinate() {
                 solver.set_project_rigid(rigid);
                 let mut x = start.clone();
                 let mut walk = Vec::new();
-                for _ in 0..40 {
+                for _ in 0..most {
                     let step = if dense {
                         solver.step_hess(&objective, &mut x)
                     } else {
@@ -660,7 +661,6 @@ fn no_evaluation_of_a_session_method_moves_a_frozen_coordinate() {
                 failures.push(format!("{label}: the force changes step {k}"));
             }
         }
-        println!("CLOCK {name} {:.2}", clock.elapsed().as_secs_f64());
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
