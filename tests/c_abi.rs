@@ -2060,15 +2060,14 @@ fn c_abi_fire_config() {
     }
 }
 
-/// Guenole preset at `istep = 1`, then `dt = 1/32`, floors the step at
-/// `0.02 / 32`. The first uphill step from rest halves `dt`.
 #[test]
 fn c_abi_guenole_config_rescales_the_time_step_floor() {
     use rgmin::ffi::{
-        rgmin_fire_preset_t, rgmin_solver_set_fire_config, rgmin_solver_set_fire_preset,
+        rgmin_fire_preset_t, rgmin_fire_variant_t, rgmin_solver_forget,
+        rgmin_solver_set_fire_config, rgmin_solver_set_fire_preset, rgmin_solver_set_fire_variant,
     };
     let ctrl = rgmin_control_t {
-        maxiter: 4,
+        maxiter: 32,
         gtol: 0.0,
         istep: 1.0,
         memory: 0,
@@ -2108,10 +2107,6 @@ fn c_abi_guenole_config_rescales_the_time_step_floor() {
             &mut out,
         )
     };
-    unsafe {
-        rgmin_tensor_free(xt);
-        rgmin_solver_free(session);
-    }
     assert_eq!(st, rgmin_status_t::RGMIN_SUCCESS);
     let scaled = 1.0 - 0.5 * dt * dt;
     let stale = 1.0 - 2.0 * dt * dt;
@@ -2121,6 +2116,88 @@ fn c_abi_guenole_config_rescales_the_time_step_floor() {
         x[0]
     );
     assert!((x[0] - stale).abs() > 1e-6, "x={}", x[0]);
+
+    unsafe { rgmin_solver_forget(session) };
+    x[0] = 0.0;
+    for _ in 0..4 {
+        let st = unsafe {
+            rgmin_solver_step(
+                session,
+                Some(quad_eval),
+                Some(quad_grad),
+                std::ptr::null_mut(),
+                xt,
+                &mut out,
+            )
+        };
+        assert_eq!(st, rgmin_status_t::RGMIN_SUCCESS);
+    }
+    x[0] = 1.0;
+    let st = unsafe {
+        rgmin_solver_step(
+            session,
+            Some(quad_eval),
+            Some(quad_grad),
+            std::ptr::null_mut(),
+            xt,
+            &mut out,
+        )
+    };
+    assert_eq!(st, rgmin_status_t::RGMIN_SUCCESS);
+    let dt_at_floor = dt / 32.0;
+    let at_floor = 1.0 - 2.0 * dt_at_floor * dt_at_floor;
+    let past_floor = 1.0 - 0.5 * dt_at_floor * dt_at_floor;
+    assert!(
+        (x[0] - at_floor).abs() < 1e-12,
+        "x={} want {at_floor} (shrinking past floor would land at {past_floor})",
+        x[0]
+    );
+
+    let published = unsafe { rgmin_solver_create(rgmin_method_t::RGMIN_FIRE2, &ctrl, 1) };
+    assert!(!published.is_null());
+    unsafe {
+        rgmin_solver_set_fire_variant(published, rgmin_fire_variant_t::RGMIN_FIRE_GUENOLE2020);
+    }
+    assert_eq!(
+        unsafe { rgmin_solver_set_fire_config(published, dt, 1.0, 0, 1.1, 0.5, 0.25, 0.99) },
+        0
+    );
+    x[0] = 0.0;
+    for _ in 0..20 {
+        let st = unsafe {
+            rgmin_solver_step(
+                published,
+                Some(quad_eval),
+                Some(quad_grad),
+                std::ptr::null_mut(),
+                xt,
+                &mut out,
+            )
+        };
+        assert_eq!(st, rgmin_status_t::RGMIN_SUCCESS);
+    }
+    x[0] = 1.0;
+    let st = unsafe {
+        rgmin_solver_step(
+            published,
+            Some(quad_eval),
+            Some(quad_grad),
+            std::ptr::null_mut(),
+            xt,
+            &mut out,
+        )
+    };
+    unsafe {
+        rgmin_tensor_free(xt);
+        rgmin_solver_free(session);
+        rgmin_solver_free(published);
+    }
+    assert_eq!(st, rgmin_status_t::RGMIN_SUCCESS);
+    assert!(
+        (x[0] - scaled).abs() < 1e-12,
+        "published x={} want {scaled} (stale floor would land at {stale})",
+        x[0]
+    );
 }
 
 #[test]
