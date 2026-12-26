@@ -6,8 +6,10 @@ use std::os::raw::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use dlpk::sys::{DLDeviceType, DLManagedTensorVersioned};
-use eindir_core::ffi::eindir_core_abi_stamp;
-use eindir_core::ffi::{eindir_objective_t, eindir_status_t};
+use eindir_core::ffi::{
+    EINDIR_ABI_FEATURE_BATCH, EINDIR_ABI_FEATURE_GRADIENT, eindir_abi_stamp_t,
+    eindir_core_abi_stamp, eindir_objective_t, eindir_status_t,
+};
 use ndarray::{Array1, Array2};
 use rgmin::bfgs_hessian_update_checked;
 use rgmin::ffi::{
@@ -29,10 +31,6 @@ use rgmin::ffi::{
     rgmin_solver_step_fg, rgmin_solver_step_hvp, rgmin_sr1_hessian_update, rgmin_status_t,
     rgmin_stop_t, rgmin_tensor_borrow_cpu_f64, rgmin_tensor_free,
 };
-use rgpot_core::eindir::{rgpot_potential_free_eindir, rgpot_potential_new_eindir};
-use rgpot_core::status::rgpot_status_t;
-use rgpot_core::types::{rgpot_force_input_t, rgpot_force_out_t};
-
 unsafe extern "C" fn quadratic_eval(
     _user: *mut c_void,
     x: *const DLManagedTensorVersioned,
@@ -69,6 +67,7 @@ fn quadratic_objective() -> Box<eindir_objective_t> {
         grad_fn: Some(quadratic_grad),
         user_data: std::ptr::null_mut(),
         free_fn: None,
+        descriptor: std::ptr::null(),
     })
 }
 
@@ -784,53 +783,15 @@ fn c_abi_eindir_error_on_unmet_leaves_a_converged_run_ok() {
     assert_eq!(out.stop, rgmin_stop_t::RGMIN_STOP_TOLERANCE);
 }
 
-struct QuadraticContext {
-    forces: [f64; 6],
-}
-
-unsafe extern "C" fn rgpot_quadratic_callback(
-    user: *mut c_void,
-    input: *const rgpot_force_input_t,
-    output: *mut rgpot_force_out_t,
-) -> rgpot_status_t {
-    let context = unsafe { &mut *(user as *mut QuadraticContext) };
-    let input = unsafe { &*input };
-    let output = unsafe { &mut *output };
-    let positions = unsafe { &(*input.positions).dl_tensor };
-    let n = unsafe { (positions.shape as *const i64).read() as usize * 3 };
-    let values = unsafe { std::slice::from_raw_parts(positions.data as *const f64, n) };
-    output.energy = values.iter().map(|value| value * value).sum();
-    context
-        .forces
-        .iter_mut()
-        .zip(values)
-        .for_each(|(force, value)| *force = -2.0 * value);
-    output.forces = unsafe {
-        rgpot_core::tensor::rgpot_tensor_cpu_f64_2d(context.forces.as_mut_ptr(), n as i64 / 3, 3)
-    };
-    rgpot_status_t::RGPOT_SUCCESS
-}
-
+/// eindir-core 0.6 reports objective layout 1 and an objective one pointer
+/// shorter than 0.8.1 (no descriptor). `rgmin_minimize_eindir` refuses that
+/// stamp before it reads the objective. rgpot-core 3.8.0 still builds the
+/// 0.6 stamp and exports the same `eindir_*` names, so a test binary cannot
+/// link that crate beside eindir-core 0.8.1.
 #[test]
-fn c_abi_rgpot_potential_reaches_eindir_optimizer() {
-    let atomic_numbers = [1i32, 1];
-    let cell = [10.0f64, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0];
-    let mut context = QuadraticContext { forces: [0.0; 6] };
-    let potential = unsafe {
-        rgpot_potential_new_eindir(
-            rgpot_quadratic_callback,
-            (&mut context as *mut QuadraticContext).cast(),
-            None,
-            2,
-            atomic_numbers.as_ptr(),
-            cell.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-        )
-    };
-    assert!(!potential.is_null());
-
-    let mut x = [2.0, -1.5, 0.5, -2.5, 1.0, -0.25];
+fn c_abi_eindir_layout_1_stamp_is_refused() {
+    let objective = quadratic_objective();
+    let mut x = [2.0, -1.5];
     let xt = unsafe { rgmin_tensor_borrow_cpu_f64(x.as_mut_ptr(), x.len()) };
     let ctrl = rgmin_control_t {
         maxiter: 100,
@@ -852,10 +813,27 @@ fn c_abi_rgpot_potential_reaches_eindir_optimizer() {
         stop: rgmin_stop_t::RGMIN_STOP_TOLERANCE,
         converged: 0,
     };
-    let stamp = rgpot_core::eindir::rgpot_eindir_abi_stamp();
+    let native = eindir_core_abi_stamp();
+    assert_eq!(native.objective_layout, 3);
+    // The stamp eindir-core 0.6.0 returns: seven pointer-sized fields.
+    let stamp = eindir_abi_stamp_t {
+        abi_major: 1,
+        abi_minor: 0,
+        objective_layout: 1,
+        objective_size: 7 * std::mem::size_of::<*const ()>(),
+        objective_align: std::mem::align_of::<*const ()>(),
+        dlpack_major: 1,
+        dlpack_minor: 0,
+        features: EINDIR_ABI_FEATURE_GRADIENT | EINDIR_ABI_FEATURE_BATCH,
+    };
+    assert_eq!(
+        stamp.objective_size + std::mem::size_of::<*const ()>(),
+        native.objective_size
+    );
+    let start = x;
     let status = unsafe {
         rgmin_minimize_eindir(
-            potential.cast(),
+            &*objective,
             &stamp,
             xt,
             &ctrl,
@@ -864,13 +842,15 @@ fn c_abi_rgpot_potential_reaches_eindir_optimizer() {
         )
     };
 
-    assert_eq!(status, rgmin_status_t::RGMIN_SUCCESS);
-    assert!(out.value < 1e-12, "rgpot objective value {}", out.value);
-    assert!(x.iter().all(|value| value.abs() < 1e-5));
-    unsafe {
-        rgmin_tensor_free(xt);
-        rgpot_potential_free_eindir(potential);
-    }
+    assert_eq!(status, rgmin_status_t::RGMIN_INVALID_PARAMETER);
+    let err = last_error_text();
+    assert!(
+        err.contains("rgmin_minimize_eindir: incompatible eindir ABI stamp"),
+        "{err}"
+    );
+    assert_eq!(x, start);
+    assert_eq!(out.steps, 0);
+    unsafe { rgmin_tensor_free(xt) };
 }
 
 #[test]
