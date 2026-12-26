@@ -9,7 +9,7 @@ This page gives a BibTeX entry for rgmin that names the version you ran.
 ** Get the entry
 
 ~CITATION.cff~ at the top of the repository is the citation record, in the Citation File Format (CFF).
-It names version 2.2.1 and its release date.
+It names version 2.2.2 and its release date.
 cffconvert turns it into BibTeX.
 Run it at the top of a checkout:
 
@@ -48,7 +48,7 @@ cargo tree -p rgmin --depth 0
 With the release from crates.io, it prints:
 
 #+begin_example
-rgmin v2.2.1
+rgmin v2.2.2
 #+end_example
 
 With the ~develop~ branch, the short commit follows the ~#~:

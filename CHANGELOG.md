@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- towncrier release notes start -->
 
+## [2.2.2] - 2026-12-26
+
+### Fixed
+
+- Production code in `src/` now returns typed errors or explicit fallbacks in place of `.unwrap()` and `.expect()`. Policy, docs export, adoption metrics, and `meson_cargo_build.py` delegate to shared workflows, and `version.yml` drops a duplicate `concurrency` block.
+
+
 ## [2.2.1] - 2026-12-24
 
 ### Changed
