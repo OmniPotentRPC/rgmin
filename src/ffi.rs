@@ -119,7 +119,7 @@ pub struct rgmin_abi_stamp_t {
 }
 
 pub const RGMIN_ABI_VERSION_MAJOR: u16 = 1;
-pub const RGMIN_ABI_VERSION_MINOR: u16 = 81;
+pub const RGMIN_ABI_VERSION_MINOR: u16 = 82;
 pub const RGMIN_ABI_LAYOUT_REVISION: u16 = 8;
 
 /// Method tag. Keep this a closed C enum; Rust [`Method`] is the source.
@@ -3236,6 +3236,67 @@ pub unsafe extern "C" fn rgmin_solver_set_fire_abc(solver: *mut rgmin_solver_t, 
         return 1;
     }
     flag(unsafe { (*solver).solver.set_fire_abc(on != 0) })
+}
+
+/// FIRE integrator parameters. Clears the velocity and keeps the
+/// two-step overshoot cap as it was. ABI minor 82. Returns 0, or 1 on a
+/// null session, a session that is not FIRE, or a parameter outside its
+/// range: `dt` and `dt_max` finite and positive with `dt <= dt_max`,
+/// `n_min` at most `isize::MAX`, `f_inc` above 1, `f_dec` and `f_alpha`
+/// in (0, 1), and `alpha` in [0, 1).
+///
+/// # Safety
+/// `solver` is null or a live session from [`rgmin_solver_create`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rgmin_solver_set_fire_config(
+    solver: *mut rgmin_solver_t,
+    dt: f64,
+    dt_max: f64,
+    n_min: usize,
+    f_inc: f64,
+    f_dec: f64,
+    alpha: f64,
+    f_alpha: f64,
+) -> i32 {
+    if solver.is_null() {
+        set_last_error("rgmin_solver_set_fire_config: null solver");
+        return 1;
+    }
+    if !(dt.is_finite() && dt > 0.0 && dt_max.is_finite() && dt_max > 0.0) {
+        set_last_error("rgmin_solver_set_fire_config: dt and dt_max must be finite and positive");
+        return 1;
+    }
+    if dt > dt_max {
+        set_last_error("rgmin_solver_set_fire_config: dt must not exceed dt_max");
+        return 1;
+    }
+    if !(f_inc.is_finite() && f_inc > 1.0) {
+        set_last_error("rgmin_solver_set_fire_config: f_inc must be finite and greater than 1");
+        return 1;
+    }
+    if !(f_dec.is_finite() && f_dec > 0.0 && f_dec < 1.0) {
+        set_last_error("rgmin_solver_set_fire_config: f_dec must be finite and in (0, 1)");
+        return 1;
+    }
+    if !(alpha.is_finite() && (0.0..1.0).contains(&alpha)) {
+        set_last_error("rgmin_solver_set_fire_config: alpha must be finite and in [0, 1)");
+        return 1;
+    }
+    if !(f_alpha.is_finite() && f_alpha > 0.0 && f_alpha < 1.0) {
+        set_last_error("rgmin_solver_set_fire_config: f_alpha must be finite and in (0, 1)");
+        return 1;
+    }
+    let config = crate::FireConfig {
+        dt,
+        dt_max,
+        n_min,
+        f_inc,
+        f_dec,
+        alpha,
+        f_alpha,
+        cap_two_step_overshoot: unsafe { (*solver).solver.fire_caps_two_step_overshoot() },
+    };
+    flag(unsafe { (*solver).solver.set_fire_config(config) })
 }
 
 /// Opt into capping `dt_max` after one downhill step followed by an uphill one,
@@ -10981,5 +11042,38 @@ mod stop_mapping_tests {
         assert_eq!(out.stop, rgmin_stop_t::RGMIN_STOP_TOLERANCE);
         let message = unsafe { CStr::from_ptr(rgmin_last_error()) };
         assert!(message.to_string_lossy().contains("still iterating"));
+    }
+}
+
+#[cfg(test)]
+mod fire_config_tests {
+    use super::*;
+
+    fn control() -> rgmin_control_t {
+        rgmin_control_t::default()
+    }
+
+    #[test]
+    fn set_fire_config_keeps_the_two_step_overshoot_cap() {
+        let ctrl = control();
+        unsafe {
+            let session = rgmin_solver_create(rgmin_method_t::RGMIN_FIRE2, &ctrl, 2);
+            assert!(!session.is_null());
+            assert!(!(*session).solver.fire_caps_two_step_overshoot());
+            assert_eq!(rgmin_solver_set_fire_cap_two_step_overshoot(session, 1), 0);
+            assert!((*session).solver.fire_caps_two_step_overshoot());
+            assert_eq!(
+                rgmin_solver_set_fire_config(session, 0.1, 1.0, 20, 1.1, 0.5, 0.25, 0.99),
+                0
+            );
+            assert!((*session).solver.fire_caps_two_step_overshoot());
+            assert_eq!(rgmin_solver_set_fire_cap_two_step_overshoot(session, 0), 0);
+            assert_eq!(
+                rgmin_solver_set_fire_config(session, 0.1, 1.0, 20, 1.1, 0.5, 0.25, 0.99),
+                0
+            );
+            assert!(!(*session).solver.fire_caps_two_step_overshoot());
+            rgmin_solver_free(session);
+        }
     }
 }

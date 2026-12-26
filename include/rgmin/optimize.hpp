@@ -914,6 +914,12 @@ public:
     }
     /// ABC-FIRE on a FIRE 2.0 session. Returns 0, or 1 on a non-FIRE 2.0 session.
     int set_fire_abc(bool on) { return rgmin_solver_set_fire_abc(ptr_, on ? 1 : 0); }
+    /// FIRE integrator parameters. Clears the velocity and keeps the
+    /// two-step overshoot cap. Returns 0, or 1 when the session refuses them.
+    int set_fire_config(double dt, double dt_max, std::size_t n_min, double f_inc, double f_dec,
+                        double alpha, double f_alpha) {
+        return rgmin_solver_set_fire_config(ptr_, dt, dt_max, n_min, f_inc, f_dec, alpha, f_alpha);
+    }
     /// Opt into capping dt_max after one downhill step followed by an uphill one.
     /// Returns 0, or 1 on a non-FIRE 2.0 session.
     int set_fire_cap_two_step_overshoot(bool on) {

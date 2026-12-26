@@ -781,7 +781,11 @@ NB_MODULE(_core, m) {
                      "tuple[float, ndarray[dtype=float64]]], hessian: collections.abc.Callable[["
                      "ndarray[dtype=float64]], ndarray[dtype=float64]], "
                      "x: ndarray[dtype=float64]) -> Report"),
-             "One Newton, RFO, or dogleg step. ``hessian(x)`` returns an ``(n, n)`` matrix.");
+             "One Newton, RFO, or dogleg step. ``hessian(x)`` returns an ``(n, n)`` matrix.")
+        .def("set_maxmove", &rgmin::Solver::set_maxmove, nb::arg("maxmove"),
+             "Euclidean step cap. A negative or infinite value clears every cap.")
+        .def("set_atom_maxmove", &rgmin::Solver::set_atom_maxmove, nb::arg("maxmove"),
+             "Per-atom step cap. A non-positive value clears it.");
 
     m.def(
         "minimize",

@@ -265,6 +265,12 @@ class Solver:
         One Newton, RFO, or dogleg step. ``hessian(x)`` returns an ``(n, n)`` matrix.
         """
 
+    def set_maxmove(self, maxmove: float) -> None:
+        """Euclidean step cap. A negative or infinite value clears every cap."""
+
+    def set_atom_maxmove(self, maxmove: float) -> None:
+        """Per-atom step cap. A non-positive value clears it."""
+
 def minimize(f_and_grad: Callable[[NDArray[numpy.float64]], tuple[float, NDArray[numpy.float64]]], x0: NDArray[numpy.float64], method: object, *, callback: Callable[[object], object] | None = None, **kwargs) -> tuple[Report, NDArray[numpy.float64]]:
     """
     Minimize ``f_and_grad`` in place and return ``(report, x)``. ``callback``, when given, is called after each accepted iterate with an object carrying ``x``, ``fun``, ``nit``, ``grad_norm`` and ``step_length``. Raising ``StopIteration`` from it ends the run with ``Stop.OBSERVER``. ``require_convergence=True`` raises ``NotConverged``, a ``RuntimeError`` that carries the terminal ``Report`` as ``.report``, when the gradient norm is still above ``gtol`` and the stop is not ``OBSERVER``. ``error_on_unmet=True`` raises ``StopUnmetError``, a ``RuntimeError`` that carries the ``Report`` as ``.report``, when the stop is ``BUDGET``, ``LINE_SEARCH``, ``LINE_SEARCH_ROUNDING``, ``MACHINE_PRECISION``, ``POLISH_UNMET``, or ``EVAL_BUDGET``. ``backward_polish`` is stored on the session and is not used by this step loop, which does not form a Hessian.
