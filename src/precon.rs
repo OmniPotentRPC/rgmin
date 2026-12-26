@@ -1656,7 +1656,9 @@ mod tests {
                 force[k] = 0.0;
             }
             assert_eq!(metric.to_dense(), part);
-            assert!(close(&metric.apply(rhs.view()), &part.dot(&rhs), 1e-12));
+            let largest = whole.iter().fold(0.0, |m: f64, v| m.max(v.abs()));
+            let rounding = 1e-12 * largest;
+            assert!(close(&metric.apply(rhs.view()), &part.dot(&rhs), rounding));
             let exact = metric.solve(rhs.view()).expect("solution");
             let loose = metric.solve_loosely(&rhs.to_vec(), 1e-9, n);
             for x in [exact, Array1::from_vec(loose.expect("solution"))] {
