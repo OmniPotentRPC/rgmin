@@ -10788,7 +10788,8 @@ mod default_tests {
         #[cfg(target_pointer_width = "64")]
         {
             assert_eq!(RGMIN_CONTROL_REVISION6_SIZE, 64);
-            assert_eq!(size_of::<rgmin_control_t>(), 72);
+            assert_eq!(RGMIN_CONTROL_REVISION7_SIZE, 72);
+            assert_eq!(size_of::<rgmin_control_t>(), 88);
         }
     }
 
