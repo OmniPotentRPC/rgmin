@@ -4471,7 +4471,7 @@ The first pins rgmin to the release in this manual and adds the two crates the @
 The second prints the version Cargo selected.
 
 ```bash
-cargo add rgmin@=2.2.2 ndarray@0.17 eindir-core@=0.8.1
+cargo add rgmin@=2.2.2 ndarray@0.17 eindir-core@0.6.0
 cargo tree -p rgmin --depth 0
 ```
 
@@ -4523,10 +4523,11 @@ To build a commit that is not on crates.io, such as the tip of `develop`, depend
 
 ```bash
 cargo add rgmin --git https://github.com/OmniPotentRPC/rgmin --branch develop
-cargo add ndarray@0.17 eindir-core@=0.8.1
+cargo add ndarray@0.17 eindir-core@0.8.1
 ```
 
-`develop` also takes `eindir-core` 0.8.1 from crates.io, so this builds one copy of it as well.
+`develop` takes `eindir-core` 0.8 from crates.io, while the 2.2.2 release above takes 0.6.
+With `eindir-core@0.8.1` on this route the build has one copy of it, as `cargo tree -d` shows.
 Releases are tagged `vX.Y.Z`; `--tag` in place of `--branch develop` pins one.
 
 ## Check the install
@@ -6575,7 +6576,7 @@ The @@rst::doc:`Python example <tutorials/python>`@@ starts from a NumPy array a
 With Rust 1.89 or newer, add the tutorial dependencies in a Cargo project.
 
 ```bash
-cargo add rgmin@=2.2.2 ndarray@0.17 eindir-core@=0.8.1
+cargo add rgmin@=2.2.2 ndarray@0.17 eindir-core@0.6.0
 ```
 
 @@rst::doc:`howto/install`@@ covers the build options, the Python packages and the LAMMPS plugin.
@@ -16014,14 +16015,15 @@ Use Rust 1.89 or newer to create a project and install the release from crates.i
 ```bash
 cargo new rosenbrock
 cd rosenbrock
-cargo add rgmin@=2.2.2 ndarray@0.17 eindir-core@=0.8.1
+cargo add rgmin@=2.2.2 ndarray@0.17 eindir-core@0.6.0
 ```
 
 Each sample below is a whole program. Put it in `src/main.rs` and run it with `cargo run`.
 The same programs are `examples/tutorial_quickstart.rs` and `examples/tutorial_session.rs` in the repository, and continuous integration runs both.
 
 To follow the `develop` branch instead, take rgmin from git as @@rst::doc:`../howto/install`@@ shows.
-`eindir-core` 0.8.1 still comes from crates.io, so the samples below compile on either route.
+`develop` takes `eindir-core` 0.8 and the 2.2.2 release takes 0.6, so on that route add `eindir-core@0.8.1` in place of `eindir-core@0.6.0`.
+The samples below compile on either route.
 
 ## Minimize with a closure
 
