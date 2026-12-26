@@ -184,6 +184,8 @@ together is not asked twice.
 | Setter | Role |
 |---+---|
 | ~set_qn_step~ | Two-loop, Newton, or RFO when a host Hessian is present |
+| ~set_precon~ | Exponential, Lindh or bonded metric. L-BFGS takes its inverse as ~H0~, FIRE and nonlinear CG take it as their inner product. C: ~rgmin_solver_set_precon~, and ~rgmin_solver_set_precon_lattice~ for a periodic cell |
+| ~clear_precon~, ~precon_scale~ | Drop the metric, and its energy scale after estimation |
 | ~set_exp~ | Packwood preconditioner from a caller neighbour list. An opt-in geometry step takes ~H0 = P^{-1}~ |
 | ~clear_exp~ | Drop that preconditioner |
 | ~exp_mu~ | Its energy scale after estimation, or none when it is not installed |

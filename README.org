@@ -77,6 +77,8 @@ The [[https://rgmin.rgoswami.me/howto/manifolds.html][manifold guide]] lists the
   L-BFGS takes it as the initial inverse Hessian. FIRE and nonlinear CG use it as the metric.
   ~select_precon~ considers the system size, the elements in the Lindh tables and the availability of a force field.
   ~Solver::set_exp~ implements the exponential preconditioner of Packwood et al., J. Chem. Phys. 144, 164109 (2016).
+- ~Lindh::hessian~ is the model Hessian of Lindh et al., Chem. Phys. Lett. 241, 423 (1995), for a molecule or a periodic cell, with atoms free or fixed.
+  C has it as ~rgmin_precon_hessian~, C++ as ~rgmin::Precon::hessian~ and Python as ~rgmin.lindh_hessian~.
 
 ** Use C or C++
 

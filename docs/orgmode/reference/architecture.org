@@ -89,7 +89,7 @@ python3 docs/figures/architecture/draw_hourglass.py
 - =rgmin_solver_create= / =rgmin_solver_step= / =rgmin_solver_free= ::
   The session half of the waist.
   Callbacks are arguments of each step, not stored on the handle.
-  =include/rgmin.h= sets =abi_major= 1, =abi_minor= 83 and
+  =include/rgmin.h= sets =abi_major= 1, =abi_minor= 84 and
   =layout_revision= 8.
   Minor 49 adds =StopReason= on the report, the opt-in unmet-stop
   error, and the backward-error polish. A zero iteration budget
@@ -188,6 +188,9 @@ python3 docs/figures/architecture/draw_hourglass.py
   Minor 83 adds =RGMIN_MDMIN=. The time step is =istep=, the per-atom cap
   is the session atom cap, and a positive =maxmove= also caps the
   Euclidean step. No struct changes, so the layout revision stays 8.
+  Minor 84 adds =rgmin_solver_set_precon_lattice= and
+  =rgmin_precon_hessian=. The lattice vectors stand beside
+  =rgmin_precon_t=, so no struct changes and the layout revision stays 8.
   =rgmin_abi_compatible= checks the major version and the layout revision only.
 - =DistanceConstraints= :: Holonomic atom-pair distances for a session.
   SHAKE, LINCS and SETTLE return each trial to the set.
@@ -203,6 +206,11 @@ python3 docs/figures/architecture/draw_hourglass.py
   L-BFGS option.
 - =Solver::set_precon= / =rgmin_solver_set_precon= :: Exp, Lindh, the
   bonded metric, or =select_precon=. ABI minor 32.
+  =rgmin_solver_set_precon_lattice= is the entry for a periodic cell of
+  any shape. ABI minor 84.
+- =Lindh::hessian=, =Ff::hessian= / =rgmin_precon_hessian= :: The dense
+  matrix behind the Lindh and the bonded metric, without a session.
+  ABI minor 84.
 - =rgmin_solver_set_quickmin_variant= :: Quick-min options from C:
   =RGMIN_QUICKMIN_RGMIN=, =RGMIN_QUICKMIN_EON=,
   =RGMIN_QUICKMIN_PER_ATOM=. ABI minor 33.

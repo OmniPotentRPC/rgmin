@@ -1,0 +1,1 @@
+`Lindh::hessian` and `Ff::hessian` return the model Hessian of the free atoms as a dense matrix, in eV/Å² for Lindh and in the units of the curvatures for the bonded terms, without `c_stab` and `μ`. C has `rgmin_precon_hessian`, C++ `Precon::hessian` and Python `rgmin.lindh_hessian`. The matrix is symmetric to the last bit and has the same bits on every host.

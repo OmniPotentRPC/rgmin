@@ -10,6 +10,7 @@
 # ABI minor 80 adds rgmin_solver_set_cell_block.
 # ABI minor 82 adds rgmin_solver_set_fire_config.
 # ABI minor 83 adds RGMIN_MDMIN.
+# ABI minor 84 adds rgmin_solver_set_precon_lattice and rgmin_precon_hessian.
 rgmin_abi_compatible
 rgmin_abi_stamp
 rgmin_backward_error_floor
@@ -88,6 +89,7 @@ rgmin_minimize_rlbfgs_sized
 rgmin_minimize_scg
 rgmin_minimize_scg_with_options
 rgmin_minimize_scg_with_options_sized
+rgmin_precon_hessian
 rgmin_precon_init
 rgmin_rcg_options_default
 rgmin_rigid_align
@@ -184,6 +186,7 @@ rgmin_solver_set_periodic
 rgmin_solver_set_positive
 rgmin_solver_set_power
 rgmin_solver_set_precon
+rgmin_solver_set_precon_lattice
 rgmin_solver_set_project_rigid
 rgmin_solver_set_qn_step
 rgmin_solver_set_quickmin_cell
