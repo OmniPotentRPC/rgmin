@@ -1169,8 +1169,8 @@ class FIRE2(Optimizer):
         return opts
 
     def _apply_session(self, solver: rgmin.Solver) -> None:
-        # The preset floors the time step at 0.02 times the session's
-        # time step when it runs, and set_fire_config keeps that floor.
+        # The preset installs Table 1 from the session time step. The
+        # config after it restores these parameters; the floor is 0.02 dt.
         config = (self.dt, self.dtmax, self.Nmin, self.finc, self.fdec, self.astart, self.fa)
         solver.set_fire_config(*config)
         solver.set_fire_preset("guenole2020")
