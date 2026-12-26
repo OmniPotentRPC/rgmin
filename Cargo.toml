@@ -53,6 +53,11 @@ dlpk = { version = "0.1.5", features = ["ndarray"] }
 ndarray = "0.17"
 libm = "0.2.16"
 rgsafemath-core = "0.12"
+# Pairs and nearest images of the bonded metrics. Pure Rust without their
+# features: no C interface, no thread pool. 0.8.8 changed the allocator
+# settings of the process that called it.
+linkcell = { version = "0.8.9", default-features = false }
+minimage = { version = "0.3.6", default-features = false }
 thiserror = "2"
 rand = "0.9"
 rayon = { version = "1.10", optional = true }
@@ -69,7 +74,6 @@ rgconf = { version = ">=0.6.0, <0.9.0", optional = true, features = ["capnp-wire
 
 [dev-dependencies]
 approx = "0.5"
-minimage = "=0.3.5"
 rayon = "1.10"
 rgpot-core = "3.8.0"
 sha2 = "0.10"

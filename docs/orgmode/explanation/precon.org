@@ -5,9 +5,13 @@
 * Exp, Lindh, and the bonded metric
 
 Three sparse symmetric positive definite matrices share one
-conjugate-gradient solver and one rebuild rule. The matrix is held
-until the largest atomic move exceeds half the nearest-neighbour
-distance.
+conjugate-gradient solver and one rebuild rule. A solve stops at a
+residual of 1e-8 relative to its right-hand side and starts from the
+last solution where that helps. Exp is preconditioned by an incomplete
+Cholesky factor. Lindh and the bonded metric are preconditioned by the
+inverses of their 3 by 3 diagonal blocks, because the stiff bonds of an
+atom couple its three coordinates. The matrix is held until the largest
+atomic move exceeds half the nearest-neighbour distance.
 
 ** Exp
 
@@ -22,9 +26,9 @@ The caller supplies the neighbour list. The weight on a pair is
 ~C_stab = 0.1~. Because ~P = A ⊗ I_3~ is the Kronecker product of an
 ~N × N~ scalar graph matrix ~A~ with ~I_3~, ~Exp~ stores ~A~ once in
 scalar CSR form (~2 E + N~ entries rather than ~3 (2 E + N)~) and
-applies each row across all three Cartesian components at once,
-cutting CSR memory and matrix-vector bandwidth by ~3×~ while keeping
-~Exp::apply~ bit-identical.
+applies each row to all three Cartesian components at once, which cuts
+CSR memory and matrix-vector bandwidth by ~3×~. The sums of a row run in
+a fixed order, so a product has the same bits on every host.
 
 For ~μ > 0~ and ~C_stab > 0~, ~A~ has positive diagonal entries,
 nonpositive off-diagonal entries, and strict row-sum margin ~μ C_stab~,
@@ -33,14 +37,12 @@ to ~ExpPcKind::BlockIc0~: zero-fill incomplete Cholesky (Meijerink and
 van der Vorst, Math. Comp. 31, 148 (1977),
 https://doi.org/10.1090/S0025-5718-1977-0438681-4) on fixed 1,024-atom
 diagonal blocks of ~A~, with ~ExpPcKind::Jacobi~ retained as an opt-in
-diagonal preconditioner. On 3×3×3, 4×4×4, and 6×6×6 copper vacancy
+diagonal preconditioner. The entries of the factor below the diagonal
+are single precision. On 3×3×3, 4×4×4, and 6×6×6 copper vacancy
 Morse supercells (107, 255, and 863 atoms; Makri, Ortner, and Kermode,
 J. Chem. Phys. 150, 094109 (2019), https://doi.org/10.1063/1.5064465),
 ~BlockIc0~ holds the full global IC(0) factor in a single block and
 cuts cold PCG iterations from 20, 25, and 36 down to 8, 9, and 12.
-The 3×3 SPD block inverse floors the leading 2×2 minor at eps*s^2 and
-the determinant at eps*s^3, where s is the largest absolute entry of
-the block. Exact scale invariance holds for power-of-two scales.
 
 ~r_nn~ is the largest per-atom nearest-neighbour
 distance. ~μ~ is the Rayleigh quotient of a sine probe against this
@@ -60,11 +62,41 @@ use one portable libm, so those bits match on x86_64 and aarch64.
 Lindh, Bernhardsson, Karlström, and Malmqvist, Chem. Phys. Lett. 241,
 423 (1995), https://doi.org/10.1016/0009-2614(95)00646-L.
 
-The weights come from the paper's element tables for H, B, C, N, O, F,
-Si, P, S, and Cl. A metal or a noble gas is not in those tables. Pairs
-inside the cutoff come from a cell list: bins in lexicographic order,
-then the pairs sorted by atom index, so the matrix does not depend on
-the thread count.
+The matrix is a model Hessian, a sum of squares ~k (dq/dx) (dq/dx)^T~
+over the distances, the angles, and with ~dihedrals~ the torsions of
+the bonded atoms. A pair at the distance ~r~ has the weight
+~ρ = exp(α (r_ref² - r²))~. The paper gives ~α~ and ~r_ref~ for every
+pair of element rows: H and He, Li to Ne, Na and heavier.
+
+| coordinate | force constant |
+|---+---|
+| distance i j | 0.45 ρ_ij hartree/bohr² |
+| angle i j k | 0.15 ρ_ij ρ_jk hartree/rad² |
+| torsion i j k l | 0.005 ρ_ij ρ_jk ρ_kl hartree/rad² |
+
+A pair is a bond at a weight of at least 1e-3, or below ~r_cut~ when
+that is set. ~select_precon~ takes this metric for H, B, C, N, O, F,
+Si, P, S, and Cl only.
+
+In a periodic cell a pair is a bond for every image that is close
+enough, so a supercell has the matrix of its cell. A term counts when
+one of its atoms is free. The matrix of a system with frozen atoms is
+therefore the free block of the matrix of all its atoms.
+
+A straight angle has no plane of its own, and it bends in two. The
+second plane fades in where the angle is within 10 degrees of straight.
+A torsion has no value where one of its legs lies on the axis. It fades
+out between 20 and 10 degrees of the leg from the axis.
+
+The terms are added in the order of the atom numbers, and the
+exponential is the portable libm, so the bits of the matrix depend on
+neither the thread count nor the host.
+
+The solves of this metric and of the bonded one are preconditioned by
+the inverses of the 3 by 3 diagonal blocks. A block that is almost
+singular, with a leading minor below 1e-12 in units of its largest
+diagonal entry, has the inverse of its diagonal instead. The rule holds
+in any unit of energy and length.
 
 ** Bonded metric
 
@@ -74,10 +106,15 @@ field's. The matrix is the reduced (absolute-curvature) Hessian, which
 matches ASE ~FF~ with ~hessian='reduced'~. ASE's default is
 ~spectral~. ~bonded_terms~ with caller-supplied constants is the same
 matrix and is a bonded geometric metric until those constants are the
-field's. Harmonic bonds and angles, Morse bonds, and harmonic torsions
-are the Rust terms. The C struct carries the harmonic bonds and angles.
-Morse and the FF torsion stay in Rust. The Lindh torsion is a separate
-flag.
+field's. ~bonded_terms_in_cell~ finds the bonds and angles of a
+periodic cell. A pair of atoms is one bond there, to the nearest
+image.
+
+Harmonic bonds and angles, Morse bonds, and harmonic torsions are the
+Rust terms. The C struct carries the harmonic bonds and angles. Morse
+and the FF torsion stay in Rust. The Lindh torsion is a separate flag.
+Angles and torsions near a line follow the rules of the Lindh metric.
+There ASE leaves a straight angle without stiffness.
 
 ** Which one
 
@@ -105,33 +142,43 @@ against −167.77. The bonded metric on pt7 takes 18, 29, and 78 calls
 against 10, 18, and 49, and on lj38 it ends at −166.65, so the field
 is taken only for the covalent set.
 
-~N_LINDH~ is 2,000. ~Lindh~ and ~Ff~ invert exact ~3 × 3~ symmetric
-per-atom diagonal blocks inside PCG instead of scalar diagonals. Across
-consecutive solves on a held metric, PCG reuses its workspace buffers,
-projects the previous solution onto the one-dimensional ~P~-orthogonal
-Rayleigh subspace when that reduces the residual (~warm_start = true~),
-and stops when ~||r||_2 <= rtol ||b||_2~ relative to the force norm
-(~DEFAULT_PRECON_RTOL = 1e-8~; Packwood et al. 2016; Makri, Ortner, and
-Kermode 2019). Every PCG dot product (~precon::dot~) takes one
-compensated inner product per fixed 1,024-element leaf and adds the
-leaves with ~two_sum~ along a chunk-aligned binary split, with zero heap
-allocations.
+~N_LINDH~ is 2,000.
 
-Serial execution (~threads = 1~) is the default outside an installed
-multi-thread Rayon pool. Setting ~with_threads(t)~ on ~ExpParams~,
-~LindhParams~, or ~FfParams~, or ~Solver::set_threads(t)~, threads pair
-assembly, block-IC(0) and ~3 × 3~ block-Jacobi construction,
-matrix-vector products, preconditioner solves, dot reductions, and PCG
-vector updates across ~t~ workers (~with_threads(1)~ forces serial even
-inside an outer pool). When ~threads~ is unset inside an active Rayon
-pool under the ~par~ feature, ambient parallel loops engage at 512
-atoms (~N_PAR_ASSEMBLE~, ~N_PAR_EXP_APPLY~, ~N_PAR_EXP_SOLVE~,
-~N_PAR_LINDH_APPLY~, ~N_PAR_LINDH_SOLVE~). Because block boundaries and
-dot reduction trees depend only on vector length, 1, 2, 3, and 8
-threads produce identical floating-point results. For multi-image band
-methods such as NEB, ~Exp::assemble_batch~ and ~Exp::solve_batch~
-parallelize across images in slice order without nested pool
-oversubscription.
+** The solve
+
+A solve is preconditioned conjugate gradients. It stops when
+~||r||_2 <= rtol ||b||_2~, with ~DEFAULT_PRECON_RTOL = 1e-8~ unless
+~with_rtol~ sets another tolerance. A metric keeps the vectors of its
+solves, so a further solve allocates its result and nothing else. With
+~with_warm_start(true)~, the default, a solve starts from the multiple
+of the last solution that is closest to the new one in the norm of ~P~,
+when that start leaves less than 95 % of the residual. A clone of a
+metric has a last solution of its own.
+
+A dot product (~precon::dot~) takes one compensated sum for each chunk
+of 1,024 numbers and adds the chunk values with ~two_sum~ along one
+binary tree. The rows of a product and that tree depend on the matrix
+and on the length of the vectors alone, so 1, 2, 3, and 8 threads give
+the same bits.
+
+** Threads
+
+A metric works on one thread by default. ~with_threads(t)~ on
+~ExpParams~, ~LindhParams~, or ~FfParams~, or ~Solver::set_threads(t)~,
+gives it ~t~ threads. A metric without a number uses the Rayon pool that
+its caller runs on, and ~with_threads(1)~ keeps it on one thread there.
+
+The loops of a product and of a solve are cut into pieces of about
+20 µs, because waking a thread for less work costs more than it saves.
+Exp also computes its weights and its incomplete factor on these
+threads. The assembly of the Lindh and of the bonded metric runs on the
+calling thread. A metric below ~N_PAR_EXP_APPLY~, ~N_PAR_EXP_SOLVE~,
+~N_PAR_LINDH_APPLY~, ~N_PAR_LINDH_SOLVE~, or ~N_PAR_ASSEMBLE~ atoms
+stays on one thread for that operation, whatever number is set.
+
+For a band such as NEB, ~Exp::assemble_batch~ and ~Exp::solve_batch~
+share the threads among the images and return the results in the order
+of the images.
 
 ** H0 and the metric
 

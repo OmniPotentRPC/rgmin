@@ -1,0 +1,1 @@
+The Lindh metric, the bonded metric and the start matrix of `Solver::set_lindh_model` have the same bits on every host. Their exponential came from the math library of the host. All three are now built by one assembly, and a matrix is symmetric to the last bit.

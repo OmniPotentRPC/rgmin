@@ -30,10 +30,7 @@ use rgdesc_core::{CellSpec, Descriptor, SystemView, median_nearest_neighbor_dist
 use rgsafemath_core::Sum2;
 
 use super::geom::require_atoms;
-use super::{
-    Csr, DEFAULT_PRECON_RTOL, Exec, Metric, N_PAR_LINDH_APPLY, N_PAR_LINDH_SOLVE,
-    max_atom_displacement, needs_rebuild,
-};
+use super::{Csr, Exec, Matrix, Metric, Settings, max_atom_displacement, needs_rebuild, usable_mu};
 use crate::control::StopNorm;
 use crate::error::{Error, Result};
 use crate::lowest_mode::{ApplyPreconditioner, PreconditionerKind};
@@ -84,17 +81,6 @@ impl Default for DescriptorParams {
             lengths: None,
         }
     }
-}
-
-fn usable_mu(mu: Option<f64>) -> Result<Option<f64>> {
-    if let Some(m) = mu
-        && !(m.is_finite() && m > 0.0)
-    {
-        return Err(Error::Precon {
-            what: "mu is not positive",
-        });
-    }
-    Ok(mu)
 }
 
 fn validate_params(params: &DescriptorParams) -> Result<()> {
@@ -204,57 +190,33 @@ fn assemble_images(
             what: "positions do not hold a whole number of images",
         });
     }
-    if images == 1 {
-        let built =
-            DescriptorPrecon::assemble(descriptor, positions, atomic_numbers, cell, params)?;
-        return Ok((built.metric, built.rebuild_radius));
-    }
     let block = positions.len() / images;
-    let mut row_ptr = vec![0usize];
-    let mut col_idx = Vec::new();
-    let mut val = Vec::new();
-    let mut diag = Vec::with_capacity(positions.len());
     let mut radius = f64::INFINITY;
-    let mut gates = (N_PAR_LINDH_APPLY, N_PAR_LINDH_SOLVE);
+    let mut rows = Csr {
+        n: positions.len(),
+        row_ptr: vec![0],
+        col_idx: Vec::new(),
+        val: Vec::new(),
+        diag: Vec::with_capacity(positions.len()),
+    };
     for image in 0..images {
         let offset = image * block;
-        let built = DescriptorPrecon::assemble(
-            descriptor,
-            positions.slice(ndarray::s![offset..offset + block]),
-            atomic_numbers,
-            cell,
-            params,
-        )?;
+        let one = positions.slice(ndarray::s![offset..offset + block]);
+        let built = Pullback::assemble(descriptor, one, atomic_numbers, cell, params)?;
         radius = radius.min(built.rebuild_radius);
-        let Some(csr) = built.metric.general_csr() else {
-            return Err(Error::Precon {
-                what: "descriptor metric is not a general CSR",
-            });
-        };
-        gates = (csr.apply_gate, csr.solve_gate);
-        for row in 0..csr.n {
-            for k in csr.row_ptr[row]..csr.row_ptr[row + 1] {
-                col_idx.push(offset + csr.col_idx[k]);
-                val.push(csr.val[k]);
-            }
-            row_ptr.push(col_idx.len());
-        }
-        diag.extend_from_slice(&csr.diag);
+        let stored = rows.val.len();
+        let ends = built.rows.row_ptr[1..].iter().map(|end| stored + end);
+        rows.row_ptr.extend(ends);
+        let columns = built.rows.col_idx.iter().map(|column| offset + column);
+        rows.col_idx.extend(columns);
+        rows.val.extend(built.rows.val);
+        rows.diag.extend(built.rows.diag);
     }
-    let csr = Csr {
-        n: positions.len(),
-        row_ptr,
-        col_idx,
-        val,
-        diag,
-        inv_block3: None,
-        apply_gate: gates.0,
-        solve_gate: gates.1,
-    };
-    Ok((
-        Metric::from_general_csr(csr, DEFAULT_PRECON_RTOL, true, Exec::default()),
-        radius,
-    ))
+    Ok((metric_of(rows), radius))
+}
+
+fn metric_of(rows: Csr) -> Metric {
+    Metric::new(Matrix::Rows(rows), Settings::on(Exec::default()))
 }
 
 /// Estimate initial curvature scale \(\mu_0\) along the horizontal preconditioned
@@ -308,25 +270,16 @@ where
     (mu.is_finite() && mu > f64::EPSILON).then_some(mu)
 }
 
-/// Assembled horizontal unit-trace OAS descriptor pullback preconditioner
-/// \(P_{\mathrm{horiz}}(x)\).
-#[derive(Clone, Debug)]
-pub struct DescriptorPrecon {
-    metric: Metric,
+/// \(P_{\mathrm{horiz}}(x)\) of one geometry, with what its assembly found.
+struct Pullback {
+    rows: Csr,
     lambda_eff: f64,
     rho: f64,
     rebuild_radius: f64,
 }
 
-impl DescriptorPrecon {
-    /// Assemble \(P_{\mathrm{horiz}}(x) = I_{3N} + Z(\widehat{G}(x) - I_k)Z^\top\)
-    /// at `positions` (length `3 N`, C order).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::Precon`] if parameters, coordinates, atomic numbers,
-    /// or the descriptor evaluation are invalid.
-    pub fn assemble(
+impl Pullback {
+    fn assemble(
         descriptor: &dyn Descriptor,
         positions: ArrayView1<f64>,
         atomic_numbers: Option<&[u32]>,
@@ -396,15 +349,12 @@ impl DescriptorPrecon {
             row_ptr.push(col_idx.len());
         }
 
-        let csr = Csr {
+        let rows = Csr {
             n: n_dof,
             row_ptr,
             col_idx,
             val,
             diag,
-            inv_block3: None,
-            apply_gate: N_PAR_LINDH_APPLY,
-            solve_gate: N_PAR_LINDH_SOLVE,
         };
         let rebuild_radius = if params.rebuild_radius > 0.0 {
             params.rebuild_radius
@@ -417,10 +367,45 @@ impl DescriptorPrecon {
             hp.rho * hp.mean_sv2
         };
         Ok(Self {
-            metric: Metric::from_general_csr(csr, DEFAULT_PRECON_RTOL, true, Exec::default()),
+            rows,
             lambda_eff,
             rho: hp.rho,
             rebuild_radius,
+        })
+    }
+}
+
+/// Assembled horizontal unit-trace OAS descriptor pullback preconditioner
+/// \(P_{\mathrm{horiz}}(x)\).
+#[derive(Clone, Debug)]
+pub struct DescriptorPrecon {
+    metric: Metric,
+    lambda_eff: f64,
+    rho: f64,
+    rebuild_radius: f64,
+}
+
+impl DescriptorPrecon {
+    /// Assemble \(P_{\mathrm{horiz}}(x) = I_{3N} + Z(\widehat{G}(x) - I_k)Z^\top\)
+    /// at `positions` (length `3 N`, C order).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Precon`] if parameters, coordinates, atomic numbers,
+    /// or the descriptor evaluation are invalid.
+    pub fn assemble(
+        descriptor: &dyn Descriptor,
+        positions: ArrayView1<f64>,
+        atomic_numbers: Option<&[u32]>,
+        cell: CellSpec,
+        params: &DescriptorParams,
+    ) -> Result<Self> {
+        let built = Pullback::assemble(descriptor, positions, atomic_numbers, cell, params)?;
+        Ok(Self {
+            metric: metric_of(built.rows),
+            lambda_eff: built.lambda_eff,
+            rho: built.rho,
+            rebuild_radius: built.rebuild_radius,
         })
     }
 
@@ -440,6 +425,14 @@ impl DescriptorPrecon {
     #[must_use]
     pub fn shrinkage(&self) -> f64 {
         self.rho
+    }
+
+    /// Length scale of [`needs_rebuild`] for this assembly, Angstrom:
+    /// [`DescriptorParams::rebuild_radius`], or the median nearest-neighbor
+    /// distance where that is zero.
+    #[must_use]
+    pub fn rebuild_radius(&self) -> f64 {
+        self.rebuild_radius
     }
 
     /// Compute `P v`.
@@ -480,6 +473,7 @@ pub(crate) struct DescriptorState {
     /// Geometries held one after another in the position vector: 1 for a
     /// single structure, the interior image count for a band.
     images: usize,
+    exec: Exec,
     metric: Option<Metric>,
     mu: Option<f64>,
     rebuild_radius: f64,
@@ -523,6 +517,7 @@ impl DescriptorState {
             cell,
             params: params.clone(),
             images,
+            exec: Exec::default(),
             metric,
             mu,
             rebuild_radius,
@@ -535,9 +530,9 @@ impl DescriptorState {
     }
 
     pub(crate) fn set_threads(&mut self, threads: Option<usize>) -> Result<()> {
-        let exec = Exec::new(threads)?;
+        self.exec = Exec::new(threads)?;
         if let Some(metric) = &mut self.metric {
-            metric.set_exec(exec);
+            metric.set_exec(&self.exec);
         }
         Ok(())
     }
@@ -561,7 +556,7 @@ impl DescriptorState {
         if self.metric.is_some() && !needs_rebuild(moved, self.rebuild_radius) {
             return Ok(false);
         }
-        let (built, rebuild_radius) = assemble_images(
+        let (mut built, rebuild_radius) = assemble_images(
             self.descriptor.as_ref(),
             positions,
             self.images,
@@ -569,6 +564,7 @@ impl DescriptorState {
             self.cell,
             &self.params,
         )?;
+        built.set_exec(&self.exec);
         self.rebuild_radius = rebuild_radius;
         let mu = match self.mu {
             Some(m) if !self.params.recalc_mu => m,
