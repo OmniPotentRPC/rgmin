@@ -705,8 +705,10 @@ eindir_status_t rose_eindir_grad(void* /*user*/, DLManagedTensorVersioned const*
 // one-shots do: a spent budget is a report until the flag is set, then
 // an exception.
 int eindir_unmet() {
-    double low[2] = {-HUGE_VAL, -HUGE_VAL};
-    double high[2] = {HUGE_VAL, HUGE_VAL};
+    // eindir-core 0.8 rejects a non-finite bound. Three L-BFGS steps stay
+    // inside this box.
+    double low[2] = {-1.0e6, -1.0e6};
+    double high[2] = {1.0e6, 1.0e6};
     DLManagedTensorVersioned* tlow = rgmin::borrow_cpu_f64(low, 2);
     DLManagedTensorVersioned* thigh = rgmin::borrow_cpu_f64(high, 2);
     eindir_objective_t* objective = eindir_objective_new(

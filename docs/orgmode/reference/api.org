@@ -108,13 +108,17 @@ is Doxygen plus doxyYoda; see @@rst::doc:`howto/doxygen <../howto/doxygen>`@@.
 ~eindir_abi_stamp_t~ that no ~rgmin_~ function builds. librgmin
 therefore re-exports the C ABI of eindir-core as public API:
 ~eindir_core_abi_compatible~, ~eindir_core_abi_family~,
-~eindir_core_abi_stamp~, ~eindir_core_version~, ~eindir_last_error~ and
+~eindir_core_abi_stamp~, ~eindir_core_version~, ~eindir_last_error~,
 the ~eindir_objective_~ functions ~new~, ~free~, ~eval~, ~grad~,
-~has_grad~, ~dim~, ~bounds_low~ and ~bounds_high~. A C caller that links
-only librgmin builds the objective with ~eindir_objective_new~ and the
-stamp with ~eindir_core_abi_stamp~. These names have been exported
-since 0.7.0, and ~scripts/check_exports.py~ fails if one goes missing
-or if eindir-core exports a name not on this list.
+~has_grad~, ~dim~, ~bounds_low~, ~bounds_high~, ~descriptor~ and
+~descriptor_compatible~, and the ~eindir_try_objective_~ functions
+~new~, ~free~, ~eval~, ~grad~, ~has_grad~ and ~dim~. A C caller that
+links only librgmin builds the objective with ~eindir_objective_new~
+and the stamp with ~eindir_core_abi_stamp~. The first thirteen names
+have been exported since 0.7.0. eindir-core 0.8.1 adds the descriptor
+pair and the try-objective names, and the family string stays
+~eindir.objective~. ~scripts/check_exports.py~ fails if one goes
+missing or if eindir-core exports a name not on this list.
 
 ** What belongs next door
 
