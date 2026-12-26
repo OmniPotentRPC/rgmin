@@ -1,5 +1,6 @@
 program test_minimize
   use, intrinsic :: iso_c_binding
+  use, intrinsic :: ieee_arithmetic, only: ieee_is_nan
   use rgmin
   implicit none
   real(c_double), target :: x(2)
@@ -94,7 +95,7 @@ contains
       action = RGMIN_OBSERVER_STOP
       return
     end if
-    if (grad_norm /= grad_norm .or. step_length < 0.0_c_double) then
+    if (ieee_is_nan(grad_norm) .or. step_length < 0.0_c_double) then
       action = RGMIN_OBSERVER_STOP
       return
     end if
