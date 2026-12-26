@@ -193,8 +193,8 @@ impl Solver {
     /// Settings that read raw coordinates as atoms or boxes, which the
     /// chart rescales.
     fn refuse_in_chart(&self) -> Result<()> {
-        let what = if self.exp.is_some() {
-            Some("the exponential preconditioner")
+        let what = if let Some(slot) = &self.precon {
+            Some(slot.name())
         } else if self.lindh_spec.is_some() {
             Some("the Lindh model Hessian")
         } else if self.project_rigid {

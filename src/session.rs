@@ -52,7 +52,8 @@ use crate::method::Method;
 use crate::newton::{HessianObjective, NewtonKind, rfo_direction, shifted_newton};
 use crate::nlcg::{Conjugacy, ConjugacyContext, Restart};
 use crate::precon::{
-    Exec, ExpParams, FfParams, FfTerms, Ghost, LindhParams, Metric, Neighbours, PreconSpec, Slot,
+    Exec, ExpParams, FfParams, FfTerms, Follow, Ghost, LindhParams, Metric, Neighbours, PreconSpec,
+    Slot,
 };
 use crate::pso::{Particle, RNG_SEED, random_velocity, update_swarm};
 use crate::qn::{
@@ -1049,8 +1050,6 @@ pub struct Solver {
     scratch: Array1<f64>,
     scratch_b: Array1<f64>,
     saved_x: Array1<f64>,
-    /// `Some` when the exponential preconditioner is the installed metric.
-    exp: Option<()>,
     lindh_spec: Option<LindhSpec>,
     lindh_mu: Option<f64>,
     /// SR1/SR2 trust radius. The matrix itself lives on [`Inner`].
@@ -1312,7 +1311,6 @@ impl Solver {
             scratch: Array1::zeros(dim),
             scratch_b: Array1::zeros(dim),
             saved_x: Array1::zeros(dim),
-            exp: None,
             lindh_spec: None,
             lindh_mu: None,
             sr_radius: 0.0,
@@ -1479,19 +1477,9 @@ impl Solver {
         self.precon_exec = Exec::new(Some(threads))?;
         self.precon_threads = Some(threads);
         if let Some(slot) = &mut self.precon {
-            slot.set_threads(Some(threads))?;
-            let matrix = slot.metric().map(Metric::shared);
-            #[cfg(feature = "descriptor")]
-            let scaled = matches!(slot, Slot::Descriptor(_));
-            if let Inner::Lbfgs(solver) = &mut self.inner {
-                #[cfg(feature = "descriptor")]
-                if scaled {
-                    solver.set_h0_scaled(matrix);
-                    return Ok(());
-                }
-                solver.set_h0(matrix);
-            }
+            slot.held_mut().run_on(Some(threads), &self.precon_exec);
         }
+        self.share_metric();
         Ok(())
     }
 
@@ -1518,11 +1506,7 @@ impl Solver {
                 params,
             } => {
                 self.require_precon_dim(positions.len())?;
-                let mut eff = params.clone();
-                if eff.threads.is_none() {
-                    eff.threads = self.precon_threads;
-                }
-                Slot::Exp(crate::precon::ExpState::new(positions, neighbours, &eff)?)
+                Slot::Exp(crate::precon::ExpState::new(positions, neighbours, params)?)
             }
             PreconSpec::Lindh {
                 positions,
@@ -1531,11 +1515,9 @@ impl Solver {
                 params,
             } => {
                 self.require_precon_dim(positions.len())?;
-                let mut eff = params.clone();
-                if eff.threads.is_none() {
-                    eff.threads = self.precon_threads;
-                }
-                Slot::Lindh(crate::precon::LindhState::new(positions, z, ghosts, &eff)?)
+                Slot::Lindh(crate::precon::LindhState::new(
+                    positions, z, ghosts, params,
+                )?)
             }
             PreconSpec::Ff {
                 positions,
@@ -1543,11 +1525,7 @@ impl Solver {
                 params,
             } => {
                 self.require_precon_dim(positions.len())?;
-                let mut eff = params.clone();
-                if eff.threads.is_none() {
-                    eff.threads = self.precon_threads;
-                }
-                Slot::Ff(crate::precon::FfState::new(positions, terms, &eff)?)
+                Slot::Ff(crate::precon::FfState::new(positions, terms, params)?)
             }
             #[cfg(feature = "descriptor")]
             PreconSpec::Descriptor {
@@ -1558,17 +1536,13 @@ impl Solver {
                 params,
             } => {
                 self.require_precon_dim(positions.len())?;
-                let mut state = crate::precon::DescriptorState::new(
+                Slot::Descriptor(crate::precon::DescriptorState::new(
                     descriptor,
                     positions,
                     atomic_numbers,
                     cell,
                     params,
-                )?;
-                if let Some(t) = self.precon_threads {
-                    state.set_threads(Some(t))?;
-                }
-                Slot::Descriptor(state)
+                )?)
             }
             #[cfg(feature = "descriptor")]
             PreconSpec::DescriptorBand {
@@ -1580,18 +1554,14 @@ impl Solver {
                 params,
             } => {
                 self.require_precon_dim(positions.len())?;
-                let mut state = crate::precon::DescriptorState::for_images(
+                Slot::Descriptor(crate::precon::DescriptorState::for_images(
                     descriptor,
                     positions,
                     images,
                     atomic_numbers,
                     cell,
                     params,
-                )?;
-                if let Some(t) = self.precon_threads {
-                    state.set_threads(Some(t))?;
-                }
-                Slot::Descriptor(state)
+                )?)
             }
         };
         self.install_slot(slot);
@@ -1605,22 +1575,84 @@ impl Solver {
         Ok(())
     }
 
-    fn install_slot(&mut self, slot: Slot) {
-        let is_exp = matches!(&slot, Slot::Exp(_));
-        #[cfg(feature = "descriptor")]
-        let is_descriptor = matches!(&slot, Slot::Descriptor(_));
-        let matrix = slot.metric().map(Metric::shared);
-        self.precon = Some(slot);
-        self.exp = if is_exp { Some(()) } else { None };
-        self.metric_epoch = self.metric_epoch.wrapping_add(1);
-        if let Inner::Lbfgs(solver) = &mut self.inner {
-            #[cfg(feature = "descriptor")]
-            if is_descriptor {
-                solver.set_h0_scaled(matrix);
-                return;
-            }
-            solver.set_h0(matrix);
+    fn install_slot(&mut self, mut slot: Slot) {
+        if slot.held().threads().is_none() && self.precon_threads.is_some() {
+            slot.held_mut()
+                .run_on(self.precon_threads, &self.precon_exec);
         }
+        if let Some(old) = &mut self.precon {
+            slot.continue_from(old);
+        }
+        self.precon = Some(slot);
+        self.metric_epoch = self.metric_epoch.wrapping_add(1);
+        self.share_metric();
+    }
+
+    /// How closely the installed metric follows the points of the session.
+    ///
+    /// L-BFGS forms every direction anew from its pairs and the metric.
+    /// Nonlinear conjugate gradients restart in a new matrix, and FIRE mixes
+    /// its velocity in the metric, so their matrix stays.
+    fn precon_follow(&self) -> Follow {
+        match &self.inner {
+            // A capped first step shows the scale at no extra evaluation. A
+            // line search would pay for a wrong one.
+            Inner::Lbfgs(solver) if self.moves_freely() => Follow::Closely {
+                probe: solver.capped_limit().is_none(),
+            },
+            _ => Follow::Loosely,
+        }
+    }
+
+    /// Whether nothing but the method itself and its cap decides about a step:
+    /// no overlay method, manifold, distance constraint, level set or HiGHS
+    /// model.
+    fn moves_freely(&self) -> bool {
+        #[cfg(feature = "highs")]
+        if self.highs {
+            return false;
+        }
+        matches!(self.overlay, Overlay::None)
+            && matches!(self.manifold, ManifoldKind::Euclidean)
+            && self.constraints.is_none()
+            && self.level_set.is_none()
+    }
+
+    /// Gives the L-BFGS memory the installed metric with its present scale.
+    fn share_metric(&mut self) {
+        let metric = self.precon.as_ref().and_then(Slot::metric);
+        let metric = metric.map(Metric::shared);
+        if let Inner::Lbfgs(solver) = &mut self.inner {
+            solver.set_h0(metric);
+        }
+    }
+
+    /// The present step has come to the cached point. The installed metric
+    /// takes its scale from it, also when the cache is dropped afterwards.
+    fn end_metric_step(&mut self) {
+        if let (Some(slot), Some(x)) = (&mut self.precon, &self.last_pos) {
+            slot.held_mut().end_step(x, &self.last_grad);
+        }
+    }
+
+    /// Brings the installed metric to `x`, where the gradient is `here`.
+    /// `grad` is the gradient at the point that it is given.
+    fn refresh_precon(
+        &mut self,
+        x: &Array1<f64>,
+        here: &Array1<f64>,
+        grad: impl FnMut(ArrayView1<f64>) -> Array1<f64>,
+    ) -> Result<()> {
+        self.end_metric_step();
+        let follow = self.precon_follow();
+        let Some(slot) = &mut self.precon else {
+            return Ok(());
+        };
+        if slot.refresh(x.view(), here, follow, self.frozen.as_deref(), grad)? {
+            self.metric_epoch = self.metric_epoch.wrapping_add(1);
+        }
+        self.share_metric();
+        Ok(())
     }
 
     /// Install the exponential preconditioner at `positions`.
@@ -1704,45 +1736,27 @@ impl Solver {
 
     /// Install a neighbour list whose geometry arrives on the next step.
     #[cfg(feature = "capi")]
-    pub(crate) fn set_exp_deferred(&mut self, mut state: crate::precon::ExpState) {
-        if state.threads().is_none()
-            && let Some(t) = self.precon_threads
-        {
-            let _ = state.set_threads(Some(t));
-        }
+    pub(crate) fn set_exp_deferred(&mut self, state: crate::precon::ExpState) {
         self.install_slot(Slot::Exp(state));
     }
 
     /// Install a Lindh list whose geometry arrives on the next step.
     #[cfg(feature = "capi")]
-    pub(crate) fn set_lindh_deferred(&mut self, mut state: crate::precon::LindhState) {
-        if state.threads().is_none()
-            && let Some(t) = self.precon_threads
-        {
-            let _ = state.set_threads(Some(t));
-        }
+    pub(crate) fn set_lindh_deferred(&mut self, state: crate::precon::LindhState) {
         self.install_slot(Slot::Lindh(state));
     }
 
     /// Install an FF list whose geometry arrives on the next step.
     #[cfg(feature = "capi")]
-    pub(crate) fn set_ff_deferred(&mut self, mut state: crate::precon::FfState) {
-        if state.threads().is_none()
-            && let Some(t) = self.precon_threads
-        {
-            let _ = state.set_threads(Some(t));
-        }
+    pub(crate) fn set_ff_deferred(&mut self, state: crate::precon::FfState) {
         self.install_slot(Slot::Ff(state));
     }
 
     /// Drop the installed geometry preconditioner.
     pub fn clear_precon(&mut self) {
         self.precon = None;
-        self.exp = None;
         self.metric_epoch = self.metric_epoch.wrapping_add(1);
-        if let Inner::Lbfgs(solver) = &mut self.inner {
-            solver.set_h0(None);
-        }
+        self.share_metric();
     }
 
     /// Times nonlinear CG replaced a non-descent direction with `-P^{-1} g`
@@ -1752,12 +1766,13 @@ impl Solver {
         self.nlcg_descent_fallbacks
     }
 
-    /// Energy scale of the installed geometry preconditioner, after
-    /// estimation. `None` when no preconditioner is installed or the
-    /// scale has not been estimated yet.
+    /// Energy scale of the installed geometry preconditioner, as the last
+    /// step shows it. `None` when no preconditioner is installed or no
+    /// step has given it a scale yet.
     #[must_use]
     pub fn precon_scale(&self) -> Option<f64> {
-        self.precon.as_ref().and_then(Slot::scale)
+        let at = self.last_pos.as_ref().map(|x| (x, &self.last_grad));
+        self.precon.as_ref()?.held().scale_after(at)
     }
 
     /// Whether the installed Exp metric still applies at `positions`.
@@ -1770,38 +1785,6 @@ impl Solver {
             Some(Slot::Exp(state)) => state.hold(positions),
             _ => false,
         }
-    }
-
-    fn refresh_exp<O>(&mut self, obj: &O, x: &Array1<f64>, grad: &Array1<f64>) -> Result<()>
-    where
-        O: DifferentiableObjective<f64> + ?Sized,
-    {
-        if self.precon.is_none() {
-            return Ok(());
-        }
-        let grad_fn = |p: ArrayView1<f64>| obj.grad(p);
-        let mut rebuilt = false;
-        if let Some(state) = &mut self.precon {
-            rebuilt = state.refresh(x.view(), grad, grad_fn)?;
-        }
-        if rebuilt {
-            self.metric_epoch = self.metric_epoch.wrapping_add(1);
-        }
-        let matrix = self
-            .precon
-            .as_ref()
-            .and_then(|s| s.metric().map(Metric::shared));
-        #[cfg(feature = "descriptor")]
-        let is_descriptor = matches!(self.precon.as_ref(), Some(Slot::Descriptor(_)));
-        if let Inner::Lbfgs(solver) = &mut self.inner {
-            #[cfg(feature = "descriptor")]
-            if is_descriptor {
-                solver.set_h0_scaled(matrix);
-                return Ok(());
-            }
-            solver.set_h0(matrix);
-        }
-        Ok(())
     }
 
     /// eOn `lbfgs_step`. Newton / RFO need a Hessian on [`Self::step_hess`].
@@ -3870,6 +3853,7 @@ impl Solver {
     /// for [`Control::etol`] belongs to the old oracle and is dropped.
     pub fn forget_evaluation(&mut self) {
         self.geometry_lbfgs_stiff = None;
+        self.end_metric_step();
         self.last_pos = None;
         self.stops.reset();
         match &mut self.overlay {
@@ -3891,6 +3875,9 @@ impl Solver {
     /// Euclidean gradients in the factors' coordinates. They enter the
     /// chart as `d * s` and `y / d`. A product with a tangent metric keeps
     /// no pairs.
+    ///
+    /// The pair also gives the energy scale of a geometry preconditioner
+    /// whose `mu` the caller left open.
     pub fn push_pair(&mut self, s: ArrayView1<f64>, y: ArrayView1<f64>) -> bool {
         if s.len() != self.dim || y.len() != self.dim || self.refuse_tangent_metric().is_err() {
             return false;
@@ -3913,13 +3900,17 @@ impl Solver {
                 _ => false,
             };
         }
-        match &mut self.inner {
-            Inner::Lbfgs(solver) => {
-                solver.push(s.to_owned(), y.to_owned());
-                true
-            }
-            _ => false,
+        let Inner::Lbfgs(solver) = &mut self.inner else {
+            return false;
+        };
+        solver.push(s.to_owned(), y.to_owned());
+        if self.precon_follow() != Follow::Loosely
+            && let Some(slot) = &mut self.precon
+        {
+            slot.held_mut().take_pair(s, y);
+            self.share_metric();
         }
+        true
     }
 
     /// Number of accepted L-BFGS curvature pairs retained by the session.
@@ -3978,6 +3969,7 @@ impl Solver {
     pub fn rebase(&mut self) {
         self.istep = self.control.istep;
         self.e_hist.clear();
+        self.end_metric_step();
         self.last_pos = None;
         self.stops.reset();
         self.lbfgs_burdakov = self.lbfgs_burdakov_init;
@@ -3996,6 +3988,7 @@ impl Solver {
         self.geometry_lbfgs_stiff = None;
         self.istep = self.control.istep;
         self.e_hist.clear();
+        self.end_metric_step();
         self.last_pos = None;
         self.stops.reset();
         self.lbfgs_burdakov = self.lbfgs_burdakov_init;
@@ -4340,6 +4333,7 @@ impl Solver {
     /// GROMACS L-BFGS direction formed at the old point is stale.
     #[cfg(feature = "highs")]
     fn forget_clipped_start(&mut self) {
+        self.end_metric_step();
         self.last_pos = None;
         self.rebase_gromacs_lbfgs();
     }
@@ -6331,7 +6325,7 @@ impl Solver {
             Overlay::GromacsCg(state) => **state,
             _ => unreachable!("GROMACS cg overlay"),
         };
-        self.refresh_exp(obj, x, &grad)?;
+        self.refresh_precon(x, &grad, |p| obj.grad(p))?;
         let z_now = preconditioned(&self.precon, self.frozen.as_deref(), &grad)?;
         let mut dir_vec = {
             let Inner::Nlcg {
@@ -6839,7 +6833,7 @@ impl Solver {
         if matches!(&self.overlay, Overlay::GromacsLbfgs(_)) {
             return self.gromacs_lbfgs_step(obj, x, value, grad);
         }
-        self.refresh_exp(obj, x, &grad)?;
+        self.refresh_precon(x, &grad, |p| obj.grad(p))?;
 
         if self.use_lbfgs_burdakov() {
             return self.lbfgs_burdakov_step(obj, x, value, grad);
@@ -8774,7 +8768,7 @@ impl Solver {
 
     /// Drop the exponential preconditioner. Other geometry metrics stay.
     pub fn clear_exp(&mut self) {
-        if self.exp.is_some() {
+        if matches!(self.precon, Some(Slot::Exp(_))) {
             self.clear_precon();
         }
     }
@@ -8782,10 +8776,9 @@ impl Solver {
     /// Energy scale of the installed exponential preconditioner.
     #[must_use]
     pub fn exp_mu(&self) -> Option<f64> {
-        if self.exp.is_none() {
-            None
-        } else {
-            self.precon_scale()
+        match &self.precon {
+            Some(Slot::Exp(_)) => self.precon_scale(),
+            _ => None,
         }
     }
 
@@ -9086,9 +9079,9 @@ impl Solver {
         let Inner::Fire(state) = &self.inner else {
             return false;
         };
-        matches!(self.manifold, ManifoldKind::Euclidean)
+        self.moves_freely()
             && !self.project_rigid
-            && self.exp.is_none()
+            && self.precon.is_none()
             && self.fire2.is_none()
             && !self.fire_trace_on
             && !state.abc

@@ -30,7 +30,8 @@ use rgdesc_core::{CellSpec, Descriptor, SystemView, median_nearest_neighbor_dist
 use rgsafemath_core::Sum2;
 
 use super::geom::require_atoms;
-use super::{Csr, Exec, Matrix, Metric, Settings, max_atom_displacement, needs_rebuild, usable_mu};
+use super::held::{Held, Rebuild, Scale};
+use super::{Csr, Exec, Matrix, Metric, Settings, usable_mu};
 use crate::control::StopNorm;
 use crate::error::{Error, Result};
 use crate::lowest_mode::{ApplyPreconditioner, PreconditionerKind};
@@ -230,10 +231,10 @@ fn descent_rayleigh_scale<G>(
     cell: CellSpec,
     r_nn: f64,
     grad_here: &Array1<f64>,
-    grad: G,
+    mut grad: G,
 ) -> Option<f64>
 where
-    G: Fn(ArrayView1<f64>) -> Array1<f64>,
+    G: FnMut(ArrayView1<f64>) -> Array1<f64>,
 {
     if grad_here.len() != positions.len() || images == 0 || !positions.len().is_multiple_of(images)
     {
@@ -427,7 +428,7 @@ impl DescriptorPrecon {
         self.rho
     }
 
-    /// Length scale of [`needs_rebuild`] for this assembly, Angstrom:
+    /// Length scale of [`super::needs_rebuild`] for this assembly, Angstrom:
     /// [`DescriptorParams::rebuild_radius`], or the median nearest-neighbor
     /// distance where that is zero.
     #[must_use]
@@ -473,11 +474,7 @@ pub(crate) struct DescriptorState {
     /// Geometries held one after another in the position vector: 1 for a
     /// single structure, the interior image count for a band.
     images: usize,
-    exec: Exec,
-    metric: Option<Metric>,
-    mu: Option<f64>,
-    rebuild_radius: f64,
-    built_at: Option<Array1<f64>>,
+    pub(super) held: Held,
 }
 
 impl DescriptorState {
@@ -500,7 +497,7 @@ impl DescriptorState {
         cell: CellSpec,
         params: &DescriptorParams,
     ) -> Result<Self> {
-        let (built, rebuild_radius) = assemble_images(
+        let built = assemble_images(
             descriptor.as_ref(),
             positions,
             images,
@@ -508,39 +505,28 @@ impl DescriptorState {
             cell,
             params,
         )?;
-        let mu = usable_mu(params.mu)?;
-        let metric = mu.map(|m| built.scaled(m));
-        let built_at = metric.as_ref().map(|_| positions.to_owned());
+        let mut scale = Scale::new(params.mu, params.recalc_mu)?;
+        // The scale of the caller is the first one. A step may replace it.
+        scale.fixed = false;
+        let settings = Settings::on(Exec::default());
+        let mut held = Held::new(settings, None, Rebuild::Costly, scale);
+        held.seed(built, positions);
         Ok(Self {
             descriptor,
             atomic_numbers,
             cell,
             params: params.clone(),
             images,
-            exec: Exec::default(),
-            metric,
-            mu,
-            rebuild_radius,
-            built_at,
+            held,
         })
     }
 
-    pub(crate) fn metric(&self) -> Option<&Metric> {
-        self.metric.as_ref()
-    }
-
-    pub(crate) fn set_threads(&mut self, threads: Option<usize>) -> Result<()> {
-        self.exec = Exec::new(threads)?;
-        if let Some(metric) = &mut self.metric {
-            metric.set_exec(&self.exec);
-        }
-        Ok(())
-    }
-
+    #[cfg(test)]
     pub(crate) fn mu(&self) -> Option<f64> {
-        self.mu
+        self.held.scale_after(None)
     }
 
+    /// Brings the metric to `positions`, see [`Held::refresh`].
     pub(crate) fn refresh<G>(
         &mut self,
         positions: ArrayView1<f64>,
@@ -548,42 +534,29 @@ impl DescriptorState {
         grad: G,
     ) -> Result<bool>
     where
-        G: Fn(ArrayView1<f64>) -> Array1<f64>,
+        G: FnMut(ArrayView1<f64>) -> Array1<f64>,
     {
-        let moved = self.built_at.as_ref().map_or(f64::INFINITY, |prev| {
-            max_atom_displacement(positions, prev.view())
-        });
-        if self.metric.is_some() && !needs_rebuild(moved, self.rebuild_radius) {
-            return Ok(false);
-        }
-        let (mut built, rebuild_radius) = assemble_images(
-            self.descriptor.as_ref(),
+        let (descriptor, params) = (self.descriptor.as_ref(), &self.params);
+        let (numbers, cell, images) = (self.atomic_numbers.as_deref(), self.cell, self.images);
+        let exec = self.held.settings.exec.clone();
+        self.held.refresh(
             positions,
-            self.images,
-            self.atomic_numbers.as_deref(),
-            self.cell,
-            &self.params,
-        )?;
-        built.set_exec(&self.exec);
-        self.rebuild_radius = rebuild_radius;
-        let mu = match self.mu {
-            Some(m) if !self.params.recalc_mu => m,
-            prev => descent_rayleigh_scale(
-                &built,
-                positions,
-                self.images,
-                self.cell,
-                rebuild_radius,
-                grad_here,
-                grad,
-            )
-            .or(prev)
-            .unwrap_or(1.0),
-        };
-        self.mu = Some(mu);
-        self.metric = Some(built.scaled(mu));
-        self.built_at = Some(positions.to_owned());
-        Ok(true)
+            grad_here,
+            // The probe goes along the gradient, which is zero on a coordinate
+            // that does not move.
+            |unit, radius, _| {
+                descent_rayleigh_scale(unit, positions, images, cell, radius, grad_here, grad)
+                    .ok_or(Error::Precon {
+                        what: "mu estimate is not positive",
+                    })
+            },
+            || {
+                let (mut unit, radius) =
+                    assemble_images(descriptor, positions, images, numbers, cell, params)?;
+                unit.set_exec(&exec);
+                Ok((unit, radius))
+            },
+        )
     }
 }
 

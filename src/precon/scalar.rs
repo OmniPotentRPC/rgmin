@@ -106,21 +106,6 @@ impl ScalarCsr {
         }
         matrix
     }
-
-    pub(super) fn scale(&mut self, factor: f64) {
-        for v in self.val.iter_mut().chain(&mut self.diag) {
-            *v *= factor;
-        }
-        let root = factor.sqrt();
-        for part in self.factors.iter_mut().flatten() {
-            for v in &mut part.val {
-                *v *= root as f32;
-            }
-            for v in &mut part.inv_d {
-                *v /= root;
-            }
-        }
-    }
 }
 
 impl Spd for ScalarCsr {
@@ -356,22 +341,6 @@ mod tests {
                 .map(|j| product[(i / 3, j)] * z[3 * j + i % 3])
                 .sum();
             assert!((back - r).abs() < 1e-12, "{i}: {back} against {r}");
-        }
-    }
-
-    #[test]
-    fn a_scaled_matrix_keeps_its_preconditioner() {
-        for pc in [ExpPcKind::BlockIc0, ExpPcKind::Jacobi] {
-            let plain = ring(17, pc);
-            let mut scaled = plain.clone();
-            scaled.scale(2.5);
-            let r: Vec<f64> = (0..51).map(|i| (i % 7) as f64 - 3.0).collect();
-            let (mut one, mut two) = (vec![0.0; 51], vec![0.0; 51]);
-            plain.precondition(&r, &mut one, Crew::ALONE);
-            scaled.precondition(&r, &mut two, Crew::ALONE);
-            for (one, two) in one.iter().zip(&two) {
-                assert!((one - 2.5 * two).abs() < 1e-6 * one.abs().max(1.0));
-            }
         }
     }
 }

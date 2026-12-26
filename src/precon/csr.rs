@@ -18,14 +18,6 @@ pub(super) struct Csr {
     pub(super) diag: Vec<f64>,
 }
 
-impl Csr {
-    pub(super) fn scale(&mut self, factor: f64) {
-        for v in self.val.iter_mut().chain(&mut self.diag) {
-            *v *= factor;
-        }
-    }
-}
-
 impl Spd for Csr {
     fn order(&self) -> usize {
         self.n
