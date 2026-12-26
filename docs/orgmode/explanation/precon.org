@@ -23,7 +23,9 @@ https://doi.org/10.1063/1.4947024.
 The caller supplies the neighbour list. The weight on a pair is
 ~exp(-A (r / r_nn - 1))~ with ~A = 3~. Off-diagonal blocks are
 ~-μ c_ij I_3~. The diagonal is ~μ (C_stab + sum_j c_ij) I_3~ with
-~C_stab = 0.1~. Because ~P = A ⊗ I_3~ is the Kronecker product of an
+~C_stab = 0.1~. In a periodic cell ~c_ij~ is the sum over the images of
+the pair, so a supercell has the matrix of its cell. A list without
+distances gives every pair its nearest image. Because ~P = A ⊗ I_3~ is the Kronecker product of an
 ~N × N~ scalar graph matrix ~A~ with ~I_3~, ~Exp~ stores ~A~ once in
 scalar CSR form (~2 E + N~ entries rather than ~3 (2 E + N)~) and
 applies each row to all three Cartesian components at once, which cuts
@@ -45,7 +47,7 @@ J. Chem. Phys. 150, 094109 (2019), https://doi.org/10.1063/1.5064465),
 cuts cold PCG iterations from 20, 25, and 36 down to 8, 9, and 12.
 
 ~r_nn~ is the largest per-atom nearest-neighbour
-distance. ~μ~ is the Rayleigh quotient of a sine probe against this
+distance, where the own image of an atom is a neighbour too. ~μ~ is the Rayleigh quotient of a sine probe against this
 matrix at ~μ = 1~. The probe's shifted gradient is an extra force
 evaluation and is counted with the other force calls. ASE's
 ~estimate_mu~ replaces a value below 1 with 1. rgmin keeps the

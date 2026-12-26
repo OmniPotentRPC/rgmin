@@ -267,7 +267,7 @@ fn run_arm(p: &Problem, arm: Arm) -> (usize, f64, f64, bool, Vec<EonFeat>) {
     }
     if matches!(arm, Arm::Exp | Arm::FireExp) {
         let nbr = neighbours(&p.x0, p.rc, p.cell);
-        let params = ExpParams::default().with_mu(None).with_r_cut(p.rc);
+        let params = exp_params(p);
         solver.set_exp(p.x0.view(), &nbr, &params).unwrap();
     }
     let log_steps = matches!(arm, Arm::Eon) && (p.name == "lj75" || p.name == "lj150");
@@ -651,6 +651,11 @@ fn neighbours(x: &Array1<f64>, rc: f64, cell: [f64; 3]) -> Neighbours {
         r: Vec::new(),
         anchor: Vec::new(),
     }
+}
+
+/// The exponential metric with the cutoff and the cell of `p`.
+fn exp_params(p: &Problem) -> ExpParams {
+    ExpParams::default().with_r_cut(p.rc).with_lengths(p.cell)
 }
 
 fn problems() -> Vec<Problem> {
@@ -1169,8 +1174,7 @@ fn run_beat(p: &Problem, opt: BeatOpt, gate_open: bool) -> (usize, f64, f64, boo
     }
     if install_exp {
         let nbr = neighbours(&p.x0, p.rc, p.cell);
-        let params = ExpParams::default().with_mu(None).with_r_cut(p.rc);
-        solver.set_exp(p.x0.view(), &nbr, &params).unwrap();
+        solver.set_exp(p.x0.view(), &nbr, &exp_params(p)).unwrap();
     }
     let calls = AtomicUsize::new(0);
     let force_ns = std::sync::atomic::AtomicU64::new(0);

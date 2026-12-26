@@ -40,12 +40,13 @@
 //! <https://doi.org/10.1090/S0025-5718-1977-0438681-4>.
 //!
 //! [`Exp`] takes positions and a neighbour list of the caller (linkcell,
-//! vesin, or any other producer). Its matrix is the stabilized form of
-//! Packwood et al. equation (16): neighbour weight
-//! `c_ij = exp(-A (r_ij / r_nn - 1))`, off-diagonal blocks `-μ c_ij I_3`
-//! (C order, xyz per atom), and diagonal
-//! `μ (C_stab + sum_j c_ij) I_3`. `r_nn` is the maximum of the per-atom
-//! nearest-neighbour distances. `μ` is equation (14), the Rayleigh
+//! vesin, or any other producer). A pair without a distance is as long as its
+//! nearest image in the cell of [`ExpParams`]. The matrix is the stabilized
+//! form of Packwood et al. equation (16): neighbour weight
+//! `c_ij = exp(-A (r_ij / r_nn - 1))`, added up over the listed images of a
+//! pair, off-diagonal blocks `-μ c_ij I_3` (C order, xyz per atom), and
+//! diagonal `μ (C_stab + sum_j c_ij) I_3`. `r_nn` is the maximum of the
+//! per-atom nearest-neighbour distances. `μ` is equation (14), the Rayleigh
 //! quotient of the sine probe (15) against this matrix at `μ = 1`.
 //!
 //! `P` is symmetric positive definite for `μ > 0` and `C_stab > 0`.
@@ -163,8 +164,9 @@ use blocks::Blocks;
 #[cfg(any(test, feature = "descriptor"))]
 use csr::Csr;
 use exec::Crew;
+use geom::Lattice;
 use held::{Rebuild, Scale};
-use scalar::{AnchorRow, BondRow, PAIR_PIECE, ScalarCsr};
+use scalar::{AnchorRow, BondRow, ScalarCsr};
 use solve::{Restricted, Spd, Workspace};
 
 /// Default residual of a linear solve with a metric, `||r||_2 / ||b||_2`.
@@ -172,6 +174,13 @@ pub const DEFAULT_PRECON_RTOL: f64 = 1.0e-8;
 
 /// Sine-probe amplitude in units of `r_nn` (Packwood et al. 2016, Eq. 15).
 const SINE_PROBE_SCALE: f64 = 1.0e-2;
+
+/// Pairs whose distances or weights are worth another thread.
+const PAIR_PIECE: usize = 2_048;
+
+/// Relative difference up to which the distances of the two directions of a pair
+/// belong to one image. It leaves room for distances in single precision.
+const SAME_IMAGE: f64 = 1.0e-5;
 
 #[cfg(test)]
 const TEST_HOLD_R_NN: f64 = 1_000_000_000.0;
@@ -184,17 +193,28 @@ const TEST_PCG_SOLVE_RTOL: f64 = 4096.0 * f64::EPSILON;
 ///
 /// Pairs are atom indices into a length-`3 N` coordinate vector in C
 /// order. A list that stores both `(i, j)` and `(j, i)` is stored once.
-/// An empty `r` means Cartesian distances from the positions passed to
-/// [`Exp::assemble`]. `anchor` is a bond from a free atom to an atom
-/// with no coordinate in the vector: it contributes to that atom's
-/// diagonal only.
+///
+/// With distances in `r` every entry is one image of a pair. A pair that
+/// reaches several images in a small cell has an entry for each of them, and
+/// their weights add up. The order of the indices tells the two directions of a
+/// bond apart, so a list of one direction names the atoms of a pair in the same
+/// order for all of its images. An entry `(i, i)` is an atom and its own image.
+/// They move together and have no bond, but their distance counts for `r_nn`.
+///
+/// With an empty `r` a pair counts once, and [`Exp`] measures it at the point of
+/// each assembly: to the nearest image in the cell of [`ExpParams`], or in a
+/// straight line without a cell. A cell so small that a pair has several images
+/// below the cutoff needs the distances of all of them.
+///
+/// `anchor` is a bond from a free atom to an atom with no coordinate in the
+/// vector. It contributes to that atom's diagonal only.
 #[derive(Clone, Debug, Default)]
 pub struct Neighbours {
     /// First atom of each pair.
     pub i: Vec<usize>,
     /// Second atom of each pair.
     pub j: Vec<usize>,
-    /// Pair distances. Empty selects Cartesian distances.
+    /// Distance of each entry. Empty measures the nearest images.
     pub r: Vec<f64>,
     /// `(atom, distance)` bonds to atoms outside the coordinate vector.
     pub anchor: Vec<(usize, f64)>,
@@ -232,16 +252,23 @@ pub struct ExpParams {
     pub c_stab: f64,
     /// Energy scale `μ`. `None` estimates it from the objective.
     pub mu: Option<f64>,
-    /// Nearest-neighbour distance. `None` uses [`nearest_neighbour_distance`].
+    /// Nearest-neighbour distance. `None` takes it from the neighbour list, as
+    /// [`nearest_neighbour_distance`] does, with the images of the cell.
     pub r_nn: Option<f64>,
     /// Drop pairs with `r >= r_cut`. `None` keeps every supplied pair.
     pub r_cut: Option<f64>,
     /// Reestimate `μ` whenever the matrix is rebuilt.
     pub recalc_mu: bool,
-    /// Lattice lengths `(Lx, Ly, Lz)` for the sine probe.
-    /// `None` uses the span of the supplied positions. A nonpositive
-    /// component falls back to that span.
+    /// Edges of an orthorhombic cell along x, y and z. A nonpositive length
+    /// leaves its axis open.
+    ///
+    /// The cell gives a pair without a distance its nearest image, and it is the
+    /// period of the sine probe. Along an open axis the probe takes the span of
+    /// the positions.
     pub lengths: Option<[f64; 3]>,
+    /// Lattice vectors in rows. A zero row leaves its axis open. Set this or
+    /// [`Self::lengths`], not both.
+    pub cell: Option<[[f64; 3]; 3]>,
     /// Replace a finite energy-scale estimate below 1 with 1.
     ///
     /// ASE 3.29.0 `Exp.estimate_mu` does this when `mu < 1.0`
@@ -269,6 +296,7 @@ with_setters!(ExpParams {
     with_r_cut => r_cut: opt f64,
     with_recalc_mu => recalc_mu: val bool,
     with_lengths => lengths: opt [f64; 3],
+    with_cell => cell: opt [[f64; 3]; 3],
     with_floor_mu => floor_mu: val bool,
     with_rtol => rtol: val f64,
     with_warm_start => warm_start: val bool,
@@ -286,6 +314,7 @@ impl Default for ExpParams {
             r_cut: None,
             recalc_mu: false,
             lengths: None,
+            cell: None,
             floor_mu: false,
             rtol: DEFAULT_PRECON_RTOL,
             warm_start: true,
@@ -298,6 +327,10 @@ impl Default for ExpParams {
 impl ExpParams {
     fn settings(&self) -> Result<Settings> {
         Settings::new(self.rtol, self.warm_start, self.threads)
+    }
+
+    fn lattice(&self) -> Result<Lattice> {
+        Lattice::of(self.cell, self.lengths)
     }
 }
 
@@ -603,6 +636,7 @@ pub struct Exp {
 pub(crate) struct ExpState {
     neighbours: Neighbours,
     params: ExpParams,
+    lattice: Lattice,
     r_nn: f64,
     /// `r_nn` is filled from the first real geometry.
     r_nn_pending: bool,
@@ -622,21 +656,22 @@ impl Exp {
         mu: f64,
         r_nn: f64,
     ) -> Result<Self> {
-        let settings = params.settings()?;
-        Self::assemble_on(positions, neighbours, params, mu, r_nn, settings)
+        let (settings, lattice) = (params.settings()?, params.lattice()?);
+        Self::assemble_on(positions, neighbours, params, &lattice, mu, r_nn, settings)
     }
 
     fn assemble_on(
         positions: ArrayView1<f64>,
         neighbours: &Neighbours,
         params: &ExpParams,
+        lattice: &Lattice,
         mu: f64,
         r_nn: f64,
         settings: Settings,
     ) -> Result<Self> {
         let many = positions.len() / 3 >= N_PAR_ASSEMBLE;
         let graph = settings.exec.run(many, |crew| {
-            assemble_graph(positions, neighbours, params, mu, r_nn, crew)
+            assemble_graph(positions, neighbours, params, lattice, mu, r_nn, crew)
         })?;
         Ok(Self::of_graph(graph, mu, r_nn, settings))
     }
@@ -657,13 +692,13 @@ impl Exp {
         mu: f64,
         r_nn: f64,
     ) -> Result<Vec<Self>> {
-        let settings = params.settings()?;
+        let (settings, lattice) = (params.settings()?, params.lattice()?);
         let large = images.iter().any(|(x, _)| x.len() / 3 >= N_PAR_ASSEMBLE);
         let graphs = settings.exec.run(images.len() > 1 || large, |crew| {
             let own = crew.share(images.len());
             crew.map(images.len(), |k| {
                 let (positions, neighbours) = images[k];
-                assemble_graph(positions, neighbours, params, mu, r_nn, own)
+                assemble_graph(positions, neighbours, params, &lattice, mu, r_nn, own)
             })
         });
         let metric = |graph| Self::of_graph(graph, mu, r_nn, settings.clone());
@@ -788,11 +823,13 @@ impl ExpState {
     ) -> Result<Self> {
         atom_count(positions)?;
         check_lists(neighbours)?;
-        let r_nn = resolve_r_nn(positions, neighbours, params)?;
+        let lattice = params.lattice()?;
+        let r_nn = resolve_r_nn(positions, neighbours, params, &lattice)?;
         let mut state = Self::listed(neighbours.clone(), params.clone(), r_nn)?;
         if params.mu.is_some() {
             let settings = state.held.settings.clone();
-            let unit = Exp::assemble_on(positions, neighbours, params, 1.0, r_nn, settings)?;
+            let unit =
+                Exp::assemble_on(positions, neighbours, params, &lattice, 1.0, r_nn, settings)?;
             state.held.seed((unit.metric, r_nn), positions);
             state.listed_at = Some(positions.to_owned());
         }
@@ -831,13 +868,14 @@ impl ExpState {
             // The weights come from the distances of the caller.
             (false, false) => Rebuild::Constant,
         };
-        let settings = params.settings()?;
+        let (settings, lattice) = (params.settings()?, params.lattice()?);
         let mut scale = Scale::new(params.mu, params.recalc_mu)?;
         scale.floor = params.floor_mu;
         Ok(Self {
             held: Held::new(settings, params.threads, rebuild, scale),
             neighbours,
             params,
+            lattice,
             r_nn,
             r_nn_pending: false,
             listed_at: None,
@@ -866,7 +904,7 @@ impl ExpState {
         G: FnMut(ArrayView1<f64>) -> Array1<f64>,
     {
         if self.r_nn_pending
-            && let Some(r) = nearest_neighbour_distance(positions, &self.neighbours)
+            && let Some(r) = nearest_neighbour(positions, &self.neighbours, &self.lattice)
         {
             self.r_nn = r;
             self.r_nn_pending = false;
@@ -875,17 +913,15 @@ impl ExpState {
         if !self.hold(positions) {
             self.listed_at = Some(positions.to_owned());
         }
-        let (neighbours, params, r_nn) = (&self.neighbours, &self.params, self.r_nn);
-        let settings = self.held.settings.clone();
+        let (neighbours, params, lattice) = (&self.neighbours, &self.params, &self.lattice);
+        let (settings, r_nn) = (self.held.settings.clone(), self.r_nn);
         self.held.refresh(
             positions,
             grad_here,
-            |unit, r_nn| {
-                let (lengths, here) = (params.lengths, Some(grad_here));
-                probe_ratio(unit, positions, r_nn, lengths, here, grad)
-            },
+            |unit, r_nn| probe_ratio(unit, positions, r_nn, lattice, Some(grad_here), grad),
             || {
-                let unit = Exp::assemble_on(positions, neighbours, params, 1.0, r_nn, settings)?;
+                let unit =
+                    Exp::assemble_on(positions, neighbours, params, lattice, 1.0, r_nn, settings)?;
                 Ok((unit.metric, r_nn))
             },
         )
@@ -1032,43 +1068,53 @@ impl Slot {
 /// that atom's nearest-neighbour distance.
 ///
 /// Distances come from `neighbours.r` when it is populated, otherwise
-/// from Cartesian positions. Anchor bonds count.
+/// from Cartesian positions without a cell. Anchor bonds count, and so does
+/// the distance of an atom from its own image.
 #[must_use]
 pub fn nearest_neighbour_distance(
     positions: ArrayView1<f64>,
     neighbours: &Neighbours,
 ) -> Option<f64> {
+    let open = Lattice::orthorhombic(None).ok()?;
+    nearest_neighbour(positions, neighbours, &open)
+}
+
+/// [`nearest_neighbour_distance`] with the images of `lattice` for a list
+/// without distances.
+fn nearest_neighbour(
+    positions: ArrayView1<f64>,
+    neighbours: &Neighbours,
+    lattice: &Lattice,
+) -> Option<f64> {
     let natoms = positions.len() / 3;
     if natoms == 0 || positions.len() != 3 * natoms {
         return None;
     }
-    let mut min_d = vec![f64::INFINITY; natoms];
-    let cartesian = neighbours.r.is_empty();
-    for k in 0..neighbours.i.len() {
-        let i = neighbours.i[k];
-        let j = neighbours.j[k];
-        if i >= natoms || j >= natoms || i == j {
+    let mut nearest = vec![f64::INFINITY; natoms];
+    let mut found = |atom: usize, r: f64| {
+        if r.is_finite() && r > 0.0 {
+            nearest[atom] = nearest[atom].min(r);
+        }
+    };
+    let measured = !neighbours.r.is_empty();
+    for (k, (&i, &j)) in neighbours.i.iter().zip(&neighbours.j).enumerate() {
+        if i.max(j) >= natoms || (i == j && !measured) {
             continue;
         }
-        let r = if cartesian {
-            cartesian_distance(positions, i, j)
-        } else {
-            match neighbours.r.get(k) {
-                Some(&val) => val,
-                None => f64::NAN,
-            }
+        let r = match neighbours.r.get(k) {
+            Some(r) => *r,
+            None if measured => f64::NAN,
+            None => distance(positions, lattice, i, j),
         };
-        if r.is_finite() && r > 0.0 {
-            min_d[i] = min_d[i].min(r);
-            min_d[j] = min_d[j].min(r);
-        }
+        found(i, r);
+        found(j, r);
     }
     for &(atom, r) in &neighbours.anchor {
-        if atom < natoms && r.is_finite() && r > 0.0 {
-            min_d[atom] = min_d[atom].min(r);
+        if atom < natoms {
+            found(atom, r);
         }
     }
-    largest_finite(&min_d)
+    largest_finite(&nearest)
 }
 
 /// Sine probe `v` of equation (15).
@@ -1123,23 +1169,23 @@ pub fn estimate_mu<G>(
 where
     G: Fn(ArrayView1<f64>) -> Array1<f64>,
 {
-    let r_nn = resolve_r_nn(positions, neighbours, params)?;
+    let lattice = params.lattice()?;
+    let r_nn = resolve_r_nn(positions, neighbours, params, &lattice)?;
     // The probe takes one product and no solve, so it needs no factor.
     let plain = params.clone().with_pc(ExpPcKind::Jacobi);
     let unit = Exp::assemble(positions, neighbours, &plain, 1.0, r_nn)?;
-    let lengths = params.lengths;
-    let ratio = probe_ratio(&unit.metric, positions, r_nn, lengths, None, grad)?;
+    let ratio = probe_ratio(&unit.metric, positions, r_nn, &lattice, None, grad)?;
     finish_mu(ratio, params.floor_mu)
 }
 
-/// `vᵀ (∇E(x+v) - ∇E(x)) / vᵀ P v` for the [`sine_probe`] `v` and a metric `P`
-/// at scale 1. `v` is zero in the coordinates that `P` leaves out. `grad_here`
-/// is `∇E(x)` when the caller has it.
+/// `vᵀ (∇E(x+v) - ∇E(x)) / vᵀ P v` for the [`sine_probe`] `v` with the period of
+/// `lattice` and a metric `P` at scale 1. `v` is zero in the coordinates that
+/// `P` leaves out. `grad_here` is `∇E(x)` when the caller has it.
 fn probe_ratio<G>(
     metric: &Metric,
     positions: ArrayView1<f64>,
     r_nn: f64,
-    lengths: Option<[f64; 3]>,
+    lattice: &Lattice,
     grad_here: Option<&Array1<f64>>,
     mut grad: G,
 ) -> Result<f64>
@@ -1163,8 +1209,8 @@ where
         }
     };
     check(here)?;
-    let v = metric.moving(sine_probe(positions, r_nn, lengths).to_vec());
-    let v = Array1::from_vec(v.into_owned());
+    let v = sine_probe(positions, r_nn, Some(lattice.extents()));
+    let v = Array1::from_vec(metric.moving(v.to_vec()).into_owned());
     let there = grad((&positions + &v).view());
     check(&there)?;
     let mut numerator = crate::vecops::Acc::new();
@@ -1209,6 +1255,7 @@ fn resolve_r_nn(
     positions: ArrayView1<f64>,
     neighbours: &Neighbours,
     params: &ExpParams,
+    lattice: &Lattice,
 ) -> Result<f64> {
     if let Some(r) = params.r_nn {
         if !(r.is_finite() && r > 0.0) {
@@ -1218,10 +1265,7 @@ fn resolve_r_nn(
         }
         return Ok(r);
     }
-    if let Some(r) = nearest_neighbour_distance(positions, neighbours) {
-        return Ok(r);
-    }
-    Ok(1.0)
+    Ok(nearest_neighbour(positions, neighbours, lattice).unwrap_or(1.0))
 }
 
 fn atom_count(positions: ArrayView1<f64>) -> Result<usize> {
@@ -1247,13 +1291,14 @@ fn position_span(positions: ArrayView1<f64>) -> [f64; 3] {
     [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]
 }
 
-fn cartesian_distance(positions: ArrayView1<f64>, i: usize, j: usize) -> f64 {
-    let mut s = crate::vecops::Acc::new();
-    for a in 0..3 {
-        let d = positions[3 * i + a] - positions[3 * j + a];
-        s.add_prod(d, d);
+/// Distance of two atoms, the second one at its nearest image in `lattice`.
+fn distance(positions: ArrayView1<f64>, lattice: &Lattice, i: usize, j: usize) -> f64 {
+    let at = |atom: usize| [0, 1, 2].map(|axis| positions[3 * atom + axis]);
+    let mut square = crate::vecops::Acc::new();
+    for d in lattice.nearest(at(i), at(j)) {
+        square.add_prod(d, d);
     }
-    s.value().sqrt()
+    square.value().sqrt()
 }
 
 /// Whether the arrays of the list belong together.
@@ -1271,18 +1316,60 @@ fn check_lists(neighbours: &Neighbours) -> Result<()> {
     Ok(())
 }
 
-/// The bonds between two atoms in ascending order, every pair once, and the
+/// One entry of a neighbour list with `i < j`.
+#[derive(Clone, Copy)]
+struct Entry {
+    i: usize,
+    j: usize,
+    r: f64,
+    /// The list names the two atoms in the other order.
+    backward: bool,
+}
+
+impl Entry {
+    fn pair(&self) -> (usize, usize) {
+        (self.i, self.j)
+    }
+}
+
+/// Keeps one entry for every image of a pair. A list may give an image in both
+/// directions, with distances that differ in their last digits. The entries
+/// ascend by their pair and their distance.
+fn merge_directions(listed: &mut Vec<Entry>) {
+    // `listed[open..kept]` waits for the other direction.
+    let (mut kept, mut open) = (0, 0);
+    for next in 0..listed.len() {
+        let entry = listed[next];
+        let same_image = |other: &Entry| {
+            other.pair() == entry.pair() && entry.r - other.r <= SAME_IMAGE * entry.r
+        };
+        while open < kept && !same_image(&listed[open]) {
+            open += 1;
+        }
+        if open < kept && listed[open].backward != entry.backward {
+            open += 1;
+        } else {
+            listed[kept] = entry;
+            kept += 1;
+        }
+    }
+    listed.truncate(kept);
+}
+
+/// The bonds between two atoms by pair and length, one for every image, and the
 /// bonds to atoms outside of the vector. A bond that reaches `r_cut`, or whose
 /// length is not positive and finite, is left out.
 fn bonds(
     natoms: usize,
     positions: ArrayView1<f64>,
     neighbours: &Neighbours,
+    lattice: &Lattice,
     r_cut: Option<f64>,
     crew: Crew,
 ) -> Result<(Vec<BondRow>, Vec<AnchorRow>)> {
     check_lists(neighbours)?;
-    // `(i, j, k)` with `i < j` for the entry `k` of the list.
+    let near = |r: f64| r.is_finite() && r > 0.0 && !r_cut.is_some_and(|cut| r >= cut);
+    let measured = !neighbours.r.is_empty();
     let mut listed = Vec::with_capacity(neighbours.i.len());
     for (k, (&i, &j)) in neighbours.i.iter().zip(&neighbours.j).enumerate() {
         if i.max(j) >= natoms {
@@ -1290,25 +1377,38 @@ fn bonds(
                 what: "neighbour index is out of range",
             });
         }
-        if i != j {
-            listed.push((i.min(j), i.max(j), k));
+        let r = neighbours.r.get(k).copied();
+        // An atom and its own image move together and have no bond.
+        if i != j && r.is_none_or(near) {
+            listed.push(Entry {
+                i: i.min(j),
+                j: i.max(j),
+                r: r.unwrap_or(0.0),
+                backward: i > j,
+            });
         }
     }
-    if !listed.is_sorted_by(|a, b| (a.0, a.1) < (b.0, b.1)) {
-        // The first entry of a pair counts.
-        listed.sort_unstable();
-        listed.dedup_by_key(|(i, j, _)| (*i, *j));
-    }
-    let mut lengths = vec![0.0; listed.len()];
-    crew.pieces(&mut lengths, PAIR_PIECE, |first, lengths| {
-        for (r, (i, j, k)) in lengths.iter_mut().zip(&listed[first..]) {
-            let given = neighbours.r.get(*k).copied();
-            *r = given.unwrap_or_else(|| cartesian_distance(positions, *i, *j));
+    if !listed.is_sorted_by(|a, b| a.pair() < b.pair()) {
+        listed.sort_unstable_by(|a, b| {
+            let by_length = a.r.total_cmp(&b.r).then(a.backward.cmp(&b.backward));
+            a.pair().cmp(&b.pair()).then(by_length)
+        });
+        if measured {
+            merge_directions(&mut listed);
+        } else {
+            listed.dedup_by_key(|entry| entry.pair());
         }
-    });
-    let near = |r: f64| r.is_finite() && r > 0.0 && !r_cut.is_some_and(|cut| r >= cut);
-    let measured = listed.into_iter().zip(lengths).filter(|(_, r)| near(*r));
-    let pairs = measured.map(|((i, j, _), r)| (i, j, r)).collect();
+    }
+    if !measured {
+        crew.pieces(&mut listed, PAIR_PIECE, |_, listed| {
+            for entry in listed {
+                entry.r = distance(positions, lattice, entry.i, entry.j);
+            }
+        });
+        listed.retain(|entry| near(entry.r));
+    }
+    let pairs = listed.iter().map(|entry| (entry.i, entry.j, entry.r));
+    let pairs = pairs.collect();
     let mut anchors = Vec::new();
     for &(atom, r) in &neighbours.anchor {
         if atom >= natoms {
@@ -1328,6 +1428,7 @@ fn assemble_graph(
     positions: ArrayView1<f64>,
     neighbours: &Neighbours,
     params: &ExpParams,
+    lattice: &Lattice,
     mu: f64,
     r_nn: f64,
     crew: Crew,
@@ -1347,10 +1448,28 @@ fn assemble_graph(
             what: "atom count exceeds u32 index range",
         });
     }
-    let (pairs, anchors) = bonds(natoms, positions, neighbours, params.r_cut, crew)?;
+    let r_cut = params.r_cut;
+    let (mut pairs, mut anchors) = bonds(natoms, positions, neighbours, lattice, r_cut, crew)?;
+    // The weight of a bond takes the place of its length.
+    let weight = |r: f64| weight(mu, params.a, r, r_nn);
+    crew.pieces(&mut pairs, PAIR_PIECE, |_, pairs| {
+        for (_, _, r) in pairs {
+            *r = weight(*r);
+        }
+    });
+    for (_, r) in &mut anchors {
+        *r = weight(*r);
+    }
+    // The images of a pair add up to one entry of the matrix.
+    pairs.dedup_by(|image, bond| {
+        let same = (image.0, image.1) == (bond.0, bond.1);
+        if same {
+            bond.2 += image.2;
+        }
+        same
+    });
     let shift = mu * params.c_stab;
-    let weight = |r| weight(mu, params.a, r, r_nn);
-    let graph = ScalarCsr::assemble(natoms, &pairs, &anchors, shift, weight, params.pc, crew);
+    let graph = ScalarCsr::assemble(natoms, &pairs, &anchors, shift, params.pc, crew);
     Ok(graph)
 }
 
@@ -1492,6 +1611,171 @@ mod tests {
             (form - 1.1).abs() < 1e-12,
             "double-counted bond, form {form}"
         );
+    }
+
+    fn list(entries: &[(usize, usize, f64)]) -> Neighbours {
+        Neighbours {
+            i: entries.iter().map(|entry| entry.0).collect(),
+            j: entries.iter().map(|entry| entry.1).collect(),
+            r: entries.iter().map(|entry| entry.2).collect(),
+            anchor: vec![],
+        }
+    }
+
+    #[test]
+    fn every_image_of_a_pair_is_a_bond() {
+        let pos = array![0.0, 0.0, 0.0, 1.4, 0.0, 0.0];
+        let coupling = |entries: &[(usize, usize, f64)]| {
+            let exp = Exp::assemble(pos.view(), &list(entries), &ExpParams::default(), 1.0, 1.4);
+            let dense = exp.unwrap().to_dense();
+            assert_eq!(dense[(0, 0)], dense[(3, 3)]);
+            assert!((dense[(0, 0)] + dense[(0, 3)] - 0.1).abs() < 1e-14);
+            -dense[(0, 3)]
+        };
+        let bond = |r: f64| weight(1.0, 3.0, r, 1.4);
+        let (near, far) = (1.4, 1.6);
+        let two = bond(near) + bond(far);
+        assert_eq!(coupling(&[(0, 1, near), (0, 1, far)]), two);
+        // The other direction differs by its rounding, here in single precision.
+        let single = f64::from(1.6_f32);
+        assert!(single > far);
+        let both = [(0, 1, single), (1, 0, near), (1, 0, far), (0, 1, near)];
+        assert_eq!(coupling(&both), two);
+        // Two images at one distance.
+        let two = 2.0 * bond(near);
+        assert_eq!(coupling(&[(1, 0, near), (1, 0, near)]), two);
+        let above = near.next_up();
+        let both = [(1, 0, above), (0, 1, near), (1, 0, above), (0, 1, near)];
+        assert_eq!(coupling(&both), two);
+    }
+
+    #[test]
+    fn a_small_cell_has_a_bond_to_every_image() {
+        // The cubic cell of a face-centred crystal. An atom has four nearest
+        // neighbours on each of the three other sites.
+        let half = 1.8;
+        let sites = [
+            [0.0; 3],
+            [0.0, half, half],
+            [half, 0.0, half],
+            [half, half, 0.0],
+        ];
+        let lattice = Lattice::orthorhombic(Some([2.0 * half; 3])).unwrap();
+        let pairs = geom::pairs_in_range(&sites, 3.0, &lattice).unwrap();
+        assert_eq!(pairs.len(), 24);
+        let once: Vec<_> = pairs.iter().map(|pair| (pair.i, pair.j, pair.r)).collect();
+        let back = once.iter().map(|&(i, j, r)| (j, i, r.next_up()));
+        let twice: Vec<_> = once.iter().copied().chain(back).collect();
+        let pos = Array1::from_vec(sites.concat());
+        for neigh in [list(&once), list(&twice)] {
+            let r_nn = nearest_neighbour_distance(pos.view(), &neigh).unwrap();
+            let exp = Exp::assemble(pos.view(), &neigh, &ExpParams::default(), 1.0, r_nn);
+            for ((row, col), v) in exp.unwrap().to_dense().indexed_iter() {
+                let want = match (row % 3 == col % 3, row / 3 == col / 3) {
+                    (false, _) => 0.0,
+                    (true, false) => -4.0,
+                    (true, true) => 12.1,
+                };
+                assert!((v - want).abs() < 1e-12, "{row} {col}: {v}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_atom_and_its_own_image_have_a_distance_and_no_bond() {
+        let pos = array![0.0, 0.0, 0.0];
+        let neigh = list(&[(0, 0, 2.5), (0, 0, 2.9)]);
+        assert_eq!(nearest_neighbour_distance(pos.view(), &neigh), Some(2.5));
+        let exp = Exp::assemble(pos.view(), &neigh, &ExpParams::default(), 1.0, 2.5);
+        assert_eq!(exp.unwrap().to_dense(), Array2::eye(3) * 0.1);
+        let unmeasured = Neighbours { r: vec![], ..neigh };
+        let nearest = nearest_neighbour_distance(pos.view(), &unmeasured);
+        assert_eq!(nearest, None);
+    }
+
+    #[test]
+    fn a_list_without_distances_takes_the_nearest_images() {
+        let cell = [[6.0, 0.0, 0.0], [1.9, 5.4, 0.0], [-1.3, 0.9, 5.1]];
+        let point = |share: [f64; 3]| -> [f64; 3] {
+            std::array::from_fn(|k| (0..3).map(|axis| share[axis] * cell[axis][k]).sum())
+        };
+        // Atoms near the sites of a grid of 3 by 2 by 2.
+        let atom = |a: usize| {
+            let site = [a % 3, a / 3 % 2, a / 6];
+            let wave = |axis: usize| 0.3 * crate::portable::sin((21 * a + 7 * axis) as f64);
+            let across = [3.0, 2.0, 2.0];
+            point(std::array::from_fn(|axis| {
+                (site[axis] as f64 + wave(axis)) / across[axis]
+            }))
+        };
+        let atoms: Vec<[f64; 3]> = (0..12).map(atom).collect();
+        let shifts: Vec<[f64; 3]> = (0..125)
+            .map(|n| point([n % 5, n / 5 % 5, n / 25].map(|n| f64::from(n) - 2.0)))
+            .collect();
+        let mut entries = Vec::new();
+        for i in 0..12 {
+            for j in i + 1..12 {
+                let straight = geom::sub3(atoms[j], atoms[i]);
+                let images = shifts.iter().map(|s| geom::reference::add3(straight, *s));
+                let lengths = images.map(geom::norm);
+                entries.push((i, j, lengths.fold(f64::INFINITY, f64::min)));
+            }
+        }
+        let measured = list(&entries);
+        let listed = Neighbours {
+            r: vec![],
+            ..measured.clone()
+        };
+        let pos = Array1::from_vec(atoms.concat());
+        // Whole lattice vectors leave the crystal as it is.
+        let mut moved = pos.clone();
+        for a in 0..12 {
+            let shift = point([a % 3, a % 4, a % 5].map(|n| n as f64 - 2.0));
+            for k in 0..3 {
+                moved[3 * a + k] += shift[k];
+            }
+        }
+
+        let straight = ExpParams::default().with_r_cut(4.0);
+        let nearest = straight.clone().with_cell(cell);
+        let r_nn = nearest_neighbour_distance(pos.view(), &measured).unwrap();
+        let dense = |x: &Array1<f64>, neigh: &Neighbours, params: &ExpParams| {
+            let exp = Exp::assemble(x.view(), neigh, params, 1.7, r_nn);
+            exp.unwrap().to_dense()
+        };
+        let want = dense(&pos, &measured, &straight);
+        let close = |got: Array2<f64>| (got - &want).iter().all(|d| d.abs() < 1e-11);
+        assert!(close(dense(&pos, &listed, &nearest)));
+        assert!(close(dense(&moved, &listed, &nearest)));
+        assert!(!close(dense(&pos, &listed, &straight)));
+
+        let mut state = ExpState::new(pos.view(), &listed, &nearest.with_mu(1.7)).unwrap();
+        let held = |state: &ExpState| state.held.metric().expect("metric").to_dense();
+        assert!(close(held(&state)));
+        let force = Array1::zeros(pos.len());
+        let renewed = state.refresh(moved.view(), &force, |_| force.clone());
+        assert!(renewed.unwrap());
+        assert!(close(held(&state)));
+
+        let rows = [[6.0, 0.0, 0.0], [0.0, 5.4, 0.0], [0.0, 0.0, 5.1]];
+        let edges = straight.clone().with_lengths([6.0, 5.4, 5.1]);
+        let box_of = |params: &ExpParams| dense(&pos, &listed, params);
+        assert_eq!(box_of(&edges), box_of(&straight.with_cell(rows)));
+    }
+
+    #[test]
+    fn the_lattice_vectors_and_the_box_lengths_exclude_each_other() {
+        let (pos, neigh) = two_atoms();
+        let rows = [[4.0, 0.0, 0.0], [0.0, 4.0, 0.0], [0.0, 0.0, 4.0]];
+        let flat = [[4.0, 0.0, 0.0], [8.0, 0.0, 0.0], [0.0, 0.0, 4.0]];
+        let twice = ExpParams::default().with_lengths([4.0; 3]).with_cell(rows);
+        for params in [twice, ExpParams::default().with_cell(flat)] {
+            let grad = |x: ArrayView1<f64>| x.to_owned();
+            assert!(Exp::assemble(pos.view(), &neigh, &params, 1.0, 1.5).is_err());
+            assert!(Exp::assemble_batch(&[(pos.view(), &neigh)], &params, 1.0, 1.5).is_err());
+            assert!(estimate_mu(pos.view(), &neigh, &params, grad).is_err());
+            assert!(ExpState::new(pos.view(), &neigh, &params).is_err());
+        }
     }
 
     #[test]

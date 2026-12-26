@@ -73,7 +73,9 @@ auto p = rgmin::Precon::lindh(numbers).cell(a, b, c);
 solver.set_precon(p);
 #+end_src
 
-The neighbour list for Exp is the caller's. Lindh and the bonded
+The neighbour list for Exp is the caller's. An entry with a distance is
+one image of a pair. A list without distances is measured at every
+assembly, each pair to its nearest image. Lindh and the bonded
 metric find their own pairs. The bench's ~-ff~ arm
 uses unit bond curvatures and an angle curvature of 0.1. That is a
 bonded geometric metric rather than the parameterised field of Makri, Ortner,
@@ -81,11 +83,19 @@ and Kermode 2019.
 
 ** Periodic cells and frozen atoms
 
-~LindhParams::with_cell~ and ~FfParams::with_cell~ take three lattice
-vectors in rows, in Å, at any angle. A row of zeros leaves its axis open: a
-slab has two vectors, a chain one. ~with_lengths~ is the short form for
-an orthorhombic box. ~bonded_terms_in_cell~ finds the bonds and angles
-of the bonded metric in the same cell.
+~ExpParams::with_cell~, ~LindhParams::with_cell~ and
+~FfParams::with_cell~ take three lattice vectors in rows, in Å, at any
+angle. A row of zeros leaves its axis open: a slab has two vectors, a
+chain one. ~with_lengths~ is the short form for an orthorhombic box.
+~bonded_terms_in_cell~ finds the bonds and angles of the bonded metric
+in the same cell.
+
+In a cell so small that a pair of atoms has several images below the
+cutoff, the list for Exp needs the distances of all of them. A full list
+such as the one of ASE's ~neighbor_list~ has them. A list that names every
+bond once has to name the two atoms of a pair in the same order for all
+of its images, because the order tells the two directions of a bond
+apart.
 
 In C the vectors stand beside the record:
 

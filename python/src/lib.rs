@@ -423,9 +423,10 @@ impl Session {
     /// Install the exponential geometry metric from a caller neighbour list.
     ///
     /// `positions` has the session dimension, three coordinates per atom.
-    /// `i`, `j` and `r` are the same length. `lengths` is the orthorhombic
-    /// cell `(Lx, Ly, Lz)` for the sine probe, or omitted when the probe
-    /// should use the span of `positions`.
+    /// `i`, `j` and `r` are the same length. An entry is one image of a pair
+    /// with its distance, listed in one direction or in both. `lengths` is the
+    /// orthorhombic cell `(Lx, Ly, Lz)` for the sine probe, or omitted when
+    /// the probe should use the span of `positions`.
     #[pyo3(signature = (positions, i, j, r, lengths=None))]
     fn set_exp(
         &mut self,

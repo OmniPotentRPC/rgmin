@@ -16,12 +16,9 @@ use super::solve::{Spd, VECTOR_PIECE};
 /// Atoms in one diagonal block of the incomplete factorization.
 const IC_BLOCK_ATOMS: usize = 1024;
 
-/// Pairs whose distances or weights are worth another thread.
-pub(super) const PAIR_PIECE: usize = 2_048;
-
-/// `(i, j, r)` with `i < j`.
+/// `(i, j, weight)` with `i < j`.
 pub(super) type BondRow = (usize, usize, f64);
-/// `(atom, r)` for a bond to an atom outside of the matrix.
+/// `(atom, weight)` for a bond to an atom outside of the matrix.
 pub(super) type AnchorRow = (usize, f64);
 
 /// `A` in compressed rows.
@@ -37,36 +34,29 @@ pub(super) struct ScalarCsr {
 }
 
 impl ScalarCsr {
-    /// The matrix with `shift` on the diagonal, where every bond adds its
-    /// `weight` to the diagonal of its atoms and takes it off between them. The
-    /// `pairs` ascend. An anchor adds to the diagonal alone.
+    /// The matrix with `shift` on the diagonal, where every bond adds its weight
+    /// to the diagonal of its atoms and takes it off between them. The `pairs`
+    /// ascend, each of them once. An anchor adds to the diagonal alone.
     pub(super) fn assemble(
         atoms: usize,
         pairs: &[BondRow],
         anchors: &[AnchorRow],
         shift: f64,
-        weight: impl Fn(f64) -> f64 + Sync,
         pc: ExpPcKind,
         crew: Crew,
     ) -> Self {
-        let mut weights = vec![0.0; pairs.len()];
-        crew.pieces(&mut weights, PAIR_PIECE, |first, weights| {
-            for (w, (_, _, r)) in weights.iter_mut().zip(&pairs[first..]) {
-                *w = weight(*r);
-            }
-        });
         let mut diag = vec![shift; atoms];
         let mut row_ptr = vec![0usize; atoms + 1];
         let mut below = vec![0usize; atoms];
-        for (&(i, j, _), w) in pairs.iter().zip(&weights) {
+        for &(i, j, w) in pairs {
             diag[i] += w;
             diag[j] += w;
             row_ptr[i + 1] += 1;
             row_ptr[j + 1] += 1;
             below[j] += 1;
         }
-        for &(atom, r) in anchors {
-            diag[atom] += weight(r);
+        for &(atom, w) in anchors {
+            diag[atom] += w;
         }
         for i in 0..atoms {
             row_ptr[i + 1] += row_ptr[i] + 1;
@@ -82,7 +72,7 @@ impl ScalarCsr {
         }
         let mut lower = row_ptr[..atoms].to_vec();
         let mut upper: Vec<usize> = diagonal.iter().map(|at| at + 1).collect();
-        for (&(i, j, _), w) in pairs.iter().zip(&weights) {
+        for &(i, j, w) in pairs {
             for (next, col) in [(&mut upper[i], j), (&mut lower[j], i)] {
                 col_idx[*next] = col as u32;
                 val[*next] = -w;
@@ -282,13 +272,13 @@ mod tests {
 
     /// A ring of `atoms` with bonds to the next four atoms and one anchor.
     fn ring(atoms: usize, pc: ExpPcKind) -> ScalarCsr {
+        let weight = |r: f64| crate::portable::exp(-r);
         let mut pairs: Vec<BondRow> = (0..atoms)
             .flat_map(|i| (1..5).map(move |d| (i, (i + d) % atoms, 1.0 + 0.3 * d as f64)))
-            .map(|(i, j, r)| (i.min(j), i.max(j), r))
+            .map(|(i, j, r)| (i.min(j), i.max(j), weight(r)))
             .collect();
         pairs.sort_by_key(|(i, j, _)| (*i, *j));
-        let weight = |r: f64| crate::portable::exp(-r);
-        ScalarCsr::assemble(atoms, &pairs, &[(2, 1.1)], 0.05, weight, pc, Crew::ALONE)
+        ScalarCsr::assemble(atoms, &pairs, &[(2, weight(1.1))], 0.05, pc, Crew::ALONE)
     }
 
     #[test]

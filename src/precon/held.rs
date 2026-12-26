@@ -320,10 +320,7 @@ impl Held {
         self.refresh(
             positions,
             here,
-            |unit, r_nn| {
-                let lengths = Some(lattice.extents());
-                probe_ratio(unit, positions, r_nn, lengths, Some(here), grad)
-            },
+            |unit, r_nn| probe_ratio(unit, positions, r_nn, lattice, Some(here), grad),
             || build().map(|(blocks, r_nn)| (Metric::of_blocks(blocks, settings), r_nn)),
         )
     }

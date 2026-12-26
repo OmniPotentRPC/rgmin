@@ -747,6 +747,9 @@ public:
         raw_.dihedrals = on ? 1 : 0;
         return *this;
     }
+    /// Neighbour list of the exponential metric. An entry is one image of a
+    /// pair with its distance in \c r. An empty \c r measures every pair to its
+    /// nearest image in the cell.
     Precon& neighbours(std::vector<std::size_t> i, std::vector<std::size_t> j,
                        std::vector<double> r) {
         nbr_i_ = std::move(i);
@@ -833,8 +836,8 @@ public:
     void set_maxmove(double m) { rgmin_solver_set_maxmove(ptr_, m); }
     void set_qn_step(rgmin_qn_step_t step) { rgmin_solver_set_qn_step(ptr_, step); }
     /// Install the Packwood exponential preconditioner.
-    /// A null distance pointer means Cartesian pairs. mu NaN estimates
-    /// the energy scale on the next step.
+    /// A null distance pointer measures every pair to its nearest image in
+    /// the cell of params. mu NaN estimates the energy scale on the next step.
     rgmin_status_t set_exp(rgmin_exp_t const* params, std::uint32_t const* pair_i,
                            std::uint32_t const* pair_j, double const* distance,
                            std::size_t npair, std::uint32_t const* anchor_i,

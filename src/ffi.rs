@@ -2754,7 +2754,10 @@ pub unsafe extern "C" fn rgmin_solver_set_qn_step(
 ///
 /// `mu` and `r_nn` are NaN when the session should compute them.
 /// `a` and `c_stab` are NaN for the paper defaults (3 and 0.1).
-/// `length_*` are 0 to use the span of the positions.
+/// `length_*` are the edges of an orthorhombic cell, and a nonpositive one
+/// leaves its axis open. The cell gives a pair without a distance its nearest
+/// image, and it is the period of the probe for the energy scale. Along an open
+/// axis the probe takes the span of the positions.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct rgmin_exp_t {
@@ -2768,11 +2771,11 @@ pub struct rgmin_exp_t {
     pub r_nn: f64,
     /// Cutoff. Nonpositive keeps every supplied pair.
     pub r_cut: f64,
-    /// Lattice length along x. Nonpositive selects the position span.
+    /// Edge of the cell along x. Nonpositive leaves the axis open.
     pub length_x: f64,
-    /// Lattice length along y.
+    /// Edge of the cell along y.
     pub length_y: f64,
-    /// Lattice length along z.
+    /// Edge of the cell along z.
     pub length_z: f64,
     /// Nonzero reestimates μ whenever the matrix is rebuilt.
     pub recalc_mu: i32,
@@ -2781,11 +2784,12 @@ pub struct rgmin_exp_t {
 /// Install the exponential preconditioner on a session.
 ///
 /// `pair_i` and `pair_j` have length `npair` and index atoms in the
-/// session vector (`dim = 3 N`, C order). `distance` is null to take
-/// Cartesian distances from the point on each step, or length
-/// `npair` to keep those distances. `anchor_i` and `anchor_r` are bonds
-/// to atoms with no coordinate in the vector; both are null when
-/// `nanchor` is 0.
+/// session vector (`dim = 3 N`, C order). With a null `distance` every pair is
+/// measured at the point of a step, to its nearest image in the cell of
+/// `params`. Otherwise `distance` has length `npair` and its values stay. Every
+/// entry is then one image, so a pair that reaches several images in a small
+/// cell has an entry for each of them. `anchor_i` and `anchor_r` are bonds to
+/// atoms with no coordinate in the vector; both are null when `nanchor` is 0.
 ///
 /// # Safety
 ///
@@ -7572,7 +7576,9 @@ pub struct rgmin_precon_t {
     pub nbr_i: *const usize,
     /// Exp neighbour index, length `npairs`.
     pub nbr_j: *const usize,
-    /// Exp pair distance. Null takes Cartesian distances on the next step.
+    /// Distance of each entry, which is then one image of a pair. Null
+    /// measures every pair at the point of a step, to its nearest image in
+    /// the cell.
     pub nbr_r: *const f64,
     /// Exp pairs.
     pub npairs: usize,
@@ -8070,7 +8076,7 @@ unsafe fn caller_metric(
                 .zip(at)
                 .map(|(i, r)| Ok((atom(*i, "anchor index is out of range")?, *r)))
                 .collect::<Result<_, String>>()?;
-            let params = exp_params_from_precon(p, lattice).map_err(|e| e.to_string())?;
+            let params = exp_params_from_precon(p, lattice);
             Ok(CallerMetric::Exp(Neighbours { i, j, r, anchor }, params))
         }
         RGMIN_PRECON_LINDH => {
@@ -8123,10 +8129,7 @@ unsafe fn caller_metric(
     }
 }
 
-fn exp_params_from_precon(
-    p: &rgmin_precon_t,
-    lattice: Option<[[f64; 3]; 3]>,
-) -> crate::Result<ExpParams> {
+fn exp_params_from_precon(p: &rgmin_precon_t, lattice: Option<[[f64; 3]; 3]>) -> ExpParams {
     let mut params = ExpParams::default();
     if let Some(a) = optional_positive(p.exp_a) {
         params.a = a;
@@ -8136,13 +8139,9 @@ fn exp_params_from_precon(
     }
     params.mu = optional_positive(p.mu);
     params.r_cut = optional_positive(p.r_cut);
-    // The caller has measured the distances, so the cell is only the period
-    // of the probe for the energy scale.
-    params.lengths = match lattice {
-        None => cell_of(p.cell),
-        Some(_) => Some(crate::precon::geom::Lattice::of(lattice, cell_of(p.cell))?.extents()),
-    };
-    Ok(params)
+    params.lengths = cell_of(p.cell);
+    params.cell = lattice;
+    params
 }
 
 fn lindh_params_from_precon(
@@ -8270,9 +8269,9 @@ pub unsafe extern "C" fn rgmin_solver_set_precon(
 /// `params->cell`.
 ///
 /// The Lindh metric takes every image of an atom that is close enough. The
-/// bonded metric takes the nearest image of the atoms of a term. The
-/// exponential metric has its distances from the caller, and the cell is the
-/// period of the probe that estimates its energy scale.
+/// bonded metric takes the nearest image of the atoms of a term, and the
+/// exponential metric does so for a list without distances. The cell is also
+/// the period of the probe that estimates the energy scale.
 ///
 /// # Safety
 /// `solver` and `params` are those of [`rgmin_solver_set_precon`].
@@ -10534,6 +10533,7 @@ mod default_tests {
         Option<u64>,
         bool,
         Cell,
+        Rows,
         bool,
         u64,
         bool,
@@ -10624,6 +10624,7 @@ mod default_tests {
             r_cut,
             recalc_mu,
             lengths,
+            cell: vectors,
             floor_mu,
             rtol,
             warm_start,
@@ -10638,6 +10639,7 @@ mod default_tests {
             opt(r_cut),
             recalc_mu,
             cell(lengths),
+            rows(vectors),
             floor_mu,
             rtol.to_bits(),
             warm_start,
@@ -11029,7 +11031,7 @@ mod default_tests {
             }
         };
         assert_eq!(
-            exp_bits(exp_params_from_precon(&init(RGMIN_PRECON_EXP), None).unwrap()),
+            exp_bits(exp_params_from_precon(&init(RGMIN_PRECON_EXP), None)),
             exp_bits(ExpParams::default())
         );
         assert_eq!(
@@ -11051,12 +11053,12 @@ mod default_tests {
         assert_eq!(unsafe { caller_lattice(std::ptr::null()) }, None);
         assert_eq!(lindh_params_from_precon(&p, given).cell, Some(vectors));
         assert_eq!(ff_params_from_precon(&p, given).cell, Some(vectors));
-        let exp = exp_params_from_precon(&p, given).unwrap();
-        assert_eq!(exp.lengths, Some([5.0, 5.0, 0.0]));
+        assert_eq!(exp_params_from_precon(&p, given).cell, Some(vectors));
         p.cell = [4.0, 5.0, 0.0];
-        assert!(exp_params_from_precon(&p, given).is_err());
-        let exp = exp_params_from_precon(&p, None).unwrap();
-        assert_eq!(exp.lengths, Some([4.0, 5.0, 0.0]));
+        let exp = exp_params_from_precon(&p, None);
+        assert_eq!((exp.lengths, exp.cell), (Some([4.0, 5.0, 0.0]), None));
+        let both = exp_params_from_precon(&p, given);
+        assert!(ExpState::deferred(Neighbours::default(), both).is_err());
     }
 }
 

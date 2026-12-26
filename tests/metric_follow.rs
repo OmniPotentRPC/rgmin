@@ -6,8 +6,9 @@
 use ndarray::{Array1, ArrayView1, s};
 use rgmin::manifold::ProductFactor;
 use rgmin::{
-    Conjugacy, Control, DistanceConstraints, Error, FfParams, FfTerms, FireKind, LbfgsStep, Lindh,
-    LindhParams, LindhSpec, ManifoldKind, Method, Oracle, Solver, bonded_terms,
+    Conjugacy, Control, DistanceConstraints, Error, ExpParams, FfParams, FfTerms, FireKind,
+    LbfgsStep, Lindh, LindhParams, LindhSpec, ManifoldKind, Method, Neighbours, Oracle, Solver,
+    bonded_terms,
 };
 
 /// Edge of the cubic cell in Å. The images of the cluster are far away.
@@ -213,13 +214,32 @@ fn a_forgotten_evaluation_changes_no_step() {
 #[test]
 fn a_wrapped_atom_changes_neither_the_walk_nor_the_scale() {
     let start = cluster(4);
-    let walk = |wrap: bool| {
-        let objective = Oracle::unbounded(COORDINATES, water(1.0));
-        let mut solver = lbfgs(1.0);
+    let lindh = |solver: &mut Solver| {
         let params = LindhParams::default()
             .with_lengths([CELL; 3])
             .with_rtol(1e-12);
-        install_lindh(&mut solver, &start, &params);
+        install_lindh(solver, &start, &params);
+    };
+    // The list has no distances, so every assembly measures its pairs.
+    let exponential = |solver: &mut Solver| {
+        let mut pairs = Neighbours::default();
+        for i in 0..COORDINATES / 3 {
+            for j in i + 1..COORDINATES / 3 {
+                pairs.i.push(i);
+                pairs.j.push(j);
+            }
+        }
+        let params = ExpParams::default()
+            .with_r_cut(4.0)
+            .with_lengths([CELL; 3])
+            .with_rtol(1e-12);
+        let installed = solver.set_exp(start.view(), &pairs, &params);
+        installed.expect("metric");
+    };
+    let walk = |wrap: bool, install: &dyn Fn(&mut Solver)| {
+        let objective = Oracle::unbounded(COORDINATES, water(1.0));
+        let mut solver = lbfgs(1.0);
+        install(&mut solver);
         let mut x = start.clone();
         let mut scales = Vec::new();
         for taken in 0..25 {
@@ -235,9 +255,14 @@ fn a_wrapped_atom_changes_neither_the_walk_nor_the_scale() {
         x.mapv_inplace(|v| v - CELL * (v / CELL).round());
         (x, Array1::from(scales))
     };
-    let ((x, scales), (wrapped, other)) = (walk(false), walk(true));
-    assert!(largest(&(&wrapped - &x)) < 1e-7);
-    assert!(largest(&((&other - &scales) / &scales)) < 1e-7);
+    let metrics: [(&str, &dyn Fn(&mut Solver)); 2] = [("Lindh", &lindh), ("Exp", &exponential)];
+    for (name, install) in metrics {
+        let ((x, scales), (wrapped, other)) = (walk(false, install), walk(true, install));
+        let moved = largest(&(&wrapped - &x));
+        assert!(moved < 1e-7, "{name}: {moved}");
+        let rescaled = largest(&((&other - &scales) / &scales));
+        assert!(rescaled < 1e-7, "{name}: {rescaled}");
+    }
 }
 
 fn fill_water(x: ArrayView1<f64>, gradient: &mut Array1<f64>) -> f64 {

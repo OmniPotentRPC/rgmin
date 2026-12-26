@@ -25,6 +25,10 @@ const SEARCH_MARGIN: f64 = 1.0 + 1.0e-9;
 const COINCIDENT: f64 = 1.0e-8;
 /// Sine of the angle between two legs below which their plane is undefined.
 const COLLINEAR: f64 = 1.0e-8;
+/// Share of the squared width of a cell below which the square of a vector
+/// needs no search for a nearer image. Half of the width is the limit, a
+/// quarter of its square, and the rest leaves the ties to the search.
+const CLEARLY_NEAR: f64 = 0.24;
 /// Sine of 10 degrees.
 const SIN_10: f64 = 0.173_648_177_666_930_35;
 /// Sine of 20 degrees.
@@ -95,6 +99,10 @@ pub(crate) struct Lattice {
     cell: Cell,
     periodic: [bool; 3],
     nearest: PartialCell,
+    /// A vector with a smaller square has no nearer image, because every
+    /// lattice vector is more than twice as long. Infinite without a periodic
+    /// axis.
+    clear: f64,
 }
 
 impl Lattice {
@@ -104,10 +112,14 @@ impl Lattice {
         let cell = cell_for_pbc(rows, [0.0; 3], periodic).map_err(refused)?;
         let nearest = PartialCell::from_ase(cell.h(), periodic)
             .map_err(|_| refused(linkcell::Error::BadBox))?;
+        let widths = cell.widths().into_iter().zip(periodic);
+        let width = widths.filter(|(_, periodic)| *periodic);
+        let width = width.fold(f64::INFINITY, |least, (w, _)| least.min(w));
         Ok(Self {
             cell,
             periodic,
             nearest,
+            clear: CLEARLY_NEAR * width * width,
         })
     }
 
@@ -152,7 +164,7 @@ impl Lattice {
     /// Vector from `a` to the nearest image of `b`.
     pub(crate) fn nearest(&self, a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
         let raw = sub3(b, a);
-        if self.periodic == [false; 3] {
+        if self.periodic == [false; 3] || dot(raw, raw) < self.clear {
             return raw;
         }
         let moved = sub3(self.nearest.displacement_euclidean(a, b), raw);
@@ -161,7 +173,9 @@ impl Lattice {
         for axis in 0..3 {
             if self.periodic[axis] {
                 let count = dot([dual[0][axis], dual[1][axis], dual[2][axis]], moved).round();
-                d = std::array::from_fn(|k| d[k] + count * h[axis][k]);
+                if count != 0.0 {
+                    d = std::array::from_fn(|k| d[k] + count * h[axis][k]);
+                }
             }
         }
         d

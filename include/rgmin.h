@@ -649,12 +649,17 @@ typedef struct rgmin_exp_t {
     int32_t recalc_mu;
 } rgmin_exp_t;
 /** Rust \c ExpParams::default: a 3, c_stab 0.1, NaN mu, r_nn and r_cut
- *  (estimated, the paper's rule, no cutoff), lengths 0 (the position
- *  span) and recalc_mu 0. ABI minor 46. */
+ *  (estimated, the paper's rule, no cutoff), lengths 0 (no cell) and
+ *  recalc_mu 0. ABI minor 46. */
 rgmin_exp_t rgmin_exp_default(void);
 /** Install the Packwood exponential preconditioner.
- *  \a distance is null for Cartesian pairs. \a anchor_i is null when
- *  \a nanchor is 0. \c mu NaN estimates the energy scale on the next step. */
+ *  \c length_x, \c length_y and \c length_z are the edges of an
+ *  orthorhombic cell; a component <= 0 leaves that axis open. With a null
+ *  \a distance every pair is measured at the point of a step, to its
+ *  nearest image in that cell. Otherwise every entry is one image with its
+ *  distance, and a pair that reaches several images in a small cell has an
+ *  entry for each of them. \a anchor_i is null when \a nanchor is 0.
+ *  \c mu NaN estimates the energy scale on the next step. */
 rgmin_status_t rgmin_solver_set_exp(rgmin_solver_t *solver, const rgmin_exp_t *params,
                                     const uint32_t *pair_i, const uint32_t *pair_j,
                                     const double *distance, size_t npair,
@@ -717,10 +722,11 @@ typedef struct rgmin_angle_t {
  *  \c numbers and \c natoms are the free atoms (Lindh, AUTO).
  *  Ghost pointers are null when \c nghost is 0. Neighbour indices
  *  (\c nbr_i, \c nbr_j) and anchor indices (\c anchor_i) are
- *  \c size_t. Bond and angle indices are \c uint32_t. \c nbr_r null
- *  takes Cartesian distances on the next step. \c anchor_i bonds a
- *  free atom to a frozen atom at distance \c anchor_r. \c dihedrals
- *  nonzero adds the Lindh torsion term.
+ *  \c size_t. Bond and angle indices are \c uint32_t. \c nbr_r holds
+ *  the distance of each entry, which is then one image of a pair. Null
+ *  measures every pair at the point of a step, to its nearest image in
+ *  the cell. \c anchor_i bonds a free atom to a frozen atom at distance
+ *  \c anchor_r. \c dihedrals nonzero adds the Lindh torsion term.
  *
  *  Morse bonds and FF harmonic torsions are Rust-only
  *  (\c MorseTerm, \c DihedralTerm). They are not fields of this struct.
@@ -769,9 +775,9 @@ rgmin_status_t rgmin_solver_set_precon(rgmin_solver_t *s, const rgmin_precon_t *
  *  \c p->cell.
  *
  *  The Lindh metric takes every image of an atom that is close enough.
- *  The bonded metric takes the nearest image of the atoms of a term. The
- *  exponential metric has its distances from the caller, and the cell is
- *  the period of the probe that estimates its energy scale.
+ *  The bonded metric takes the nearest image of the atoms of a term, and
+ *  the exponential metric does so for a list without distances. The cell
+ *  is also the period of the probe that estimates the energy scale.
  *  ABI minor 84. */
 rgmin_status_t rgmin_solver_set_precon_lattice(rgmin_solver_t *s, const rgmin_precon_t *p,
                                                const double *lattice);

@@ -4917,16 +4917,7 @@ fn c_abi_model_hessian_refuses_what_has_no_matrix() {
     }
 }
 
-#[test]
-fn c_abi_a_session_takes_the_vectors_of_its_cell() {
-    use rgmin::ffi::{
-        RGMIN_PRECON_LINDH, rgmin_solver_precon_scale, rgmin_solver_set_precon,
-        rgmin_solver_set_precon_lattice,
-    };
-
-    let mut p = precon_blank(RGMIN_PRECON_LINDH);
-    p.numbers = WATER_Z.as_ptr();
-    p.natoms = 3;
+fn water_session() -> *mut rgmin::ffi::rgmin_solver_t {
     let ctrl = rgmin_control_t {
         maxiter: 1,
         gtol: 1e-12,
@@ -4940,37 +4931,110 @@ fn c_abi_a_session_takes_the_vectors_of_its_cell() {
         observer: None,
         observer_user: std::ptr::null_mut(),
     };
-    // The first step estimates the scale of the metric, so the scale tells
-    // the cells apart.
-    let scale = |install: &dyn Fn(*mut rgmin::ffi::rgmin_solver_t) -> rgmin_status_t| {
-        let session = unsafe { rgmin_solver_create(rgmin_method_t::RGMIN_LBFGS, &ctrl, 9) };
-        assert_eq!(install(session), rgmin_status_t::RGMIN_SUCCESS);
+    unsafe { rgmin_solver_create(rgmin_method_t::RGMIN_LBFGS, &ctrl, 9) }
+}
+
+/// Energy scale of the metric after a step from `x`. It is a quotient with the
+/// matrix, so it tells two matrices apart.
+fn scale_after_a_step(
+    mut x: [f64; 9],
+    install: &dyn Fn(*mut rgmin::ffi::rgmin_solver_t) -> rgmin_status_t,
+) -> f64 {
+    let session = water_session();
+    let st = install(session);
+    assert_eq!(st, rgmin_status_t::RGMIN_SUCCESS, "{}", last_error_text());
+    let mut out = rgmin_report_t {
+        value: 0.0,
+        steps: 0,
+        grad_norm: 0.0,
+        stop: rgmin_stop_t::RGMIN_STOP_TOLERANCE,
+        converged: 0,
+    };
+    let st = unsafe {
+        let xt = rgmin_tensor_borrow_cpu_f64(x.as_mut_ptr(), 9);
+        let st = rgmin_solver_step(
+            session,
+            Some(chain_eval),
+            Some(chain_grad),
+            std::ptr::null_mut(),
+            xt,
+            &mut out,
+        );
+        rgmin_tensor_free(xt);
+        st
+    };
+    assert_eq!(st, rgmin_status_t::RGMIN_SUCCESS);
+    let scale = unsafe { rgmin::ffi::rgmin_solver_precon_scale(session) };
+    unsafe { rgmin_solver_free(session) };
+    assert!(scale > 0.0 && scale.is_finite(), "{scale}");
+    scale
+}
+
+#[test]
+fn c_abi_the_exponential_metric_measures_the_nearest_images() {
+    use rgmin::ffi::{
+        RGMIN_PRECON_EXP, rgmin_exp_default, rgmin_precon_t, rgmin_solver_set_precon,
+        rgmin_solver_set_precon_lattice,
+    };
+
+    let (first, second) = ([0usize, 0, 1], [1usize, 2, 2]);
+    let mut p = precon_blank(RGMIN_PRECON_EXP);
+    p.nbr_i = first.as_ptr();
+    p.nbr_j = second.as_ptr();
+    p.npairs = 3;
+    let distances = [(0, 1), (0, 2), (1, 2)].map(|(i, j)| {
+        let square = |k| (WATER_X[3 * i + k] - WATER_X[3 * j + k]).powi(2);
+        (0..3).map(square).sum::<f64>().sqrt()
+    });
+    let mut measured = p;
+    measured.nbr_r = distances.as_ptr();
+    let alike = |a: f64, b: f64| (a - b).abs() < 1e-12 * b;
+    let null = std::ptr::null();
+    let square = [[3.0, 0.0, 0.0], [0.0, 3.1, 0.0], [0.0; 3]];
+    for rows in [SLAB, square] {
+        // The last atom is an image away from the two others.
         let mut x = WATER_X;
-        let mut out = rgmin_report_t {
-            value: 0.0,
-            steps: 0,
-            grad_norm: 0.0,
-            stop: rgmin_stop_t::RGMIN_STOP_TOLERANCE,
-            converged: 0,
+        for k in 0..3 {
+            x[6 + k] += rows[0][k] - rows[1][k];
+        }
+        let within = |p: &rgmin_precon_t, rows: *const f64| {
+            scale_after_a_step(x, &|s| unsafe {
+                rgmin_solver_set_precon_lattice(s, p, rows)
+            })
         };
-        let st = unsafe {
-            let xt = rgmin_tensor_borrow_cpu_f64(x.as_mut_ptr(), 9);
-            let st = rgmin_solver_step(
-                session,
-                Some(chain_eval),
-                Some(chain_grad),
-                std::ptr::null_mut(),
-                xt,
-                &mut out,
-            );
-            rgmin_tensor_free(xt);
-            st
+        let lattice = rows.as_ptr().cast::<f64>();
+        let scale = within(&p, lattice);
+        assert!(alike(scale, within(&measured, lattice)), "{scale}");
+        assert!(!alike(scale, within(&p, null)), "{scale}");
+        if rows != square {
+            continue;
+        }
+        let mut boxed = p;
+        boxed.cell = [3.0, 3.1, 0.0];
+        let by_lengths = |s| unsafe { rgmin_solver_set_precon(s, &boxed) };
+        assert_eq!(scale_after_a_step(x, &by_lengths), scale);
+        let mut params = rgmin_exp_default();
+        (params.length_x, params.length_y) = (3.0, 3.1);
+        let (i, j) = (first.map(|i| i as u32), second.map(|j| j as u32));
+        let list = |s| unsafe {
+            let (i, j) = (i.as_ptr(), j.as_ptr());
+            rgmin_solver_set_exp(s, &params, i, j, null, 3, std::ptr::null(), null, 0)
         };
-        assert_eq!(st, rgmin_status_t::RGMIN_SUCCESS);
-        let scale = unsafe { rgmin_solver_precon_scale(session) };
-        unsafe { rgmin_solver_free(session) };
-        assert!(scale > 0.0 && scale.is_finite(), "{scale}");
-        scale
+        assert_eq!(scale_after_a_step(x, &list), scale);
+    }
+}
+
+#[test]
+fn c_abi_a_session_takes_the_vectors_of_its_cell() {
+    use rgmin::ffi::{
+        RGMIN_PRECON_LINDH, rgmin_solver_set_precon, rgmin_solver_set_precon_lattice,
+    };
+
+    let mut p = precon_blank(RGMIN_PRECON_LINDH);
+    p.numbers = WATER_Z.as_ptr();
+    p.natoms = 3;
+    let scale = |install: &dyn Fn(*mut rgmin::ffi::rgmin_solver_t) -> rgmin_status_t| {
+        scale_after_a_step(WATER_X, install)
     };
     let mut by_lengths = p;
     by_lengths.cell = [2.5, 2.7, 0.0];
@@ -4984,7 +5048,7 @@ fn c_abi_a_session_takes_the_vectors_of_its_cell() {
     assert_eq!(boxed, through);
     assert_eq!(boxed, vectors);
 
-    let session = unsafe { rgmin_solver_create(rgmin_method_t::RGMIN_LBFGS, &ctrl, 9) };
+    let session = water_session();
     let st = unsafe { rgmin_solver_set_precon_lattice(session, &by_lengths, square.as_ptr()) };
     assert_eq!(st, rgmin_status_t::RGMIN_INVALID_PARAMETER);
     let text = last_error_text();
