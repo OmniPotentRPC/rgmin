@@ -618,9 +618,15 @@ def test_replay_trajectory_is_lbfgs_only(tmp_path: Any) -> None:
         FIRE(fresh, logfile=None).replay_trajectory(path)
 
 
-def test_legacy_step_accepts_forces() -> None:
-    atoms = _pt7(17)
-    FIRE(atoms, logfile=None, maxstep=0.05).step(forces=None)
+@pytest.mark.parametrize("name", ["LBFGS", "FIRE", "FIRE2", "BFGS", "SD", "BFGSLineSearch", "LBFGSLineSearch"])
+def test_legacy_step_accepts_and_ignores_forces(name: str) -> None:
+    cls = getattr(rgmin_ase, name)
+    plain = _pt7(17, scale=0.05)
+    given = _pt7(17, scale=0.05)
+    cls(plain, logfile=None).step()
+    cls(given, logfile=None).step(forces=np.full((len(given), 3), 10.0))
+    assert not np.array_equal(plain.positions, _pt7(17, scale=0.05).positions)
+    np.testing.assert_array_equal(given.positions, plain.positions)
 
 
 class _LockSpy(EMT):

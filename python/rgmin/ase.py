@@ -1950,7 +1950,7 @@ class _AseWolfe(Optimizer):
         )
         return value, gradient
 
-    def step(self) -> None:
+    def step(self, forces: Any = None) -> None:  # pyright: ignore[reportIncompatibleMethodOverride]
         start = _Geometry(self.optimizable).positions().copy()
         self._step_evals = []
         self._begin_step_counts(start)
