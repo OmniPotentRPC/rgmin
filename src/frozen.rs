@@ -31,6 +31,16 @@ impl<'a> FrozenMask<'a> {
         self.bytes
     }
 
+    /// The frozen coordinates in ascending order.
+    pub(crate) fn slots(self) -> impl Iterator<Item = usize> + 'a {
+        let marked = self
+            .bytes
+            .iter()
+            .enumerate()
+            .filter(|(_, byte)| **byte != 0);
+        marked.map(|(k, _)| k)
+    }
+
     /// Whether coordinate `k` is frozen.
     pub(crate) fn holds(mask: Option<&[u8]>, k: usize) -> bool {
         mask.and_then(|bytes| bytes.get(k).copied())

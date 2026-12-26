@@ -152,18 +152,20 @@ pub enum PreconSpec<'a> {
 }
 
 use crate::vecops::{Dot2, contiguous_slice};
+use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
 use ndarray::{Array1, Array2, ArrayView1};
 
 use crate::error::{Error, Result};
+use crate::frozen::FrozenMask;
 use blocks::Blocks;
 #[cfg(any(test, feature = "descriptor"))]
 use csr::Csr;
 use exec::Crew;
 use held::{Rebuild, Scale};
 use scalar::{AnchorRow, BondRow, PAIR_PIECE, ScalarCsr};
-use solve::{Spd, Workspace};
+use solve::{Restricted, Spd, Workspace};
 
 /// Default residual of a linear solve with a metric, `||r||_2 / ||b||_2`.
 pub const DEFAULT_PRECON_RTOL: f64 = 1.0e-8;
@@ -372,6 +374,8 @@ pub(crate) struct Metric {
     settings: Settings,
     /// Vectors of the solves with `matrix`.
     work: Arc<Mutex<Workspace>>,
+    /// Coordinates that do not move. `P` has zero rows and columns there.
+    still: Arc<[usize]>,
 }
 
 /// A clone shares the matrix and has vectors of its own, so its solves neither
@@ -392,6 +396,7 @@ impl Metric {
             scale: 1.0,
             settings,
             work: Arc::default(),
+            still: Arc::default(),
         }
     }
 
@@ -407,6 +412,7 @@ impl Metric {
             scale: self.scale,
             settings: self.settings.clone(),
             work: Arc::clone(&self.work),
+            still: Arc::clone(&self.still),
         }
     }
 
@@ -414,20 +420,50 @@ impl Metric {
         self.settings.exec = exec.clone();
     }
 
+    /// Leaves out the coordinates that `mask` marks. `P` has zero rows and
+    /// columns there, so a solution is zero on them. The other coordinates are
+    /// held by them as by a wall.
+    fn freeze(&mut self, mask: &[u8]) {
+        let mask = FrozenMask::new(Some(mask), self.dim());
+        let still: Arc<[usize]> = mask.map_or_else(Arc::default, |mask| mask.slots().collect());
+        if self.still != still {
+            self.still = still;
+            // The last solution belongs to another matrix.
+            self.work = Arc::default();
+        }
+    }
+
+    /// The stored matrix between the coordinates that move.
+    fn spd(&self) -> Restricted<'_> {
+        Restricted {
+            matrix: self.matrix.spd(),
+            still: &self.still,
+        }
+    }
+
+    /// `v` with zeros in the coordinates that do not move.
+    fn moving<'v>(&self, v: impl Into<Cow<'v, [f64]>>) -> Cow<'v, [f64]> {
+        let mut v = v.into();
+        if !self.still.is_empty() && v.len() == self.dim() {
+            self.spd().clear(v.to_mut());
+        }
+        v
+    }
+
     pub(crate) fn dim(&self) -> usize {
         self.matrix.spd().order()
     }
 
     fn stored_nonzeros(&self) -> usize {
-        self.matrix.spd().stored_nonzeros()
+        self.spd().stored_nonzeros()
     }
 
     fn csr_bytes(&self) -> usize {
-        self.matrix.spd().csr_bytes()
+        self.spd().csr_bytes()
     }
 
     pub(crate) fn to_dense(&self) -> Array2<f64> {
-        self.matrix.spd().to_dense() * self.scale
+        self.spd().to_dense() * self.scale
     }
 
     /// Runs `work` on the threads of the metric from `gate` atoms on.
@@ -438,7 +474,8 @@ impl Metric {
     /// `y = P x`. Both have the order of the matrix.
     pub(crate) fn product(&self, x: &[f64], y: &mut [f64]) {
         let (gate, _) = self.matrix.gates();
-        self.run(gate, |crew| self.matrix.spd().product(x, y, crew));
+        let x = self.moving(x);
+        self.run(gate, |crew| self.spd().product(&x, y, crew));
         if self.scale != 1.0 {
             for v in y {
                 *v *= self.scale;
@@ -480,8 +517,9 @@ impl Metric {
         work: &mut Workspace,
         crew: Crew,
     ) -> Option<(Array1<f64>, usize)> {
-        let (matrix, rhs) = (self.matrix.spd(), contiguous_slice(rhs));
-        let (x, steps) = solve::solve_pcg(matrix, &rhs, self.settings.rtol, warm, work, crew)?;
+        let rhs = self.moving(contiguous_slice(rhs));
+        let rtol = self.settings.rtol;
+        let (x, steps) = solve::solve_pcg(&self.spd(), &rhs, rtol, warm, work, crew)?;
         Some((Array1::from_vec(self.descaled(x)?), steps))
     }
 
@@ -497,8 +535,9 @@ impl Metric {
     /// An approximate `P^-1 b`, see [`solve::solve_loosely`].
     pub(crate) fn solve_loosely(&self, b: &[f64], rtol: f64, limit: usize) -> Option<Vec<f64>> {
         let (_, gate) = self.matrix.gates();
+        let b = self.moving(b);
         let solved = self.run(gate, |crew| {
-            solve::solve_loosely(self.matrix.spd(), b, rtol, limit, crew)
+            solve::solve_loosely(&self.spd(), &b, rtol, limit, crew)
         });
         self.descaled(solved?)
     }
@@ -841,9 +880,9 @@ impl ExpState {
         self.held.refresh(
             positions,
             grad_here,
-            |unit, r_nn, frozen| {
+            |unit, r_nn| {
                 let (lengths, here) = (params.lengths, Some(grad_here));
-                probe_ratio(unit, positions, r_nn, lengths, frozen, here, grad)
+                probe_ratio(unit, positions, r_nn, lengths, here, grad)
             },
             || {
                 let unit = Exp::assemble_on(positions, neighbours, params, 1.0, r_nn, settings)?;
@@ -961,22 +1000,18 @@ impl Slot {
     }
 
     /// Brings the metric to `positions`, where the gradient is `grad_here`, as
-    /// closely as `follow` asks for. A probe of the scale leaves the
-    /// coordinates that `frozen` marks. `Ok(true)` when the matrix was replaced.
+    /// closely as `follow` asks for. `Ok(true)` when the matrix was replaced.
     pub(crate) fn refresh<G>(
         &mut self,
         positions: ArrayView1<f64>,
         grad_here: &Array1<f64>,
         follow: Follow,
-        frozen: Option<&[u8]>,
         grad: G,
     ) -> Result<bool>
     where
         G: FnMut(ArrayView1<f64>) -> Array1<f64>,
     {
-        let held = self.held_mut();
-        held.follow = follow;
-        held.frozen = frozen.map(<[u8]>::to_vec);
+        self.held_mut().follow = follow;
         match self {
             Self::Exp(state) => state.refresh(positions, grad_here, grad),
             Self::Lindh(state) => state.refresh(positions, grad_here, grad),
@@ -1093,19 +1128,18 @@ where
     let plain = params.clone().with_pc(ExpPcKind::Jacobi);
     let unit = Exp::assemble(positions, neighbours, &plain, 1.0, r_nn)?;
     let lengths = params.lengths;
-    let ratio = probe_ratio(&unit.metric, positions, r_nn, lengths, None, None, grad)?;
+    let ratio = probe_ratio(&unit.metric, positions, r_nn, lengths, None, grad)?;
     finish_mu(ratio, params.floor_mu)
 }
 
 /// `vᵀ (∇E(x+v) - ∇E(x)) / vᵀ P v` for the [`sine_probe`] `v` and a metric `P`
-/// at scale 1. `v` is zero where `frozen` marks a coordinate. `grad_here` is
-/// `∇E(x)` when the caller has it.
+/// at scale 1. `v` is zero in the coordinates that `P` leaves out. `grad_here`
+/// is `∇E(x)` when the caller has it.
 fn probe_ratio<G>(
     metric: &Metric,
     positions: ArrayView1<f64>,
     r_nn: f64,
     lengths: Option<[f64; 3]>,
-    frozen: Option<&[u8]>,
     grad_here: Option<&Array1<f64>>,
     mut grad: G,
 ) -> Result<f64>
@@ -1129,10 +1163,8 @@ where
         }
     };
     check(here)?;
-    let mut v = sine_probe(positions, r_nn, lengths);
-    if let Some(mask) = crate::frozen::FrozenMask::new(frozen, v.len()) {
-        mask.clear(&mut v);
-    }
+    let v = metric.moving(sine_probe(positions, r_nn, lengths).to_vec());
+    let v = Array1::from_vec(v.into_owned());
     let there = grad((&positions + &v).view());
     check(&there)?;
     let mut numerator = crate::vecops::Acc::new();
@@ -1560,6 +1592,81 @@ mod tests {
         assert_eq!(double.to_dense(), exp.to_dense() * 2.0);
         assert_eq!(double.apply(rhs.view()), exp.apply(rhs.view()) * 2.0);
         assert_eq!(exp.solve_iterations(rhs.view()), Some(cold));
+    }
+
+    #[test]
+    fn a_metric_leaves_out_the_coordinates_that_do_not_move() {
+        // 3 by 2 by 2 atoms, about 1.5 apart, and the pairs between them.
+        let (atoms, n) = (12, 36);
+        let position = |k: usize| {
+            let (atom, axis) = (k / 3, k % 3);
+            let site = [atom % 3, atom / 3 % 2, atom / 6][axis];
+            1.5 * site as f64 + 0.1 * crate::portable::sin((7 * k) as f64)
+        };
+        let pos: Array1<f64> = (0..n).map(position).collect();
+        let pairs = (0..atoms).flat_map(|i| (i + 1..atoms).map(move |j| (i, j)));
+        let (i, j) = pairs.unzip();
+        let neigh = Neighbours {
+            i,
+            j,
+            ..Neighbours::default()
+        };
+        let exp = |pc| {
+            let params = ExpParams::default().with_r_cut(2.5).with_pc(pc);
+            let exp = Exp::assemble(pos.view(), &neigh, &params, 1.7, 1.5);
+            exp.unwrap().metric
+        };
+        let params = LindhParams::default().with_mu(1.7);
+        let lindh = LindhState::new(pos.view(), &vec![14; atoms], &[], &params).unwrap();
+        let blocks = lindh.held.metric().expect("metric").clone();
+        let dense = blocks.to_dense();
+        let rows = Csr {
+            n,
+            row_ptr: (0..=n).map(|row| row * n).collect(),
+            col_idx: (0..n * n).map(|k| k % n).collect(),
+            val: dense.iter().copied().collect(),
+            diag: dense.diag().to_vec(),
+        };
+        let rows = Metric::new(Matrix::Rows(rows), Settings::on(Exec::default()));
+
+        // Two atoms and one coordinate of a third one.
+        let still = [3, 4, 5, 13, 30, 31, 32];
+        let mut mask = vec![0; n];
+        for k in still {
+            mask[k] = 1;
+        }
+        let rhs = Array1::from_shape_fn(n, |k| ((5 * k) % 13) as f64 - 6.0);
+        let close = |a: &Array1<f64>, b: &Array1<f64>, most: f64| {
+            a.iter().zip(b).all(|(a, b)| (a - b).abs() < most)
+        };
+        for mut metric in [
+            exp(ExpPcKind::BlockIc0),
+            exp(ExpPcKind::Jacobi),
+            blocks,
+            rows,
+        ] {
+            let whole = metric.to_dense();
+            let solved = metric.solve(rhs.view()).expect("solution");
+            metric.freeze(&mask);
+            let mut part = whole.clone();
+            let mut force = rhs.clone();
+            for k in still {
+                part.row_mut(k).fill(0.0);
+                part.column_mut(k).fill(0.0);
+                force[k] = 0.0;
+            }
+            assert_eq!(metric.to_dense(), part);
+            assert!(close(&metric.apply(rhs.view()), &part.dot(&rhs), 1e-12));
+            let exact = metric.solve(rhs.view()).expect("solution");
+            let loose = metric.solve_loosely(&rhs.to_vec(), 1e-9, n);
+            for x in [exact, Array1::from_vec(loose.expect("solution"))] {
+                assert!(still.iter().all(|k| x[*k] == 0.0));
+                assert!(close(&part.dot(&x), &force, 1e-6));
+            }
+            metric.freeze(&[]);
+            assert_eq!(metric.to_dense(), whole);
+            assert_eq!(metric.solve(rhs.view()), Some(solved));
+        }
     }
 
     /// FNV-1a over the little-endian bits of the solution. The same

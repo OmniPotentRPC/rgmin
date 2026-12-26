@@ -41,6 +41,63 @@ pub(crate) trait Spd: Sync {
     fn to_dense(&self) -> Array2<f64>;
 }
 
+/// A matrix between the coordinates that move. The rows and the columns of the
+/// `still` ones are zero.
+///
+/// Vectors that are zero in the still coordinates stay so in a product and in a
+/// solve. The preconditioner is the one of the whole matrix with those rows and
+/// columns left out, which is positive definite for the moving coordinates.
+pub(super) struct Restricted<'a> {
+    pub(super) matrix: &'a dyn Spd,
+    pub(super) still: &'a [usize],
+}
+
+impl Restricted<'_> {
+    /// Zeros in the still coordinates.
+    pub(super) fn clear(&self, v: &mut [f64]) {
+        for &k in self.still {
+            v[k] = 0.0;
+        }
+    }
+}
+
+impl Spd for Restricted<'_> {
+    fn order(&self) -> usize {
+        self.matrix.order()
+    }
+
+    fn product(&self, x: &[f64], y: &mut [f64], crew: Crew) {
+        self.matrix.product(x, y, crew);
+        self.clear(y);
+    }
+
+    fn usable(&self) -> bool {
+        self.matrix.usable()
+    }
+
+    fn precondition(&self, r: &[f64], z: &mut [f64], crew: Crew) {
+        self.matrix.precondition(r, z, crew);
+        self.clear(z);
+    }
+
+    fn stored_nonzeros(&self) -> usize {
+        self.matrix.stored_nonzeros()
+    }
+
+    fn csr_bytes(&self) -> usize {
+        self.matrix.csr_bytes()
+    }
+
+    fn to_dense(&self) -> Array2<f64> {
+        let mut dense = self.matrix.to_dense();
+        for &k in self.still {
+            dense.row_mut(k).fill(0.0);
+            dense.column_mut(k).fill(0.0);
+        }
+        dense
+    }
+}
+
 /// Vectors that a metric keeps between its solves.
 #[derive(Debug, Default)]
 pub(super) struct Workspace {

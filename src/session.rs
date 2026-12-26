@@ -203,9 +203,8 @@ fn metric_vector(precon: &Option<Slot>, v: &Array1<f64>) -> Result<Array1<f64>> 
 
 /// [`metric_vector`], then zero every frozen coordinate.
 ///
-/// A preconditioner spreads a force on a free coordinate into a frozen
-/// one. The frozen slot is not a degree of freedom, so the direction
-/// that CG, FIRE and the ODE step follow is zero there.
+/// CG, FIRE and the ODE step then follow a direction that leaves them
+/// alone. An installed metric has zeros there already.
 fn preconditioned(
     precon: &Option<Slot>,
     frozen: Option<&[u8]>,
@@ -1583,6 +1582,8 @@ impl Solver {
         if let Some(old) = &mut self.precon {
             slot.continue_from(old);
         }
+        let frozen = self.frozen.as_deref().unwrap_or_default();
+        slot.held_mut().freeze(frozen);
         self.precon = Some(slot);
         self.metric_epoch = self.metric_epoch.wrapping_add(1);
         self.share_metric();
@@ -1648,7 +1649,7 @@ impl Solver {
         let Some(slot) = &mut self.precon else {
             return Ok(());
         };
-        if slot.refresh(x.view(), here, follow, self.frozen.as_deref(), grad)? {
+        if slot.refresh(x.view(), here, follow, grad)? {
             self.metric_epoch = self.metric_epoch.wrapping_add(1);
         }
         self.share_metric();
@@ -2310,15 +2311,21 @@ impl Solver {
 
     /// Length `3N`. A nonzero byte freezes that coordinate. The step
     /// leaves its bits unchanged, and a stop scores the other
-    /// coordinates only. The basis is the rigid combinations that are
-    /// already zero there. Empty clears the mask.
+    /// coordinates only. An installed geometry preconditioner is the
+    /// matrix between the other coordinates. The basis is the rigid
+    /// combinations that are already zero there. Empty clears the mask.
     pub fn set_frozen(&mut self, frozen: &[u8]) {
-        if self.frozen.as_deref().unwrap_or_default() != frozen
-            && let Inner::Pso { swarm, .. } = &mut self.inner
-        {
+        let changed = self.frozen.as_deref().unwrap_or_default() != frozen;
+        if changed && let Inner::Pso { swarm, .. } = &mut self.inner {
             // Particles have no velocity along a frozen coordinate, so a
             // swarm that outlives its mask would never search a freed one.
             *swarm = None;
+        }
+        if changed && let Some(slot) = &mut self.precon {
+            slot.held_mut().freeze(frozen);
+            // A direction of conjugate gradients belongs to the matrix before.
+            self.metric_epoch = self.metric_epoch.wrapping_add(1);
+            self.share_metric();
         }
         if frozen.is_empty() {
             self.frozen = None;

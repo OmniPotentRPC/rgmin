@@ -544,7 +544,7 @@ impl DescriptorState {
             grad_here,
             // The probe goes along the gradient, which is zero on a coordinate
             // that does not move.
-            |unit, radius, _| {
+            |unit, radius| {
                 descent_rayleigh_scale(unit, positions, images, cell, radius, grad_here, grad)
                     .ok_or(Error::Precon {
                         what: "mu estimate is not positive",

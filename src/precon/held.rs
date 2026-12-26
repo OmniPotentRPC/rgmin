@@ -145,8 +145,8 @@ pub(crate) struct Held {
     threads: Option<usize>,
     pub(super) rebuild: Rebuild,
     pub(super) follow: Follow,
-    /// Coordinates that a probe of the scale leaves where they are.
-    pub(super) frozen: Option<Vec<u8>>,
+    /// Marks the coordinates that do not move. Empty where all of them do.
+    frozen: Vec<u8>,
     /// The matrix with its scale, which is 1 while the scale is unknown.
     metric: Option<Metric>,
     pub(super) scale: Scale,
@@ -168,7 +168,7 @@ impl Held {
             threads,
             rebuild,
             follow: Follow::default(),
-            frozen: None,
+            frozen: Vec::new(),
             metric: None,
             scale,
             r_nn: 1.0,
@@ -211,6 +211,14 @@ impl Held {
         }
     }
 
+    /// Leaves out the coordinates that `frozen` marks from here on.
+    pub(crate) fn freeze(&mut self, frozen: &[u8]) {
+        self.frozen = frozen.to_vec();
+        if let Some(metric) = &mut self.metric {
+            metric.freeze(&self.frozen);
+        }
+    }
+
     /// Takes the matrix at scale 1 and the length that belong to `positions`.
     pub(super) fn seed(&mut self, built: (Metric, f64), positions: ArrayView1<f64>) {
         let unit = self.renew(built, positions);
@@ -229,7 +237,9 @@ impl Held {
         self.built_at = None;
     }
 
-    fn renew(&mut self, (unit, r_nn): (Metric, f64), positions: ArrayView1<f64>) -> Metric {
+    fn renew(&mut self, built: (Metric, f64), positions: ArrayView1<f64>) -> Metric {
+        let (mut unit, r_nn) = built;
+        unit.freeze(&self.frozen);
         self.r_nn = r_nn;
         self.built_at = Some(positions.to_owned());
         unit
@@ -239,13 +249,13 @@ impl Held {
     ///
     /// `build` assembles the matrix at scale 1 and returns it with its
     /// nearest-neighbour distance. `probe` estimates the scale of a matrix with
-    /// one more gradient, from that distance and [`Self::frozen`]. A failed
-    /// estimate keeps the scale. `Ok(true)` when the matrix was replaced.
+    /// one more gradient, from that distance. A failed estimate keeps the scale.
+    /// `Ok(true)` when the matrix was replaced.
     pub(super) fn refresh(
         &mut self,
         positions: ArrayView1<f64>,
         here: &Array1<f64>,
-        probe: impl FnOnce(&Metric, f64, Option<&[u8]>) -> Result<f64>,
+        probe: impl FnOnce(&Metric, f64) -> Result<f64>,
         build: impl FnOnce() -> Result<(Metric, f64)>,
     ) -> Result<bool> {
         let first = self.scale.mu.is_none();
@@ -284,7 +294,7 @@ impl Held {
             _ => first || (renewed && self.scale.recalc),
         };
         if mu.is_none() && wanted {
-            let ratio = probe(&unit, self.r_nn, self.frozen.as_deref());
+            let ratio = probe(&unit, self.r_nn);
             mu = ratio.and_then(|mu| finish_mu(mu, self.scale.floor)).ok();
         }
         let mu = mu.or(self.scale.mu).unwrap_or(self.scale.fallback);
@@ -310,9 +320,9 @@ impl Held {
         self.refresh(
             positions,
             here,
-            |unit, r_nn, frozen| {
+            |unit, r_nn| {
                 let lengths = Some(lattice.extents());
-                probe_ratio(unit, positions, r_nn, lengths, frozen, Some(here), grad)
+                probe_ratio(unit, positions, r_nn, lengths, Some(here), grad)
             },
             || build().map(|(blocks, r_nn)| (Metric::of_blocks(blocks, settings), r_nn)),
         )
@@ -472,7 +482,7 @@ mod tests {
                 *built += 1;
                 Ok((chain_of(x.len(), 1.0 + x[0]), 1.0))
             };
-            let probe = |_: &Metric, _, _: Option<&[u8]>| Ok(probed);
+            let probe = |_: &Metric, _| Ok(probed);
             let replaced = self.held.refresh(x.view(), g, probe, build);
             replaced.expect("refresh")
         }
