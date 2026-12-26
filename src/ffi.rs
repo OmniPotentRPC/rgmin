@@ -4918,6 +4918,9 @@ pub unsafe extern "C" fn rgmin_solver_push_pair(
             .solver
             .push_pair(ndarray::ArrayView1::from(sv), ndarray::ArrayView1::from(yv))
     };
+    if !ok {
+        set_last_error("rgmin_solver_push_pair: the session is not L-BFGS, or it refused the pair");
+    }
     i32::from(!ok)
 }
 
@@ -11080,6 +11083,24 @@ mod fire_config_tests {
                 0
             );
             assert!(!(*session).solver.fire_caps_two_step_overshoot());
+            rgmin_solver_free(session);
+        }
+    }
+
+    #[test]
+    fn push_pair_names_the_refusal_on_a_session_that_is_not_lbfgs() {
+        let ctrl = control();
+        let vector = [1.0, 0.5];
+        unsafe {
+            let session = rgmin_solver_create(rgmin_method_t::RGMIN_FIRE, &ctrl, 2);
+            assert!(!session.is_null());
+            set_last_error("");
+            assert_eq!(
+                rgmin_solver_push_pair(session, vector.as_ptr(), vector.as_ptr(), 2),
+                1
+            );
+            let message = CStr::from_ptr(rgmin_last_error()).to_string_lossy();
+            assert!(message.contains("rgmin_solver_push_pair"), "{message}");
             rgmin_solver_free(session);
         }
     }
