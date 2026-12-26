@@ -332,10 +332,16 @@ impl FireState {
     /// A non-positive `dt` or `dt_max`, an `f_inc` that is not finite and
     /// greater than 1, an `f_dec` or `f_alpha` outside (0, 1), or an
     /// `alpha` outside [0, 1) is left as it was. Zero `alpha` is applied.
+    /// A finite positive `dt` on [`FirePreset::Guenole2020`] sets the
+    /// floor to `0.02` times that step. [`FirePreset::Default`] keeps
+    /// its floor. A finite positive `dt_max` replaces the cap.
     pub fn apply_config(&mut self, config: &FireConfig) {
         if config.dt.is_finite() && config.dt > 0.0 {
             self.dt = config.dt;
             self.dt_start = config.dt;
+            if self.preset == FirePreset::Guenole2020 {
+                self.dt_min = 0.02 * self.dt_start;
+            }
         }
         if config.dt_max.is_finite() && config.dt_max > 0.0 {
             self.dt_max = config.dt_max;
@@ -1621,6 +1627,75 @@ mod tests {
         assert!((state.dt_max - 1.0).abs() < 1e-15);
         assert_eq!(state.n_min, 5);
         assert!((state.f_alpha - 0.99).abs() < 1e-15);
+    }
+
+    #[test]
+    fn guenole_config_rescales_the_time_step_floor() {
+        let dt = 0.03125;
+        let mut state = FireState::new(FireKind::V2, 1, 1.0);
+        state.set_preset(FirePreset::Guenole2020);
+        assert_eq!(state.dt_min, 0.02);
+        state.apply_config(
+            &FireConfig::ase()
+                .with_dt(dt)
+                .with_dt_max(1.0)
+                .with_n_min(0)
+                .with_f_dec(0.5)
+                .with_alpha(0.25),
+        );
+        assert_eq!(state.dt_start, dt);
+        assert_eq!(state.dt_min, 0.02 * dt);
+        assert_eq!(state.dt_max, 1.0);
+        state.vel[0] = 1.0;
+        let _ = fire_prepare_v2(&mut state, &array![-1.0]);
+        assert_eq!(state.dt, dt * 0.5);
+
+        let near_floor = 1.5 * state.dt_min;
+        state.dt = near_floor;
+        state.vel[0] = 1.0;
+        let _ = fire_prepare_v2(&mut state, &array![-1.0]);
+        assert_eq!(state.dt, near_floor);
+
+        let saved = state.checkpoint();
+        state.dt = dt;
+        state.dt_max = 0.25;
+        state.restore(saved);
+        assert_eq!(state.dt, near_floor);
+        assert_eq!(state.dt_min, 0.02 * dt);
+        assert_eq!(state.dt_max, 1.0);
+
+        state.dt_max = 0.25;
+        state.reset();
+        assert_eq!(state.dt_min, 0.02 * dt);
+        assert_eq!(state.dt_start, dt);
+        assert_eq!(state.dt_max, 1.0);
+
+        let floor = state.dt_min;
+        let held = state.dt;
+        state.apply_config(&FireConfig::ase().with_dt(0.0).with_dt_max(4.0));
+        assert_eq!(state.dt_min, floor);
+        assert_eq!(state.dt, held);
+        assert_eq!(state.dt_start, dt);
+        assert_eq!(state.dt_max, 4.0);
+        state.apply_config(&FireConfig::ase().with_dt(f64::NAN).with_dt_max(4.0));
+        assert_eq!(state.dt_min, floor);
+        assert_eq!(state.dt_start, dt);
+
+        let mut plain = FireState::new(FireKind::V2, 1, 1.0);
+        let default_floor = plain.dt_min;
+        plain.apply_config(
+            &FireConfig::ase()
+                .with_dt(dt)
+                .with_dt_max(1.0)
+                .with_n_min(0)
+                .with_f_dec(0.5),
+        );
+        assert_eq!(plain.preset(), FirePreset::Default);
+        assert_eq!(plain.dt_min, default_floor);
+        plain.dt = 1.0 / 1024.0;
+        plain.vel[0] = 1.0;
+        let _ = fire_prepare_v2(&mut plain, &array![-1.0]);
+        assert_eq!(plain.dt, 0.5 / 1024.0);
     }
 
     #[test]

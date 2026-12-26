@@ -1,0 +1,1 @@
+`Solver::set_fire_config` and `rgmin_solver_set_fire_config` set the Guenole 2020 time-step floor to `0.02 * dt` when they change the start step, including the published schedule. The floor had stayed at the value taken when the preset was selected. A `dt_max` supplied with the config is kept, and the default preset's floor is unchanged.

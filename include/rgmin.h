@@ -907,12 +907,13 @@ int32_t rgmin_solver_set_fire_preset(rgmin_solver_t *solver, rgmin_fire_preset_t
  *  a null session or a session that is not RGMIN_FIRE2. ABI minor 30. */
 int32_t rgmin_solver_set_fire_abc(rgmin_solver_t *solver, int32_t on);
 /** FIRE integrator parameters. Clears the velocity and keeps the
- *  two-step overshoot cap. \c dt and \c dt_max are finite and positive
- *  with \c dt <= \c dt_max. \c f_inc is finite and greater than 1.
- *  \c f_dec and \c f_alpha are in (0, 1). \c alpha is in [0, 1), so
- *  zero is accepted. \c n_min must not exceed PTRDIFF_MAX. Returns 0,
- *  or 1 on a null session, a session that is not FIRE, or a value
- *  outside those ranges. ABI minor 82. */
+ *  two-step overshoot cap. On GUENOLE2020 the time-step floor becomes
+ *  0.02 dt; a supplied dt_max is kept. \c dt and \c dt_max are finite
+ *  and positive with \c dt <= \c dt_max. \c f_inc is finite and greater
+ *  than 1. \c f_dec and \c f_alpha are in (0, 1). \c alpha is in
+ *  [0, 1), so zero is accepted. \c n_min must not exceed PTRDIFF_MAX.
+ *  Returns 0, or 1 on a null session, a session that is not FIRE, or a
+ *  value outside those ranges. ABI minor 82. */
 int32_t rgmin_solver_set_fire_config(rgmin_solver_t *solver, double dt, double dt_max,
                                      size_t n_min, double f_inc, double f_dec, double alpha,
                                      double f_alpha);

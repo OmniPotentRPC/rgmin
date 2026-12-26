@@ -8467,17 +8467,23 @@ impl Solver {
     /// [0, 1), so zero is accepted. A value outside those ranges returns
     /// [`Error::InvalidControl`] and leaves the session as it was.
     /// [`FireConfig::cap_two_step_overshoot`] is applied as given.
+    /// On [`FirePreset::Guenole2020`] the floor is `0.02 * dt`, including
+    /// the published schedule. A `dt_max` from `config` is the cap.
     pub fn set_fire_config(&mut self, config: FireConfig) -> Result<()> {
         validate_fire_config(&config)?;
-        match &mut self.inner {
+        let guenole = match &mut self.inner {
             Inner::Fire(state) => {
                 state.apply_config(&config);
-                self.control.istep = config.dt;
-                self.istep = config.dt;
-                Ok(())
+                state.preset() == FirePreset::Guenole2020
             }
-            _ => Err(Error::NeedFire),
+            _ => return Err(Error::NeedFire),
+        };
+        self.control.istep = config.dt;
+        self.istep = config.dt;
+        if guenole && let Some(ext) = &mut self.fire2 {
+            ext.dt_min = 0.02 * config.dt;
         }
+        Ok(())
     }
 
     /// Whether a FIRE session caps `dt_max` after a two-step overshoot.
@@ -10396,6 +10402,66 @@ mod tests {
             }
             assert_ne!(x, start, "{kind:?} did not move");
         }
+    }
+
+    #[test]
+    fn guenole_config_after_the_preset_uses_the_new_time_step_floor() {
+        let dt = 0.03125;
+        let config = FireConfig::ase()
+            .with_dt(dt)
+            .with_dt_max(1.0)
+            .with_n_min(0)
+            .with_alpha(0.25)
+            .with_f_dec(0.5);
+        let obj = Oracle::unbounded(1, |x: ArrayView1<f64>| (x[0] * x[0], array![2.0 * x[0]]));
+
+        let mut preset = Solver::new(
+            Method::Fire { kind: FireKind::V2 },
+            Control::default().with_istep(1.0).with_gtol(0.0),
+            1,
+        );
+        preset.set_fire_preset(FirePreset::Guenole2020).unwrap();
+        preset.set_fire_config(config).unwrap();
+        assert_eq!(fire_state(&preset).dt_max, 1.0);
+        assert!(preset.fire2.is_none());
+        let mut x = array![1.0];
+        preset.step(&obj, &mut x).unwrap();
+        assert_eq!(fire_state(&preset).dt, dt * 0.5);
+        preset.forget();
+        fire_state_mut(&mut preset).dt = 1.5 * (0.02 * dt);
+        let held_preset = fire_state(&preset).dt;
+        preset.step(&obj, &mut x).unwrap();
+        assert_eq!(fire_state(&preset).dt, held_preset);
+
+        let mut published = Solver::new(
+            Method::Fire { kind: FireKind::V2 },
+            Control::default().with_istep(1.0).with_gtol(0.0),
+            1,
+        );
+        published.set_fire_variant(FireVariant::Guenole2020);
+        assert_eq!(published.fire2.as_ref().unwrap().dt_min, 0.02);
+        published.set_fire_config(config).unwrap();
+        assert_eq!(published.fire2.as_ref().unwrap().dt_min, 0.02 * dt);
+        assert_eq!(fire_state(&published).dt_max, 1.0);
+        {
+            let ext = published.fire2.as_mut().unwrap();
+            ext.steps = ext.n_delay;
+        }
+        fire_state_mut(&mut published).vel = array![1.0];
+        let mut y = array![1.0];
+        published.step(&obj, &mut y).unwrap();
+        assert_eq!(fire_state(&published).dt, dt * 0.5);
+        published.forget();
+        assert_eq!(published.fire2.as_ref().unwrap().dt_min, 0.02 * dt);
+        {
+            let ext = published.fire2.as_mut().unwrap();
+            ext.steps = ext.n_delay;
+        }
+        fire_state_mut(&mut published).dt = 1.5 * (0.02 * dt);
+        let held_published = fire_state(&published).dt;
+        fire_state_mut(&mut published).vel = array![1.0];
+        published.step(&obj, &mut y).unwrap();
+        assert_eq!(fire_state(&published).dt, held_published);
     }
 
     #[test]

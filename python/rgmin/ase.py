@@ -1169,15 +1169,11 @@ class FIRE2(Optimizer):
         return opts
 
     def _apply_session(self, solver: rgmin.Solver) -> None:
-        # The preset floors the time step at 0.02 times the session's
-        # time step when it runs, and set_fire_config keeps that floor.
-        config = (self.dt, self.dtmax, self.Nmin, self.finc, self.fdec, self.astart, self.fa)
-        solver.set_fire_config(*config)
         solver.set_fire_preset("guenole2020")
         if self._euclidean_cap():
             solver.set_atom_maxmove(0.0)
             solver.set_maxmove(self.maxstep)
-        solver.set_fire_config(*config)
+        solver.set_fire_config(self.dt, self.dtmax, self.Nmin, self.finc, self.fdec, self.astart, self.fa)
         solver.set_fire_abc(self.use_abc)
 
 
