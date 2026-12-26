@@ -80,7 +80,14 @@ impl Grassmann {
     }
 
     fn write_col(&self, a: &mut [f64], j: usize, col: &Array1<f64>) {
-        a[j * self.n..(j + 1) * self.n].copy_from_slice(col.as_slice().unwrap());
+        let dst = &mut a[j * self.n..(j + 1) * self.n];
+        if let Some(src) = col.as_slice() {
+            dst.copy_from_slice(src);
+        } else {
+            for (d, &v) in dst.iter_mut().zip(col.iter()) {
+                *d = v;
+            }
+        }
     }
 
     fn xtu(&self, x: &[f64], u: &[f64]) -> Vec<f64> {
@@ -200,7 +207,12 @@ impl Manifold for Grassmann {
         }
         let mut y = Array1::from(xv.to_vec());
         axpy(1.0, ArrayView1::from(uv), &mut y);
-        Array1::from(self.polar(y.as_slice().unwrap()))
+        if let Some(ys) = y.as_slice() {
+            Array1::from(self.polar(ys))
+        } else {
+            let owned: Vec<f64> = y.iter().copied().collect();
+            Array1::from(self.polar(&owned))
+        }
     }
 
     fn transport(&self, _x_from: &Array1<f64>, x_to: &Array1<f64>, v: &Array1<f64>) -> Array1<f64> {

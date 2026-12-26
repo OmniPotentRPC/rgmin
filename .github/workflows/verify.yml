@@ -1,0 +1,90 @@
+name: verify
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - "newsfragments/**"
+      - "LICENSE"
+  pull_request:
+    branches:
+      - main
+      - develop
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - "newsfragments/**"
+      - "LICENSE"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  formal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install elan
+        run: |
+          curl -sSfL https://github.com/leanprover/elan/releases/download/v4.2.4/elan-x86_64-unknown-linux-gnu.tar.gz | tar xz
+          ./elan-init -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: formal/.lake
+          key: lake-formal-${{ hashFiles('formal/lake-manifest.json') }}
+      - name: Check formal contracts
+        working-directory: formal
+        run: ./check.sh
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: proofs/lean/.lake
+          key: lake-proofs-${{ hashFiles('proofs/lean/lake-manifest.json') }}
+      - name: Build Lean proofs
+        working-directory: proofs/lean
+        run: |
+          set -euo pipefail
+          lake exe cache get 2>&1 | tail -n 2
+          lake build
+          if grep -rnwE 'sorry|admit' --include='*.lean' --exclude-dir=.lake . ||
+             grep -rnE '^\s*axiom\b' --include='*.lean' --exclude-dir=.lake .; then
+            echo "proofs/lean contains sorry, admit, or axiom" >&2
+            exit 1
+          fi
+
+  validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install Sollya
+        run: sudo apt-get update && sudo apt-get install -y sollya
+      - name: Install uv 0.13.0
+        run: curl -LsSf https://astral.sh/uv/0.13.0/install.sh | sh
+      - name: Symbolic scripts
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          shopt -s nullglob
+          for script in validation/*.py proofs/sympy/*.py; do
+            echo "== $script"
+            uv run --no-project --with sympy python "$script"
+          done
+      - name: Sollya scripts
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          for script in validation/*.sollya; do
+            echo "== $script"
+            sollya "$script"
+          done

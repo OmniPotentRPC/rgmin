@@ -347,7 +347,8 @@ pub fn unpack(x: &Array1<f64>) -> Option<(usize, Vec<f64>)> {
 
 /// Flatten an interleaved n-by-n complex matrix into the ambient vector.
 pub fn pack(n: usize, a: Vec<f64>) -> Array1<f64> {
-    Array1::from_shape_vec(2 * n * n, a).unwrap()
+    assert_eq!(a.len(), 2 * n * n, "packed unitary matrix length mismatch");
+    Array1::from_vec(a)
 }
 
 /// Real Frobenius product. manopt `M.inner = real(d1(:)'*d2(:))`.

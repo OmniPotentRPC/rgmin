@@ -40,7 +40,8 @@ pub fn unpack(x: &Array1<f64>) -> Option<(usize, Vec<f64>)> {
 
 /// Flatten a row-major n-by-n matrix into the ambient vector.
 pub fn pack(n: usize, a: Vec<f64>) -> Array1<f64> {
-    Array1::from_shape_vec(n * n, a).unwrap()
+    assert_eq!(a.len(), n * n, "packed matrix length mismatch");
+    Array1::from_vec(a)
 }
 
 /// Frobenius inner product. manopt `M.inner = d1(:).'*d2(:)`.

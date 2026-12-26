@@ -11,8 +11,8 @@ Everyone who takes part follows the [[https://github.com/OmniPotentRPC/rgmin/blo
 Pull requests go to the ~develop~ branch.
 Commit subjects take the form ~type(scope): summary~, as in ~fix(session): report a stall when the energy test refuses a restart~.
 A change that users can see adds a fragment to ~docs/newsfragments/~ and nowhere else.
-The Unreleased sections of ~CHANGELOG.md~ and ~docs/orgmode/changelog.org~ stay empty, so ~towncrier build~ does not list an entry twice.
-The release commit copies the notes into the org page under a heading for the version.
+The Unreleased section of ~CHANGELOG.md~ stays empty, so ~towncrier build~ does not list an entry twice.
+~meerkat.sphinx_site~ renders the changelog page directly from ~CHANGELOG.md~ at build time.
 ~python3 scripts/check_changelog.py~ fails when a fragment is paired with an Unreleased line.
 Name the fragment ~<issue>.<type>.md~, or ~+<name>.<type>.md~ for a change with no issue.
 The type is ~added~, ~changed~, ~deprecated~, ~removed~, ~fixed~ or ~security~, the sections of ~CHANGELOG.md~.
@@ -173,31 +173,19 @@ Nocedal-Wright equation numbers are the contract:
 
 Narrative pages live in ~docs/orgmode/~, sorted by Diataxis into tutorials, how-to guides, explanation and reference.
 Edit the ~.org~ page.
-Sphinx reads its reStructuredText export from ~docs/source/~.
-The docs workflow runs these steps, and you can run them from the top of the checkout:
+~meerkat.sphinx_site~ exports Org pages to reStructuredText and builds the manual via Pixi:
 
 #+begin_export rst
 ..
    #skip_lint_start
 #+end_export
 #+begin_src bash
-python3 -m pip install "sphinx>=8,<8.1" shibuya sphinxcontrib-bibtex
-(cd docs && emacs --batch -l export.el)
-python3 docs/render_performance.py
-sphinx-build -b html -n docs/source docs/build
+pixi run -e docs docbld
 #+end_src
 #+begin_export rst
 ..
    #skip_lint_end
 #+end_export
-
-Run the export inside ~docs/~.
-~export.el~ reads ~./orgmode/~ and writes ~./source/~, so run from anywhere else it writes nothing and still exits 0.
-The export needs Org 9.7 or newer: ox-rst calls ~org-element-type-p~, which that release added, and the Emacs on the docs runner comes with Org 9.6.
-~export.el~ installs a missing Org from the Emacs Lisp Package Archive (ELPA) of the GNU's Not Unix (GNU) project, and a missing ox-rst from Milkypostman's ELPA.
-Its first run therefore needs network access.
-It rewrites every page under ~docs/source/~, including pages whose committed copy has drifted from the Org source.
-Commit the export of the pages you edit, and leave the others out.
 
 Link to another page with ~@@rst::doc:`text <path>`@@~.
 A ~file:~ link would point at the ~.rst~ file, which the built site does not have.

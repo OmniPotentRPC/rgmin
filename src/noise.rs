@@ -289,7 +289,9 @@ where
         }
     }
     if n_ok == 0 {
-        return Ok(last_fail.expect("k >= 1 produces a table"));
+        return last_fail.ok_or(Error::EcNoise {
+            what: "no gradient noise sample produced",
+        });
     }
     Ok(NoiseEstimate {
         eps: (sum_sq.value() / n_ok as f64).sqrt(),

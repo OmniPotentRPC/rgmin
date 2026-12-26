@@ -278,7 +278,10 @@ unsafe impl Sync for FreeObjective {}
 
 impl FreeObjective {
     fn eval(&self, x: ArrayView1<f64>) -> (f64, Array1<f64>) {
-        let mut guard = self.full.lock().unwrap();
+        let mut guard = self
+            .full
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let (pos, grad) = &mut *guard;
         for (k, &i) in self.free.iter().enumerate() {
             pos[i] = x[k];
@@ -295,7 +298,10 @@ impl FreeObjective {
         }
         let g = Array1::from_iter(self.free.iter().map(|&i| grad[i]));
         drop(guard);
-        let mut seen = self.seen.lock().unwrap();
+        let mut seen = self
+            .seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if seen.len() >= 64 {
             seen.remove(0);
         }
@@ -304,7 +310,10 @@ impl FreeObjective {
     }
 
     fn lookup(&self, x: &Array1<f64>) -> Option<(f64, Array1<f64>)> {
-        let seen = self.seen.lock().unwrap();
+        let seen = self
+            .seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         seen.iter()
             .rev()
             .find(|(p, _, _)| p == x)
@@ -370,7 +379,10 @@ fn read_con(path: &str, z: i32, kind: i32) -> System {
     let lines: Vec<&str> = text.lines().collect();
     let lengths: Vec<f64> = lines[2]
         .split_whitespace()
-        .map(|v| v.parse().unwrap())
+        .map(|v| {
+            v.parse()
+                .unwrap_or_else(|e| panic!("{path}: invalid cell length {v:?}: {e}"))
+        })
         .collect();
     let mut pos = Vec::new();
     let mut fixed = Vec::new();
@@ -380,7 +392,10 @@ fn read_con(path: &str, z: i32, kind: i32) -> System {
             continue;
         }
         for v in &f[..3] {
-            pos.push(v.parse::<f64>().unwrap());
+            pos.push(
+                v.parse::<f64>()
+                    .unwrap_or_else(|e| panic!("{path}: invalid coordinate {v:?}: {e}")),
+            );
         }
         fixed.push(f[3] == "1");
     }
@@ -672,8 +687,15 @@ fn build(sys: &System, sigma: f64, seed: u64) -> (FreeObjective, Array1<f64>) {
 
 /// Largest per-atom force norm.
 fn fmax(g: &Array1<f64>) -> f64 {
-    g.as_slice()
-        .unwrap()
+    let owned;
+    let slice = match g.as_slice() {
+        Some(s) => s,
+        None => {
+            owned = g.iter().copied().collect::<Vec<_>>();
+            &owned
+        }
+    };
+    slice
         .chunks(3)
         .map(|c| c.iter().map(|v| v * v).sum::<f64>().sqrt())
         .fold(0.0, f64::max)
@@ -702,7 +724,12 @@ fn quickmin_from_env() -> QuickMinOptions {
             "fixed" => o.adapt_dt = false,
             "norescale" => o.rescale_on_clamp = false,
             "peratom" => o.per_atom = true,
-            "curv" => o.curvature_cap = Some(val.parse().expect("curv=<c>")),
+            "curv" => {
+                o.curvature_cap = Some(
+                    val.parse()
+                        .unwrap_or_else(|e| panic!("QM_X: invalid curv={val:?}: {e}")),
+                )
+            }
             other => panic!("QM_X: unknown option {other}"),
         }
     }
@@ -883,8 +910,9 @@ fn run_session(
     maxiter: usize,
     maxmove: f64,
 ) -> Outcome {
-    let (base, which) = classify(name).expect("unknown method");
-    let (method, accept, ls, istep) = session(base).expect("unknown method");
+    let (base, which) = classify(name).unwrap_or_else(|| panic!("unknown method: {name}"));
+    let (method, accept, ls, istep) =
+        session(base).unwrap_or_else(|| panic!("unknown method: {base}"));
     let control = Control::default()
         .with_maxiter(1)
         .with_gtol(0.0)
@@ -1138,17 +1166,41 @@ fn main() {
     }
     let system = args[1].as_str();
     let methods: Vec<&str> = args[2].split(',').collect();
-    let seeds: u64 = args.get(3).map(|s| s.parse().unwrap()).unwrap_or(5);
-    let sigma: f64 = args.get(4).map(|s| s.parse().unwrap()).unwrap_or(0.1);
+    let seeds: u64 = args
+        .get(3)
+        .map(|s| {
+            s.parse()
+                .unwrap_or_else(|e| panic!("invalid seeds {s:?}: {e}"))
+        })
+        .unwrap_or(5);
+    let sigma: f64 = args
+        .get(4)
+        .map(|s| {
+            s.parse()
+                .unwrap_or_else(|e| panic!("invalid sigma {s:?}: {e}"))
+        })
+        .unwrap_or(0.1);
     let data = args.get(5).cloned().unwrap_or_else(|| "data".into());
-    let repeats: u64 = args.get(6).map(|s| s.parse().unwrap()).unwrap_or(1);
+    let repeats: u64 = args
+        .get(6)
+        .map(|s| {
+            s.parse()
+                .unwrap_or_else(|e| panic!("invalid repeats {s:?}: {e}"))
+        })
+        .unwrap_or(1);
     let tol = 0.01;
     let maxiter = 2000;
     let maxmove = 0.2;
     println!(
         "system,method,seed,converged,iters,calls,energy,fmax,wall_s,pot_s,overhead_us_per_iter,rep,fallbacks"
     );
-    let seed0: u64 = args.get(7).map(|s| s.parse().unwrap()).unwrap_or(0);
+    let seed0: u64 = args
+        .get(7)
+        .map(|s| {
+            s.parse()
+                .unwrap_or_else(|e| panic!("invalid seed0 {s:?}: {e}"))
+        })
+        .unwrap_or(0);
     let forced = std::env::var("RGMIN_BENCH_FORCE_SIGMA")
         .ok()
         .and_then(|s| s.parse::<f64>().ok());

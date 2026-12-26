@@ -9,11 +9,11 @@ use std::time::Instant;
 use ndarray::Array1;
 use rgmin::vecops::{axpy, dot};
 
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
-    let kernel = args.next().expect("kernel dot|axpy");
-    let n: usize = args.next().expect("n").parse().expect("n");
-    let iters: u64 = args.next().expect("iters").parse().expect("iters");
+    let kernel = args.next().ok_or("missing kernel (dot|axpy)")?;
+    let n: usize = args.next().ok_or("missing n")?.parse()?;
+    let iters: u64 = args.next().ok_or("missing iters")?.parse()?;
     let mut x = Array1::<f64>::zeros(n);
     let mut y = Array1::<f64>::zeros(n);
     for i in 0..n {
@@ -43,7 +43,8 @@ fn main() {
             }
             black_box(y[0]);
         }
-        other => panic!("unknown kernel {other}"),
+        other => return Err(format!("unknown kernel {other}").into()),
     }
     println!("{:.9}", started.elapsed().as_secs_f64());
+    Ok(())
 }
