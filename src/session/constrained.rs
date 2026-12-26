@@ -530,12 +530,13 @@ fn clip_components_q(state: &mut FireState, cap: f64, root_m: &Array1<f64>) -> A
 }
 
 impl Solver {
-    fn constraint_set(&self) -> Arc<DistanceConstraints> {
-        Arc::clone(
-            self.constraints
-                .as_ref()
-                .expect("a constrained step runs only with a set"),
-        )
+    fn constraint_set(&self) -> Result<Arc<DistanceConstraints>> {
+        self.constraints
+            .as_ref()
+            .map(Arc::clone)
+            .ok_or(Error::InvalidControl {
+                what: "constrained step called without a distance constraint set",
+            })
     }
 
     fn checkpoint(&self) -> Checkpoint {
@@ -596,7 +597,7 @@ impl Solver {
         s: ArrayView1<f64>,
         y: ArrayView1<f64>,
     ) -> Result<(Array1<f64>, Array1<f64>)> {
-        let set = self.constraint_set();
+        let set = self.constraint_set()?;
         let (root_m, root_w) = roots(&set, self.dim);
         let (mut s, mut y) = (&s * &root_m, &y * &root_w);
         if let Some(at) = &self.last_pos {
@@ -609,7 +610,7 @@ impl Solver {
 
     /// The two-loop direction of a caller's gradient `g`, in `x`.
     pub(super) fn constrained_direction(&self, g: ArrayView1<f64>) -> Result<Array1<f64>> {
-        let set = self.constraint_set();
+        let set = self.constraint_set()?;
         let (_, root_w) = roots(&set, self.dim);
         let Inner::Lbfgs(solver) = &self.inner else {
             return Ok(g.mapv(|v| -v) * &root_w * &root_w);
@@ -1003,7 +1004,7 @@ impl Solver {
             Inner::Newton { .. } | Inner::Dogleg { .. } => return Err(Error::NeedHessian),
             _ => {}
         }
-        let set = self.constraint_set();
+        let set = self.constraint_set()?;
         let start = self.enter(&set, obj, x)?;
         if self
             .control
@@ -1482,7 +1483,7 @@ impl Solver {
             }
             _ => return self.step_constrained(obj, x),
         };
-        let set = self.constraint_set();
+        let set = self.constraint_set()?;
         let start = self.enter(&set, obj, x)?;
         if self
             .control
@@ -1550,7 +1551,7 @@ impl Solver {
     where
         O: DifferentiableObjective<f64> + ?Sized,
     {
-        let set = self.constraint_set();
+        let set = self.constraint_set()?;
         let start = self.enter(&set, obj, x)?;
         let norm = self.stationarity_norm(x, &start.grad);
         if let Some(status) = self.control.halt(norm, self.free_len(obj.bounds())) {
@@ -1769,7 +1770,7 @@ impl Solver {
         O: DifferentiableObjective<f64> + ?Sized,
         A: OptionalAction + Send + Sync,
     {
-        let set = self.constraint_set();
+        let set = self.constraint_set()?;
         let start = self.enter(&set, obj, x)?;
         if !start.cached {
             self.gradient_calls += 1;

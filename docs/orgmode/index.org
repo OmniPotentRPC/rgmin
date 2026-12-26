@@ -36,20 +36,11 @@ Run the @@rst::doc:`Rust example <tutorials/quickstart>`@@ to minimize the Rosen
 Its minimum is at ~(1, 1)~.
 The @@rst::doc:`Python example <tutorials/python>`@@ starts from a NumPy array and checks the final gradient.
 
-# [[[cog
-# import rgmin_version as v
-# cog.outl(f"With Rust {v.RUST_VERSION} or newer, add the tutorial dependencies in a Cargo project.")
-# cog.outl("")
-# cog.outl("#+begin_src bash")
-# cog.outl(f"cargo add {v.TUTORIAL_DEPS}")
-# cog.outl("#+end_src")
-# ]]]
 With Rust 1.89 or newer, add the tutorial dependencies in a Cargo project.
 
 #+begin_src bash
 cargo add rgmin@=2.2.1 ndarray@0.17 eindir-core@0.6.0
 #+end_src
-# [[[end]]]
 
 @@rst::doc:`howto/install`@@ covers the build options, the Python packages and the LAMMPS plugin.
 For C and C++, start with @@rst::doc:`howto/c-abi`@@.

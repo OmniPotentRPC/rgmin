@@ -71,6 +71,7 @@ def main() -> None:
     ]
     for name, title in TABLES:
         body.extend(table(title, rows(RAW / name)))
+    OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text("\n".join(body) + "\n")
     print(f"wrote {OUT.relative_to(ROOT)}")
 

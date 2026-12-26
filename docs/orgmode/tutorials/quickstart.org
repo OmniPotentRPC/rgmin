@@ -10,16 +10,6 @@ The default L-BFGS step caps the displacement at 0.2 and takes no line search.
 
 ** What you will need
 
-# [[[cog
-# import rgmin_version as v
-# cog.outl(f"Use Rust {v.RUST_VERSION} or newer to create a project and install the release from crates.io.")
-# cog.outl("")
-# cog.outl("#+begin_src bash")
-# cog.outl("cargo new rosenbrock")
-# cog.outl("cd rosenbrock")
-# cog.outl(f"cargo add {v.TUTORIAL_DEPS}")
-# cog.outl("#+end_src")
-# ]]]
 Use Rust 1.89 or newer to create a project and install the release from crates.io.
 
 #+begin_src bash
@@ -27,7 +17,6 @@ cargo new rosenbrock
 cd rosenbrock
 cargo add rgmin@=2.2.1 ndarray@0.17 eindir-core@0.6.0
 #+end_src
-# [[[end]]]
 
 Each sample below is a whole program. Put it in ~src/main.rs~ and run it with ~cargo run~.
 The same programs are ~examples/tutorial_quickstart.rs~ and ~examples/tutorial_session.rs~ in the repository, and continuous integration runs both.

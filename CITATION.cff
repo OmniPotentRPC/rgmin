@@ -9,10 +9,9 @@ authors:
     orcid: "https://orcid.org/0000-0002-2393-8056"
     affiliation: "TurtleTech ehf"
 repository-code: "https://github.com/OmniPotentRPC/rgmin"
-# [[[cog import rgmin_version as v; cog.outl(f'version: "{v.VERSION}"'); cog.outl(f'date-released: {v.RELEASE_DATE}')]]]
+url: "https://rgmin.rgoswami.me/"
 version: "2.2.1"
 date-released: 2026-12-24
-# [[[end]]]
 license: MIT
 doi: 10.5281/zenodo.24437655
 identifiers:

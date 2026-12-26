@@ -1719,15 +1719,12 @@ impl Lbfgs {
             self.rollback_txn(txn);
             return CappedIter::Stop { evals };
         };
-        match self.accept_eon(
-            x,
-            f,
-            g,
-            take.step.as_slice().unwrap(),
-            &mut txn,
-            &mut evals,
-            fg,
-        ) {
+        let Some(step_slice) = take.step.as_slice() else {
+            self.recycle(take.step);
+            self.rollback_txn(txn);
+            return CappedIter::Stop { evals };
+        };
+        match self.accept_eon(x, f, g, step_slice, &mut txn, &mut evals, fg) {
             CappedProbe::Moved { stalled } => {
                 self.recycle(take.step);
                 self.commit_txn(txn);
@@ -1748,7 +1745,12 @@ impl Lbfgs {
                 self.forget_txn(&mut txn);
                 self.prepare_force_cap(g.view(), h0, max_atom);
                 let step = self.copy_work();
-                match self.accept_eon(x, f, g, step.as_slice().unwrap(), &mut txn, &mut evals, fg) {
+                let Some(step_slice) = step.as_slice() else {
+                    self.recycle(step);
+                    self.rollback_txn(txn);
+                    return CappedIter::Stop { evals };
+                };
+                match self.accept_eon(x, f, g, step_slice, &mut txn, &mut evals, fg) {
                     CappedProbe::Moved { stalled } => {
                         self.recycle(step);
                         self.commit_txn(txn);
