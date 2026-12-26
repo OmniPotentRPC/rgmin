@@ -78,6 +78,8 @@ class Method(enum.IntEnum):
 
     GROMACS_LBFGS = 31
 
+    MDMIN = 32
+
     PolakRibiere = 0
 
     FletcherReeves = 1
@@ -133,6 +135,8 @@ class Method(enum.IntEnum):
     Rcg = 30
 
     GromacsLbfgs = 31
+
+    MdMin = 32
 
 class Stop(enum.IntEnum):
     """

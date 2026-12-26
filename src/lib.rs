@@ -137,6 +137,8 @@ mod frozen;
 pub mod majorant;
 /// Embedded Riemannian manifolds (manopt_cpp proj / retr / transp).
 pub mod manifold;
+/// MDMin: velocity Verlet with the velocity reset onto the force.
+pub mod mdmin;
 mod minimize;
 /// Shifted Newton and Banerjee RFO on a dense Hessian.
 pub mod newton;
@@ -306,6 +308,7 @@ pub use manifold::{
     Positive, RiemannianManifold, SkewSymmetric, Spd, SpdMetric, SphereComplex, StiefelNp,
     StiefelRetraction, Symmetric, Unitary, constraint_reaction, tangent_dimension,
 };
+pub use mdmin::{ASE_DT as MDMIN_DT, ASE_MAXSTEP as MDMIN_MAXSTEP, MdMinState, mdmin_displacement};
 pub use method::Method;
 pub use minimize::{
     minimize, minimize_gromacs_lbfgs, minimize_method, minimize_method_hess,
@@ -330,8 +333,8 @@ pub use noise::{
 };
 pub use observer::{IterationObserver, IterationView, ObserverSignal};
 pub use ode12r::{
-    Ode12rState, Ode12rVerdict, inf_norm as ode12r_inf_norm, local_error as ode12r_local_error,
-    taken_step as ode12r_taken_step,
+    Ode12rScheme, Ode12rState, Ode12rVerdict, inf_norm as ode12r_inf_norm,
+    local_error as ode12r_local_error, taken_step as ode12r_taken_step,
 };
 pub use oracle::Oracle;
 pub use precon::exp_gate_open;

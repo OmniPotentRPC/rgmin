@@ -41,6 +41,7 @@ UNSEARCHED = (
     "fire2",
     "quickmin",
     "ode12r",
+    "mdmin",
     "bb",
     "sr1",
     "sr2",

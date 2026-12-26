@@ -1338,11 +1338,12 @@ fn lowest_eigenpair_elpa_is_unavailable() {
 /// the manifold API. ABI minor 80 adds `rgmin_solver_set_cell_block`.
 /// ABI minor 81 adds the per-iteration observer, `RGMIN_STOP_OBSERVER`,
 /// and layout revision 8. ABI minor 82 adds `rgmin_solver_set_fire_config`.
+/// ABI minor 83 adds `RGMIN_MDMIN`.
 #[test]
 fn abi_stamp_identifies_this_optimizer_layout() {
     let stamp = rgmin_abi_stamp();
     assert_eq!(stamp.abi_major, 1);
-    assert_eq!(stamp.abi_minor, 82);
+    assert_eq!(stamp.abi_minor, 83);
     assert_eq!(stamp.layout_revision, 8);
     assert_eq!(rgmin_stop_t::RGMIN_STOP_LINE_SEARCH_ROUNDING as i32, 9);
     assert_eq!(rgmin_stop_t::RGMIN_STOP_OBSERVER as i32, 10);

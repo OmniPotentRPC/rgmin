@@ -627,7 +627,7 @@ impl Solver {
     pub(super) fn refuse_constraint_settings(&self, set: &DistanceConstraints) -> Result<()> {
         set.fits(self.dim)?;
         // Riemannian CG cuts its manifold by the set instead of leaving it.
-        if self.manifold != ManifoldKind::Euclidean && !matches!(self.overlay, Overlay::Rcg(_)) {
+        if self.manifold != ManifoldKind::Euclidean && !matches!(&self.overlay, Overlay::Rcg(_)) {
             return Err(unsupported("a manifold other than Euclidean coordinates"));
         }
         if self.exp.is_some() {
@@ -645,12 +645,12 @@ impl Solver {
         if matches!(self.inner, Inner::Pso { .. }) {
             return Err(unsupported("particle swarm, which samples the whole box"));
         }
-        if matches!(self.overlay, Overlay::GromacsCg(_)) {
+        if matches!(&self.overlay, Overlay::GromacsCg(_)) {
             return Err(unsupported(
                 "GROMACS conjugate gradient, which has no constrained line search",
             ));
         }
-        if matches!(self.overlay, Overlay::GromacsLbfgs(_)) {
+        if matches!(&self.overlay, Overlay::GromacsLbfgs(_)) {
             return Err(unsupported("GROMACS L-BFGS, which rejects constraints"));
         }
         Ok(())
@@ -989,10 +989,10 @@ impl Solver {
     where
         O: DifferentiableObjective<f64> + ?Sized,
     {
-        if matches!(self.overlay, Overlay::GromacsSteep(_)) {
+        if matches!(&self.overlay, Overlay::GromacsSteep(_)) {
             return self.step_constrained_gromacs(obj, x);
         }
-        if matches!(self.overlay, Overlay::GpMin(_)) {
+        if matches!(&self.overlay, Overlay::GpMin(_)) {
             return Err(Error::GpMin {
                 what: "GPMin does not support holonomic distance constraints",
             });

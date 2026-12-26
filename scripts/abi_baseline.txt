@@ -9,6 +9,7 @@
 # ABI minor 78 adds rgmin_solver_set_exp_mu_floor.
 # ABI minor 80 adds rgmin_solver_set_cell_block.
 # ABI minor 82 adds rgmin_solver_set_fire_config.
+# ABI minor 83 adds RGMIN_MDMIN.
 rgmin_abi_compatible
 rgmin_abi_stamp
 rgmin_backward_error_floor

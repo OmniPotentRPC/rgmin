@@ -60,7 +60,7 @@ The [manifold guide](https://rgmin.rgoswami.me/howto/manifolds.html) lists the s
 
 ## Solver reference
 
-- The [solver reference](https://rgmin.rgoswami.me/reference/api.html) covers steepest descent, nonlinear and Riemannian conjugate gradients, BFGS, L-BFGS, SR1, SR2, Newton, RFO, Adam, PSO, FIRE, quick-min, Barzilai-Borwein, ODE12r, DIIS, Powell dogleg and Steihaug-Toint Newton-CG.
+- The [solver reference](https://rgmin.rgoswami.me/reference/api.html) covers steepest descent, nonlinear and Riemannian conjugate gradients, BFGS, L-BFGS, SR1, SR2, Newton, RFO, Adam, PSO, FIRE, quick-min, MDMin, Barzilai-Borwein, ODE12r, DIIS, Powell dogleg and Steihaug-Toint Newton-CG.
   Newton, RFO and the dogleg can take a Hessian from the host.
 - Conjugacy choices include Fletcher-Reeves, Polak-Ribiere, Polak-Ribiere-plus, Hestenes-Stiefel, Dai-Yuan, conjugate descent, Hager-Zhang, Liu-Storey and FR-PR.
   `Conjugacy::Hybrid` takes the maximum or minimum of two choices.

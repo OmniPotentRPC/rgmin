@@ -66,6 +66,7 @@ enum class Method {
     GromacsCg = RGMIN_GROMACS_CG,
     Rcg = RGMIN_RCG,
     GromacsLbfgs = RGMIN_GROMACS_LBFGS,
+    MdMin = RGMIN_MDMIN,
 };
 
 /** \c rgmin_status_t with a scoped name for each value. */
@@ -1382,7 +1383,7 @@ inline std::string SolverConfig::valid_methods() {
     return "adam, bb, bfgs, cg, conjugate_descent, dai_yuan, diis, dogleg, "
            "fire, fire2, fletcher_reeves, fr_pr, gromacs_cg, gromacs_lbfgs, gromacs_steep, "
            "hager_zhang, "
-           "hestenes_stiefel, lbfgs, liu_storey, newton, polak_ribiere, pso, "
+           "hestenes_stiefel, lbfgs, liu_storey, mdmin, newton, polak_ribiere, pso, "
            "quickmin, rcg, rfo, sd, sr1, sr2, steepest";
 }
 
@@ -1415,6 +1416,7 @@ inline Method method_from_name(std::string const& name) {
     if (name == "gromacs_lbfgs" || name == "gmx_lbfgs" || name == "gromacs_l_bfgs") {
         return Method::GromacsLbfgs;
     }
+    if (name == "mdmin" || name == "md_min") return Method::MdMin;
     if (name == "sd" || name == "steepest" || name == "steepest_descent") return Method::Steepest;
     if (name == "cg" || name == "pr" || name == "pr+" || name == "polak_ribiere") {
         return Method::PolakRibiere;
