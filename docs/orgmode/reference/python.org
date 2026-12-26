@@ -98,7 +98,9 @@ Those differ from the Rust =Control::default= (=gtol= 1e-5, =istep= 1) and from 
 
 A count must be an int, and a flag must be a bool.
 A kind or constant that the method ignores raises =ValueError= rather than being dropped.
-Method names are =adam=, =bb=, =bfgs=, =cg=, =conjugate_descent=, =dai_yuan=, =diis=, =dogleg=, =fire=, =fire2=, =fletcher_reeves=, =fr_pr=, =gromacs_lbfgs=, =hager_zhang=, =hestenes_stiefel=, =lbfgs=, =liu_storey=, =mdmin=, =newton=, =ode12r=, =polak_ribiere=, =pso=, =quickmin=, =rfo=, =sd=, =sr1=, =sr2= and =steepest=.
+Method names are =adam=, =bb=, =bfgs=, =cg=, =conjugate_descent=, =dai_yuan=, =diis=, =dogleg=, =eon_cg=, =fire=, =fire2=, =fletcher_reeves=, =fr_pr=, =gpmin=, =gromacs_cg=, =gromacs_lbfgs=, =gromacs_steep=, =hager_zhang=, =hestenes_stiefel=, =lbfgs=, =liu_storey=, =mdmin=, =newton=, =newton_cg=, =newton_pcg=, =ode12r=, =polak_ribiere=, =polak_ribiere_plus=, =pso=, =quickmin=, =rcg=, =rfo=, =sd=, =sr1=, =sr2=, and =steepest=.
+Hyphens and spaces match underscores.
+=gpmin= is a session token. It has no C method discriminant.
 
 * Module =rgmin= in the maturin package
 
@@ -169,8 +171,9 @@ Named classes: =LBFGS=, =FIRE=, =FIRE2=, =QuickMin=, =BFGS=, =SD=,
 =LBFGSLineSearch= subclasses =LBFGS=. Their constructors match ASE 3.29.0
 ([[https://gitlab.com/ase/ase/-/blob/3.29.0/ase/optimize/bfgslinesearch.py][BFGSLineSearch]],
 [[https://gitlab.com/ase/ase/-/blob/3.29.0/ase/optimize/lbfgs.py][LBFGS]]).
-=CG= defaults to Polak-Ribiere. The C ABI has no separate
-Polak-Ribiere+ value.
+=CG= defaults to Polak-Ribiere, the C method =RGMIN_POLAK_RIBIERE= (0).
+=beta= stores another conjugate-gradient method name. =polak_ribiere_plus=
+is =RGMIN_POLAK_RIBIERE_PLUS= (26).
 
 =run= returns a Python =bool=. =True= means the force criterion was
 met.

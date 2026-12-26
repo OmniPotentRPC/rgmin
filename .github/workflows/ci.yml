@@ -132,6 +132,7 @@ jobs:
         if: matrix.name == 'default'
         run: |
           python3 scripts/check_public_docs.py
+          python3 scripts/generate_docs_inventory.py --check
           python3 scripts/check_abi.py
           python3 scripts/check_header_docs.py
       - name: Tutorial examples

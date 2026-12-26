@@ -8,7 +8,12 @@ description = "Local first-order minimization and Riemannian steppers."
 repository = "https://github.com/OmniPotentRPC/rgmin"
 documentation = "https://rgmin.rgoswami.me/"
 readme = "README.md"
-exclude = ["bench/"]
+exclude = [
+    "bench/",
+    "docs/orgmode/reference/public-api.org",
+    "docs/source/reference/public-api.rst",
+    "llms-full.txt",
+]
 keywords = ["optimization", "conjugate-gradient", "linesearch"]
 categories = ["science", "mathematics"]
 authors = ["Rohit Goswami <rgoswami@ieee.org>"]

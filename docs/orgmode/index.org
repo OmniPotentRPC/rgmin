@@ -103,6 +103,7 @@ crate's ~Solver~; they do not grow a second optimizer.
    howto/install
    howto/session
    howto/configure
+   howto/method-catalog
    howto/fire
    howto/strong-scaling
    howto/constraints
@@ -158,6 +159,7 @@ crate's ~Solver~; they do not grow a second optimizer.
 
    reference/architecture
    reference/api
+   reference/public-api
    reference/constraints
    reference/constrained-dynamics
    reference/python

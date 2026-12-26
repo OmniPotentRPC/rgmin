@@ -173,6 +173,9 @@ Nocedal-Wright equation numbers are the contract:
 
 Narrative pages live in ~docs/orgmode/~, sorted by Diataxis into tutorials, how-to guides, explanation and reference.
 Edit the ~.org~ page.
+Write the public API inventory before the export with ~python scripts/generate_docs_inventory.py --write~, and check it with ~--check~.
+The generator reads ~[project.urls] Documentation~ and writes ~docs/orgmode/reference/public-api.org~, ~llms.txt~, and ~llms-full.txt~.
+Do not edit those three files by hand.
 ~meerkat.sphinx_site~ exports Org pages to reStructuredText and builds the manual via Pixi:
 
 #+begin_export rst
