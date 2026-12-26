@@ -21,7 +21,7 @@ Use Rust 1.89 or newer to create a project and install the release from crates.i
 ``` bash
 cargo new rosenbrock
 cd rosenbrock
-cargo add rgmin@=2.2.1 ndarray@0.17 eindir-core@0.6.0
+cargo add rgmin@=2.2.2 ndarray@0.17 eindir-core@0.6.0
 ```
 
 Save this program as `src/main.rs` and run `cargo run`.
@@ -122,7 +122,7 @@ See the [migration guide](https://rgmin.rgoswami.me/howto/lammps-migration.html)
 - `bench/atomistic` counts force calls on rgpot potentials. The `gate` Pixi task uses `bench/gate` to compare runs at the same stationary point with censoring.
 - `validation/` checks the algebra of interpolation, the two-loop map and FIRE 2.0 with SymPy.
   The [proof index](https://rgmin.rgoswami.me/reference/proofs.html) links to the formal statements in [proofs/lean](https://github.com/OmniPotentRPC/rgmin/tree/main/proofs/lean).
-- Edit `README.org` and the chapters in `docs/orgmode/`. Run `pixi run -e docs docs-export` to generate this page and the Sphinx sources.
+- Edit `README.org` and the chapters in `docs/orgmode/`. Run `pixi run -e docs docs-readme` to regenerate `README.md` and `pixi run -e docs docbld` to build the manual.
   `docs/source/references.bib` supplies the [bibliography](https://rgmin.rgoswami.me/reference/bibliography.html).
 - For the C reference, run `scripts/get_doxyyoda.sh` and then `doxygen docs/source/Doxyfile_doxyyoda.cfg`.
   See [doxyYoda](https://github.com/HaoZeke/doxyYoda) for the theme and [branding](https://github.com/OmniPotentRPC/rgmin/blob/main/branding/logo/README.md) for the mark.

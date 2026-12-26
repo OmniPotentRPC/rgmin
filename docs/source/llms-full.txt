@@ -1,8 +1,0 @@
-# rgmin — Full Reference Summary
-
-rgmin (`v1.0.0`) provides Rust, C ABI, and Python local minimization and Riemannian optimization routines over `eindir` objectives (L-BFGS, BFGS, CG, FIRE, quickmin, damped dynamics, trust-region and eigensolver backends).
-
-## Links
-- Documentation: https://rgmin.rgoswami.me/
-- Repository: https://github.com/OmniPotentRPC/rgmin
-- Index: https://rgmin.rgoswami.me/llms.txt

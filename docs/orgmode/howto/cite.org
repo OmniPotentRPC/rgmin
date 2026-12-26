@@ -8,19 +8,10 @@ This page gives a BibTeX entry for rgmin that names the version you ran.
 
 ** Get the entry
 
-# The paragraph is one cogapp block, so the comment lines do not split it.
-# [[[cog
-# import rgmin_version as v
-# cog.outl("~CITATION.cff~ at the top of the repository is the citation record, in the Citation File Format (CFF).")
-# cog.outl(f"It names version {v.VERSION}, dated {v.RELEASE_DATE_LONG}.")
-# cog.outl("cffconvert turns it into BibTeX.")
-# cog.outl("Run it at the top of a checkout:")
-# ]]]
 ~CITATION.cff~ at the top of the repository is the citation record, in the Citation File Format (CFF).
-It names version 2.2.1, dated 24 December 2026.
+It names version 2.2.2 and its release date.
 cffconvert turns it into BibTeX.
 Run it at the top of a checkout:
-# [[[end]]]
 
 #+begin_src bash
 pip install cffconvert
@@ -56,16 +47,9 @@ cargo tree -p rgmin --depth 0
 
 With the release from crates.io, it prints:
 
-# [[[cog
-# import rgmin_version as v
-# cog.outl("#+begin_example")
-# cog.outl(f"rgmin v{v.VERSION}")
-# cog.outl("#+end_example")
-# ]]]
 #+begin_example
-rgmin v2.2.1
+rgmin v2.2.2
 #+end_example
-# [[[end]]]
 
 With the ~develop~ branch, the short commit follows the ~#~:
 

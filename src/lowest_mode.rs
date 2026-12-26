@@ -505,9 +505,9 @@ pub fn lowest_mode_slepc<H: ApplyHessian + ?Sized>(
     #[cfg(feature = "slepc")]
     {
         let n = seed.len();
-        let seed_owned = seed.to_owned();
+        let seed_vec: Vec<f64> = seed.iter().copied().collect();
         let (vector, value, actions) = crate::slepc_eps::solve(
-            seed_owned.as_slice().unwrap(),
+            &seed_vec,
             params.nev.max(1),
             params.krylov_dim(n),
             params.iterations(n),
@@ -552,12 +552,12 @@ where
     #[cfg(feature = "primme")]
     {
         let n = seed.len();
-        let seed_owned = seed.to_owned();
+        let seed_vec: Vec<f64> = seed.iter().copied().collect();
         let apply = |v: &[f64]| h.apply_hessian(x, ArrayView1::from(v));
         let (vector, value, actions) = if t.kind() != PreconditionerKind::None {
             let pre = |v: &[f64]| t.apply_preconditioner(x, ArrayView1::from(v));
             crate::primme_eps::solve(
-                seed_owned.as_slice().unwrap(),
+                &seed_vec,
                 params.nev.max(1),
                 params.iterations(n),
                 params.tolerance(),
@@ -566,7 +566,7 @@ where
             )?
         } else {
             crate::primme_eps::solve(
-                seed_owned.as_slice().unwrap(),
+                &seed_vec,
                 params.nev.max(1),
                 params.iterations(n),
                 params.tolerance(),
@@ -606,9 +606,9 @@ pub fn lowest_mode_libkrylov<H: ApplyHessian + ?Sized>(
     #[cfg(feature = "libkrylov")]
     {
         let n = seed.len();
-        let seed_owned = seed.to_owned();
+        let seed_vec: Vec<f64> = seed.iter().copied().collect();
         let (vector, value, actions) = crate::libkrylov_eps::solve(
-            seed_owned.as_slice().unwrap(),
+            &seed_vec,
             params.nev.max(1),
             params.iterations(n),
             params.krylov_dim(n),

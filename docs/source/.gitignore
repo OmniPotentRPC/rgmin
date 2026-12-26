@@ -1,0 +1,4 @@
+# Generated at build time by meerkat.sphinx_site and docs/render_performance.py.
+*.rst
+**/*.rst
+changelog.md

@@ -17,6 +17,10 @@ defaults:
     shell: bash
 
 jobs:
+  tag:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    uses: stackhands/.github/.github/workflows/release-tag.yml@77b2459c70fae932514bb7d581046b78b79a94bc # main
+
   sdist:
     name: sdist
     runs-on: ubuntu-24.04
@@ -183,14 +187,15 @@ jobs:
   # stops after the tests.
   publish:
     name: upload to PyPI
-    needs: [sdist, sdist-wheel, wheels]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [tag, sdist, sdist-wheel, wheels]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment:
       name: pypi
       url: https://pypi.org/project/rgmin/${{ needs.sdist.outputs.version }}/
     permissions:
+      contents: read
       id-token: write # PyPI exchanges this OIDC token for a short-lived upload token.
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -228,3 +233,24 @@ jobs:
           echo "rgmin ${version}: ${sdists[0]} and ${#wheels[@]} wheels"
 
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          skip-existing: true
+
+      - uses: stackhands/.github/.github/actions/verify-pypi@77b2459c70fae932514bb7d581046b78b79a94bc # main
+        with:
+          path: dist
+
+  release:
+    name: publish GitHub release
+    needs: [tag, sdist, sdist-wheel, wheels, publish]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: stackhands/.github/.github/actions/release@77b2459c70fae932514bb7d581046b78b79a94bc # main
+        with:
+          artifacts: "pypi-*"

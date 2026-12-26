@@ -24,14 +24,11 @@ fn unpack(x: &Array1<f64>) -> [[f64; 3]; 3] {
 }
 
 fn pack(r: [[f64; 3]; 3]) -> Array1<f64> {
-    Array1::from_shape_vec(9, {
-        let mut v = Vec::with_capacity(9);
-        for row in &r {
-            v.extend_from_slice(row);
-        }
-        v
-    })
-    .unwrap()
+    let mut v = Vec::with_capacity(9);
+    for row in &r {
+        v.extend_from_slice(row);
+    }
+    Array1::from_vec(v)
 }
 
 fn mul(a: [[f64; 3]; 3], b: [[f64; 3]; 3]) -> [[f64; 3]; 3] {

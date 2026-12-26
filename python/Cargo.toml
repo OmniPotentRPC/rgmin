@@ -1,8 +1,6 @@
 [package]
 name = "rgmin-py"
-# [[[cog import rgmin_version as v; cog.outl(f'version = "{v.VERSION}"')]]]
-version = "2.2.1"
-# [[[end]]]
+version = "2.2.2"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"

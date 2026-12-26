@@ -322,15 +322,20 @@ impl Solver {
         if let Inner::Lbfgs(solver) = &mut self.inner {
             solver.recycle(step_owned);
         }
-        {
-            let prev = self.saved_x.as_slice().unwrap();
-            let xs = x.as_slice().unwrap();
-            let gold = self.last_grad.as_slice().unwrap();
-            let gnew = self.scratch.as_slice().unwrap();
+        if let (Some(prev), Some(xs), Some(gold), Some(gnew)) = (
+            self.saved_x.as_slice(),
+            x.as_slice(),
+            self.last_grad.as_slice(),
+            self.scratch.as_slice(),
+        ) {
             if let Inner::Lbfgs(solver) = &mut self.inner {
                 solver.store_pos_diff(prev, xs, gold, gnew, &mut txn);
                 solver.commit_txn(txn);
             }
+        } else {
+            return Err(Error::Oracle {
+                what: "non-contiguous vector storage in fill step",
+            });
         }
         std::mem::swap(&mut self.last_grad, &mut self.scratch);
         self.steps += 1;
@@ -568,20 +573,22 @@ impl Solver {
     where
         F: FnMut(ArrayView1<f64>, &mut Array1<f64>) -> f64,
     {
+        let non_contig = || Error::Oracle {
+            what: "non-contiguous vector storage in FIRE fill step",
+        };
         let n = x.len();
-        let xs = x.as_slice().unwrap();
-        let gs = self.last_grad.as_slice().unwrap();
-        let mut sx = self.saved_x.as_slice_mut().unwrap();
-        if sx.len() != n {
+        let xs = x.as_slice().ok_or_else(non_contig)?;
+        let gs = self.last_grad.as_slice().ok_or_else(non_contig)?;
+        if self.saved_x.len() != n || self.saved_x.as_slice_mut().is_none() {
             self.saved_x = Array1::from_vec(xs.to_vec());
-            sx = self.saved_x.as_slice_mut().unwrap();
+        } else {
+            let sx = self.saved_x.as_slice_mut().ok_or_else(non_contig)?;
+            sx.copy_from_slice(xs);
         }
-        sx.copy_from_slice(xs);
-        let mut force = self.scratch.as_slice_mut().unwrap();
-        if force.len() != n {
+        if self.scratch.len() != n || self.scratch.as_slice_mut().is_none() {
             self.scratch = Array1::zeros(n);
-            force = self.scratch.as_slice_mut().unwrap();
         }
+        let force = self.scratch.as_slice_mut().ok_or_else(non_contig)?;
         for i in 0..n {
             force[i] = -gs[i];
         }
@@ -590,21 +597,18 @@ impl Solver {
                 return Err(Error::FireStalled { steps: self.steps });
             };
             let dt = state.dt;
-            let vel = state.vel.as_slice_mut().unwrap();
-            let dx = self.scratch_b.as_slice_mut().unwrap();
+            let vel = state.vel.as_slice_mut().ok_or_else(non_contig)?;
+            let dx = self.scratch_b.as_slice_mut().ok_or_else(non_contig)?;
             for i in 0..n {
                 vel[i] += force[i] * dt;
                 dx[i] = vel[i] * dt;
             }
         }
-        // The checkpoint above is dropped. Retake it before the kick so a
-        // non-finite trial can undo the velocity. Done inside the block
-        // next to the kick; `saved` is re-read below via the state.
         let cap = self.atom_maxmove.or(self.control.maxmove_cap());
         {
-            let dx = self.scratch_b.as_slice().unwrap();
-            let origin = self.saved_x.as_slice().unwrap();
-            let xv = x.as_slice_mut().unwrap();
+            let dx = self.scratch_b.as_slice().ok_or_else(non_contig)?;
+            let origin = self.saved_x.as_slice().ok_or_else(non_contig)?;
+            let xv = x.as_slice_mut().ok_or_else(non_contig)?;
             for i in 0..n {
                 xv[i] = origin[i] + dx[i];
             }
@@ -618,8 +622,8 @@ impl Solver {
             return Err(non_finite());
         }
         if let Inner::Fire(state) = &mut self.inner {
-            let g = self.last_grad.as_slice().unwrap();
-            let force = self.scratch.as_slice_mut().unwrap();
+            let g = self.last_grad.as_slice().ok_or_else(non_contig)?;
+            let force = self.scratch.as_slice_mut().ok_or_else(non_contig)?;
             for i in 0..n {
                 force[i] = -g[i];
             }
