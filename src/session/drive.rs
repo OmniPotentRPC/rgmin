@@ -308,7 +308,7 @@ impl Solver {
             });
         };
         // A metric spreads a force on a free coordinate into a frozen one.
-        if let Some(mask) = self.frozen_mask(n) {
+        if let Some(mask) = self.frozen_mask(take.step.len()) {
             mask.clear(&mut take.step);
         }
         self.saved_x.assign(x);
