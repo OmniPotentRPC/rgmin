@@ -126,6 +126,7 @@ environment = { PATH = "$USERPROFILE\\.cargo\\bin;$PATH" }
 [tool.pytest.ini_options]
 markers = [
   "thread_unsafe: run single-threaded under pytest-run-parallel",
+  "iterations(n): repeat a test under pytest-run-parallel",
 ]
 
 [tool.mypy]

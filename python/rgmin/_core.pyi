@@ -269,11 +269,45 @@ class Solver:
         One Newton, RFO, or dogleg step. ``hessian(x)`` returns an ``(n, n)`` matrix.
         """
 
+    def forget(self) -> None:
+        """Drop the method memory. The next step starts from the point it is given."""
+
+    def pair_count(self) -> int:
+        """Stored L-BFGS pairs."""
+
+    def push_pair(self, s: NDArray[numpy.float64], y: NDArray[numpy.float64]) -> None:
+        """
+        Store one L-BFGS pair ``(s, y)``.
+
+        Each vector must be a C-contiguous float64 array of length ``dim``.
+        Any other dtype or layout raises ``TypeError``.
+        A pair the curvature gate rejects is declined.
+        """
+
     def set_maxmove(self, maxmove: float) -> None:
         """Euclidean step cap. A negative or infinite value clears every cap."""
 
     def set_atom_maxmove(self, maxmove: float) -> None:
         """Per-atom step cap. A non-positive value clears it."""
+
+    def set_lbfgs_scaled(self, cap: float) -> None:
+        """ASE length control. A non-positive cap restores 0.2."""
+
+    def set_lbfgs_fixed_h0(self, h0: float) -> None:
+        """
+        Fixed initial inverse-Hessian scale on BFGS or L-BFGS.
+
+        A non-positive or non-finite scale is refused.
+        """
+
+    def set_fire_config(self, dt: float, dt_max: float, n_min: int, f_inc: float, f_dec: float, alpha: float, f_alpha: float) -> None:
+        """FIRE integrator parameters. The velocity is cleared."""
+
+    def set_fire_preset(self, name: str) -> None:
+        """FIRE 2.0 parameter set. ``guenole2020`` is Table 1 of Guenole 2020."""
+
+    def set_fire_abc(self, on: bool) -> None:
+        """ABC-FIRE on a FIRE 2.0 session."""
 
 def minimize(f_and_grad: Callable[[NDArray[numpy.float64]], tuple[float, NDArray[numpy.float64]]], x0: NDArray[numpy.float64], method: object, *, callback: Callable[[object], object] | None = None, **kwargs) -> tuple[Report, NDArray[numpy.float64]]:
     """

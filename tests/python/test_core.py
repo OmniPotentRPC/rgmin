@@ -593,3 +593,33 @@ def test_session_callback_sees_the_iterate_that_ends_the_run(method: str) -> Non
     np.testing.assert_array_equal(last_x, x)
     assert last_grad_norm == report.grad_norm
     assert last_grad_norm < 1e-6
+
+
+def test_push_pair_stores_a_contiguous_float64_pair() -> None:
+    solver = rgmin.Solver(2, rgmin.SolverConfig("lbfgs"))
+    s = np.array([0.1, -0.2], dtype=np.float64)
+    y = np.array([0.2, -0.4], dtype=np.float64)
+    solver.push_pair(s, y)
+    assert solver.pair_count() == 1
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        np.ones(2, dtype=np.float32),
+        np.ones(2, dtype=np.int64),
+        np.ones(4, dtype=np.float64)[::2],
+        [0.1, -0.2],
+    ],
+)
+def test_push_pair_refuses_a_layout_other_than_contiguous_float64(bad: object) -> None:
+    solver = rgmin.Solver(2, rgmin.SolverConfig("lbfgs"))
+    good = np.ones(2, dtype=np.float64)
+    with pytest.raises(TypeError, match="must be a C-contiguous"):
+        solver.push_pair(bad, good)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="must be a C-contiguous"):
+        solver.push_pair(good, bad)  # type: ignore[arg-type]
+    assert solver.pair_count() == 0
+    stored = np.ascontiguousarray(np.ones(4, dtype=np.float64)[::2])
+    solver.push_pair(stored, stored)
+    assert solver.pair_count() == 1
