@@ -175,6 +175,24 @@ Named classes: =LBFGS=, =FIRE=, =FIRE2=, =QuickMin=, =BFGS=, =SD=,
 =beta= stores another conjugate-gradient method name. =polak_ribiere_plus=
 is =RGMIN_POLAK_RIBIERE_PLUS= (26).
 
+=LBFGS= keeps the eOn curvature probe unless ~eon_cap=False~, which
+selects ASE length control and a fixed inverse Hessian =I / alpha=.
+=alpha= must be positive and finite. =memory= defaults to 100.
+=maxstep= above 1 Å raises =ValueError=.
+A cell filter keeps strong Wolfe search, including when =eon_cap= is
+false and =use_line_search= is false.
+=FIRE= and =FIRE2= take ASE's time-step arguments. A positive =maxstep=
+is a Euclidean cap. =FIRE= passes =Nmin + 1= because the session counts
+the current downhill step before the comparison ASE makes after it.
+=BFGS= scales the value and gradient by =1 / alpha=, so the first step
+is =-g / alpha=. =alpha= defaults to 70.
+=replay_trajectory= pushes secant pairs from an ASE trajectory into
+=LBFGS=. Other classes raise =TypeError=.
+=step(forces)= accepts the legacy argument and ignores it. The
+calculator supplies the forces.
+=read= and =dump= stay unimplemented except on =BFGSLineSearch= and
+=LBFGSLineSearch=.
+
 =run= returns a Python =bool=. =True= means the force criterion was
 met.
 =NotImplementedError= means =restart=, =read=, or =dump= on a class
