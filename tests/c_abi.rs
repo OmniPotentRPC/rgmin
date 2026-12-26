@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use dlpk::sys::{DLDeviceType, DLManagedTensorVersioned};
 use eindir_core::ffi::{
-    eindir_abi_stamp_t, eindir_core_abi_stamp, eindir_objective_t, eindir_status_t,
+    EINDIR_ABI_FEATURE_BATCH, EINDIR_ABI_FEATURE_GRADIENT, eindir_abi_stamp_t,
+    eindir_core_abi_stamp, eindir_objective_t, eindir_status_t,
 };
 use ndarray::{Array1, Array2};
 use rgmin::bfgs_hessian_update_checked;
@@ -814,12 +815,21 @@ fn c_abi_eindir_layout_1_stamp_is_refused() {
     };
     let native = eindir_core_abi_stamp();
     assert_eq!(native.objective_layout, 3);
+    // The stamp eindir-core 0.6.0 returns: seven pointer-sized fields.
     let stamp = eindir_abi_stamp_t {
+        abi_major: 1,
         abi_minor: 0,
         objective_layout: 1,
-        objective_size: native.objective_size - std::mem::size_of::<*const ()>(),
-        ..native
+        objective_size: 7 * std::mem::size_of::<*const ()>(),
+        objective_align: std::mem::align_of::<*const ()>(),
+        dlpack_major: 1,
+        dlpack_minor: 0,
+        features: EINDIR_ABI_FEATURE_GRADIENT | EINDIR_ABI_FEATURE_BATCH,
     };
+    assert_eq!(
+        stamp.objective_size + std::mem::size_of::<*const ()>(),
+        native.objective_size
+    );
     let start = x;
     let status = unsafe {
         rgmin_minimize_eindir(
