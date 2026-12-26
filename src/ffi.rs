@@ -537,10 +537,20 @@ thread_local! {
 
 fn set_last_error(msg: &str) {
     LAST_ERROR.with(|cell| {
-        let c = CString::new(msg).unwrap_or_else(|_| CString::new("(interior NUL)").unwrap());
+        let c = CString::new(msg).unwrap_or_else(|_| CString::from(c"(interior NUL)"));
         *cell.borrow_mut() = c;
     });
     LAST_CONSTRAINT.with(|kind| kind.set(rgmin_constraint_error_t::RGMIN_CONSTRAINT_NONE));
+}
+
+fn copy_array1_to_slice(src: &Array1<f64>, dst: &mut [f64]) {
+    if let Some(slice) = src.as_slice() {
+        dst.copy_from_slice(slice);
+    } else {
+        for (slot, &value) in dst.iter_mut().zip(src.iter()) {
+            *slot = value;
+        }
+    }
 }
 
 /// Run `f` on the session behind `solver`. A null handle does nothing.
@@ -1134,7 +1144,10 @@ where
         let curv_ptr = self.curv?;
         let curv_fn: rgmin_curv_fn = unsafe { std::mem::transmute(curv_ptr) };
         let user = self.user as *mut c_void;
-        let mut s = self.scratch.lock().expect("ffi scratch");
+        let mut s = self
+            .scratch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let xt = s.x_tensor(x);
         let dt = match d.as_slice() {
             Some(sl) => s.out.point_at(sl.as_ptr() as *mut f64, sl.len()),
@@ -2023,18 +2036,27 @@ impl CallbackFailure {
     }
 
     fn is_set(&self) -> bool {
-        self.0.lock().expect("ffi failure").is_some()
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
     }
 
     fn record(&self, status: rgmin_status_t, which: &'static str) {
-        let mut slot = self.0.lock().expect("ffi failure");
+        let mut slot = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if slot.is_none() {
             *slot = Some((status, which));
         }
     }
 
     fn get(&self) -> Option<(rgmin_status_t, &'static str)> {
-        *self.0.lock().expect("ffi failure")
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -2054,7 +2076,10 @@ impl Preconditioner for CVecPrecond<'_> {
         if self.failure.is_set() {
             return Array1::from_elem(m, f64::NAN);
         }
-        let mut s = self.scratch.lock().expect("ffi scratch");
+        let mut s = self
+            .scratch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let rt = s.x_tensor(r);
         let mut z = Array1::zeros(m);
         let zt = s.out.point_at(z.as_mut_ptr(), m);
@@ -2092,7 +2117,9 @@ fn c_oracle_hvp_fg<'a>(
             if failure.is_set() {
                 return (f64::INFINITY, Array1::from_elem(m, f64::NAN));
             }
-            let mut s = fg_scratch.lock().expect("ffi scratch");
+            let mut s = fg_scratch
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let xt = s.x_tensor(xv);
             let mut value = 0.0;
             let mut g = Array1::zeros(m);
@@ -2110,9 +2137,13 @@ fn c_oracle_hvp_fg<'a>(
             if failure.is_set() {
                 return Array1::from_elem(m, f64::NAN);
             }
-            let mut s = hvp_x.lock().expect("ffi scratch");
+            let mut s = hvp_x
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let xt = s.x_tensor(xv);
-            let mut vs = hvp_v.lock().expect("ffi scratch");
+            let mut vs = hvp_v
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let vt = vs.x_tensor(vv);
             let mut hv = Array1::zeros(m);
             let ht = vs.out.point_at(hv.as_mut_ptr(), m);
@@ -2351,7 +2382,9 @@ unsafe fn minimize_eindir_named(
         let obj = Oracle::unbounded(dim, move |xv| {
             let objective = objective_addr as *const eindir_objective_t;
             let m = xv.len();
-            let mut s = scratch.lock().expect("ffi scratch");
+            let mut s = scratch
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let xt = s.x_tensor(xv);
             let mut value = 0.0;
             let eval_status = unsafe { eindir_objective_eval(objective, xt, &mut value) };
@@ -4259,7 +4292,7 @@ pub unsafe extern "C" fn rgmin_constraints_constrain(
     let mut moved = Array1::from(out.to_vec());
     match set.constrain(anchor, &mut moved) {
         Ok(_) => {
-            out.copy_from_slice(moved.as_slice().expect("contiguous"));
+            copy_array1_to_slice(&moved, out);
             rgmin_status_t::RGMIN_SUCCESS
         }
         Err(e) => status_from_error(&e),
@@ -4780,8 +4813,7 @@ pub unsafe extern "C" fn rgmin_solver_report_gradient(
         set_last_error("rgmin_solver_report_gradient: n does not match session dim");
         return rgmin_status_t::RGMIN_INVALID_PARAMETER;
     }
-    unsafe { slice::from_raw_parts_mut(out, n) }
-        .copy_from_slice(grad.as_slice().expect("contiguous"));
+    copy_array1_to_slice(grad, unsafe { slice::from_raw_parts_mut(out, n) });
     rgmin_status_t::RGMIN_SUCCESS
 }
 
@@ -4900,7 +4932,7 @@ pub unsafe extern "C" fn rgmin_linesearch(
     let out = unsafe { slice::from_raw_parts_mut(x_out, n) };
     match step {
         SearchStep::Evaluate { alpha: a, x } => {
-            out.copy_from_slice(x.as_slice().expect("contiguous"));
+            copy_array1_to_slice(&x, out);
             unsafe {
                 *alpha = a;
                 *value = 0.0;
@@ -4912,7 +4944,7 @@ pub unsafe extern "C" fn rgmin_linesearch(
             value: v,
             alpha: a,
         } => {
-            out.copy_from_slice(x.as_slice().expect("contiguous"));
+            copy_array1_to_slice(&x, out);
             unsafe {
                 *alpha = a;
                 *value = v;
@@ -4965,7 +4997,7 @@ pub unsafe extern "C" fn rgmin_solver_search_direction(
     } {
         Ok(d) => {
             let out = unsafe { std::slice::from_raw_parts_mut(dir, n) };
-            out.copy_from_slice(d.as_slice().unwrap());
+            copy_array1_to_slice(&d, out);
             rgmin_status_t::RGMIN_SUCCESS
         }
         Err(e) => status_from_error(&e),
@@ -5046,7 +5078,9 @@ fn c_oracle(
         let grad_fn: rgmin_grad_fn = unsafe { std::mem::transmute(grad_ptr) };
         let user = user_addr as *mut c_void;
         let m = xv.len();
-        let mut s = scratch.lock().expect("ffi scratch");
+        let mut s = scratch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let xt = s.x_tensor(xv);
         let mut value = 0.0;
         let ev_st = unsafe { eval_fn(user, xt, &mut value) };
@@ -5083,7 +5117,9 @@ fn c_oracle_hess(
             let grad_fn: rgmin_grad_fn = unsafe { std::mem::transmute(grad_ptr) };
             let user = user_addr as *mut c_void;
             let m = xv.len();
-            let mut s = scratch.lock().expect("ffi scratch");
+            let mut s = scratch
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let xt = s.x_tensor(xv);
             let mut value = 0.0;
             let ev_st = unsafe { eval_fn(user, xt, &mut value) };
@@ -5098,12 +5134,12 @@ fn c_oracle_hess(
         move |xv| {
             let hess_fn: rgmin_hess_fn = unsafe { std::mem::transmute(hess_ptr) };
             let user = user_addr as *mut c_void;
-            let mut s = hscratch.lock().expect("ffi scratch");
+            let mut s = hscratch
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let xt = s.x_tensor(xv);
             let mut h = Array2::zeros((n, n));
-            let ht = s
-                .out
-                .point_at(h.as_slice_mut().expect("contiguous").as_mut_ptr(), n * n);
+            let ht = s.out.point_at(h.as_mut_ptr(), n * n);
             let st = unsafe { hess_fn(user, xt, ht) };
             if st != rgmin_status_t::RGMIN_SUCCESS {
                 // A failed Hessian is no Hessian: NaN poisons the
@@ -5137,7 +5173,9 @@ fn c_oracle_hvp(
             let grad_fn: rgmin_grad_fn = unsafe { std::mem::transmute(grad_ptr) };
             let user = user_addr as *mut c_void;
             let m = xv.len();
-            let mut s = fg_scratch.lock().expect("ffi scratch");
+            let mut s = fg_scratch
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let xt = s.x_tensor(xv);
             let mut value = 0.0;
             let ev_st = unsafe { eval_fn(user, xt, &mut value) };
@@ -5152,9 +5190,13 @@ fn c_oracle_hvp(
         move |xv, vv| {
             let hvp_fn: rgmin_hvp_fn = unsafe { std::mem::transmute(hvp_ptr) };
             let user = user_addr as *mut c_void;
-            let mut s = hvp_x.lock().expect("ffi scratch");
+            let mut s = hvp_x
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let xt = s.x_tensor(xv);
-            let mut vs = hvp_v.lock().expect("ffi scratch");
+            let mut vs = hvp_v
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let vt = vs.x_tensor(vv);
             let mut hv = Array1::zeros(vv.len());
             let ht = vs.out.point_at(hv.as_mut_ptr(), hv.len());
@@ -5179,7 +5221,9 @@ fn c_oracle_fg(
         let fg_fn: rgmin_evalgrad_fn = unsafe { std::mem::transmute(fg_ptr) };
         let user = user_addr as *mut c_void;
         let m = xv.len();
-        let mut s = scratch.lock().expect("ffi scratch");
+        let mut s = scratch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let xt = s.x_tensor(xv);
         let mut value = 0.0;
         let mut g = Array1::zeros(m);
@@ -5209,7 +5253,9 @@ fn c_oracle_hess_fg(
             let fg_fn: rgmin_evalgrad_fn = unsafe { std::mem::transmute(fg_ptr) };
             let user = user_addr as *mut c_void;
             let m = xv.len();
-            let mut s = scratch.lock().expect("ffi scratch");
+            let mut s = scratch
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let xt = s.x_tensor(xv);
             let mut value = 0.0;
             let mut g = Array1::zeros(m);
@@ -5223,12 +5269,12 @@ fn c_oracle_hess_fg(
         move |xv| {
             let hess_fn: rgmin_hess_fn = unsafe { std::mem::transmute(hess_ptr) };
             let user = user_addr as *mut c_void;
-            let mut s = hscratch.lock().expect("ffi scratch");
+            let mut s = hscratch
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let xt = s.x_tensor(xv);
             let mut h = Array2::zeros((n, n));
-            let ht = s
-                .out
-                .point_at(h.as_slice_mut().expect("contiguous").as_mut_ptr(), n * n);
+            let ht = s.out.point_at(h.as_mut_ptr(), n * n);
             let st = unsafe { hess_fn(user, xt, ht) };
             if st != rgmin_status_t::RGMIN_SUCCESS {
                 return Array2::from_elem((n, n), f64::NAN);
@@ -5248,7 +5294,7 @@ fn write_report(
         Ok(s) => s,
         Err(st) => return st,
     };
-    dest.copy_from_slice(rep.coords.as_slice().expect("contiguous"));
+    copy_array1_to_slice(&rep.coords, dest);
     unsafe {
         store_report(out, report_to_c(&rep), (*solver).layout);
         (*solver).grad = rep.grad;
@@ -5502,7 +5548,7 @@ fn lbfgs_direction_c(
     match outcome {
         Ok(direction) => {
             let out = unsafe { slice::from_raw_parts_mut(dir, n) };
-            out.copy_from_slice(direction.as_slice().expect("contiguous"));
+            copy_array1_to_slice(&direction, out);
             rgmin_status_t::RGMIN_SUCCESS
         }
         Err(err) => status_from_error(&err),
@@ -5808,7 +5854,7 @@ fn write_one_shot(
         Ok(s) => s,
         Err(st) => return st,
     };
-    dest.copy_from_slice(rep.coords.as_slice().expect("contiguous"));
+    copy_array1_to_slice(&rep.coords, dest);
     let mut report = report_to_c(rep);
     report.stop = stop;
     unsafe { store_report(out, report, layout) };

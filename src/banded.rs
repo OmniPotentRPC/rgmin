@@ -290,11 +290,11 @@ impl BandedSymmetric {
         while first < leading {
             let last = (first + self.panel).min(leading);
             self.factor_panel(first, last, &mut log_det)?;
-            self.update_band(first, last, &mut square);
-            self.update_border(first, last);
+            self.update_band(first, last, &mut square)?;
+            self.update_border(first, last)?;
             first = last;
         }
-        Ok(self.remainder(leading, log_det.value()))
+        self.remainder(leading, log_det.value())
     }
 
     /// Factor columns `first..last` within the panel and scale their rows, so
@@ -336,7 +336,12 @@ impl BandedSymmetric {
 
     /// Subtract the outer product of the factored rows `first..last` from the
     /// banded rows behind them.
-    fn update_band(&mut self, first: usize, last: usize, square: &mut [f64]) {
+    fn update_band(
+        &mut self,
+        first: usize,
+        last: usize,
+        square: &mut [f64],
+    ) -> Result<(), BandedError> {
         let end = self.reach[last - 1];
         let stride = self.stride;
         let (done, open) = self.band.split_at_mut(last * stride);
@@ -352,10 +357,14 @@ impl BandedSymmetric {
         while top < end {
             let bottom = (top + STRIP).min(end);
             let size = bottom - top;
-            let left = factor(top, bottom);
+            let left = factor(top, bottom)?;
             let square = &mut square[..size * size];
-            let mut product = ArrayViewMut2::from_shape((size, size), &mut *square)
-                .expect("the scratch square has size * size entries");
+            let mut product =
+                ArrayViewMut2::from_shape((size, size), &mut *square).map_err(|_| {
+                    BandedError::InvalidOption {
+                        what: "scratch square shape mismatch",
+                    }
+                })?;
             general_mat_mul(1.0, &left.t(), &left, 0.0, &mut product);
             for (i, line) in square.chunks_exact(size).enumerate() {
                 let row = &mut open[(top - last + i) * stride..][..size - i];
@@ -363,18 +372,20 @@ impl BandedSymmetric {
             }
             if bottom < end {
                 let start = (top - last) * stride + size;
-                let mut target = block_mut(&mut open[start..], size, end - bottom, stride);
-                general_mat_mul(-1.0, &left.t(), &factor(bottom, end), 1.0, &mut target);
+                let mut target = block_mut(&mut open[start..], size, end - bottom, stride)?;
+                let right = factor(bottom, end)?;
+                general_mat_mul(-1.0, &left.t(), &right, 1.0, &mut target);
             }
             top = bottom;
         }
+        Ok(())
     }
 
     /// The same update for the border rows, behind the panel.
-    fn update_border(&mut self, first: usize, last: usize) {
+    fn update_border(&mut self, first: usize, last: usize) -> Result<(), BandedError> {
         let end = self.reach[last - 1];
         if self.borders == 0 || end == last {
-            return;
+            return Ok(());
         }
         let stride = self.stride;
         let factor = block(
@@ -382,9 +393,11 @@ impl BandedSymmetric {
             last - first,
             end - last,
             stride,
-        );
+        )?;
         let border = ArrayViewMut2::from_shape((self.borders, self.reach.len()), &mut self.border)
-            .expect("one full row per border row");
+            .map_err(|_| BandedError::InvalidOption {
+                what: "border storage shape mismatch",
+            })?;
         let (done, mut open) = border.split_at(Axis(1), last);
         general_mat_mul(
             -1.0,
@@ -393,10 +406,15 @@ impl BandedSymmetric {
             1.0,
             &mut open.slice_mut(s![.., ..end - last]),
         );
+        Ok(())
     }
 
     /// Collect what is left behind `leading` eliminated rows.
-    fn remainder(mut self, leading: usize, log_det: f64) -> LeadingElimination {
+    fn remainder(
+        mut self,
+        leading: usize,
+        log_det: f64,
+    ) -> Result<LeadingElimination, BandedError> {
         let rows = self.reach.len();
         let banded = rows - leading;
         let order = banded + self.borders;
@@ -413,12 +431,19 @@ impl BandedSymmetric {
             }
         }
         if self.borders > 0 {
-            let border = ArrayView2::from_shape((self.borders, rows), &self.border)
-                .expect("one full row per border row");
+            let border =
+                ArrayView2::from_shape((self.borders, rows), &self.border).map_err(|_| {
+                    BandedError::InvalidOption {
+                        what: "border storage shape mismatch",
+                    }
+                })?;
             let done = border.slice(s![.., ..leading]);
             let mut corner =
-                ArrayViewMut2::from_shape((self.borders, self.borders), &mut self.corner)
-                    .expect("the corner is square");
+                ArrayViewMut2::from_shape((self.borders, self.borders), &mut self.corner).map_err(
+                    |_| BandedError::InvalidOption {
+                        what: "corner storage shape mismatch",
+                    },
+                )?;
             general_mat_mul(-1.0, &done, &done.t(), 1.0, &mut corner);
             for b in 0..self.borders {
                 for i in 0..banded {
@@ -429,19 +454,27 @@ impl BandedSymmetric {
                 }
             }
         }
-        LeadingElimination {
+        Ok(LeadingElimination {
             leading,
             log_det,
             order,
             schur,
-        }
+        })
     }
 }
 
 /// `rows x columns` block above the diagonal whose first entry is `entries[0]`.
-fn block(entries: &[f64], rows: usize, columns: usize, stride: usize) -> ArrayView2<'_, f64> {
-    ArrayView2::from_shape((rows, columns).strides((stride - 1, 1)), entries)
-        .expect("the block lies inside the band storage")
+fn block(
+    entries: &[f64],
+    rows: usize,
+    columns: usize,
+    stride: usize,
+) -> Result<ArrayView2<'_, f64>, BandedError> {
+    ArrayView2::from_shape((rows, columns).strides((stride - 1, 1)), entries).map_err(|_| {
+        BandedError::InvalidOption {
+            what: "band block lies outside storage",
+        }
+    })
 }
 
 /// [`block`] for writing. A block that starts right of the diagonal of its
@@ -451,9 +484,12 @@ fn block_mut(
     rows: usize,
     columns: usize,
     stride: usize,
-) -> ArrayViewMut2<'_, f64> {
-    ArrayViewMut2::from_shape((rows, columns).strides((stride - 1, 1)), entries)
-        .expect("the block lies inside the band storage")
+) -> Result<ArrayViewMut2<'_, f64>, BandedError> {
+    ArrayViewMut2::from_shape((rows, columns).strides((stride - 1, 1)), entries).map_err(|_| {
+        BandedError::InvalidOption {
+            what: "band block lies outside storage",
+        }
+    })
 }
 
 /// A positive definite leading block after its elimination, and the Schur
@@ -516,10 +552,21 @@ impl LeadingElimination {
             let mut solved = coupling.clone();
             factor.solve_in_place(&mut solved, probes)?;
             let shape = (kept, probes);
-            let coupling = ArrayView2::from_shape(shape, &coupling).expect("kept x probes");
-            let solved = ArrayView2::from_shape(shape, &solved).expect("kept x probes");
-            let mut target = ArrayViewMut2::from_shape((probes, probes), &mut complement)
-                .expect("probes x probes");
+            let coupling = ArrayView2::from_shape(shape, &coupling).map_err(|_| {
+                BandedError::InvalidOption {
+                    what: "coupling block shape mismatch",
+                }
+            })?;
+            let solved =
+                ArrayView2::from_shape(shape, &solved).map_err(|_| BandedError::InvalidOption {
+                    what: "solved block shape mismatch",
+                })?;
+            let mut target =
+                ArrayViewMut2::from_shape((probes, probes), &mut complement).map_err(|_| {
+                    BandedError::InvalidOption {
+                        what: "complement block shape mismatch",
+                    }
+                })?;
             general_mat_mul(-1.0, &coupling.t(), &solved, 1.0, &mut target);
         }
         let mut total = Acc::from_value(log_det);

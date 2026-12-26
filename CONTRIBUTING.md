@@ -59,9 +59,8 @@ Install 1.94.1 the same way and run the two `cargo` commands with `+1.94.1`.
 A change that users can see adds a fragment to `docs/newsfragments/` and nowhere else.
 Name the fragment `<issue>.<type>.md`, or `+<name>.<type>.md` for a change with no issue.
 The type is `added`, `changed`, `deprecated`, `removed`, `fixed` or `security`, the sections of [CHANGELOG.md](CHANGELOG.md).
-The Unreleased sections of `CHANGELOG.md` and `docs/orgmode/changelog.org` stay empty: `towncrier build` writes the fragments into `CHANGELOG.md` and would otherwise list an entry twice.
+The Unreleased section of `CHANGELOG.md` stays empty: `towncrier build` writes the fragments into `CHANGELOG.md` and would otherwise list an entry twice.
 `towncrier build` moves the fragments into `CHANGELOG.md` when a release is cut, with the settings in `towncrier.toml`.
-`scripts/render_changelog_org.py` renders the released sections of `CHANGELOG.md` into `docs/orgmode/changelog.org`, and `--check` fails when the two differ.
 `towncrier build --draft --version 0.0.0` prints the notes that the fragments give and changes no file.
 `python3 scripts/check_changelog.py` fails when a fragment is paired with an Unreleased line, or when a file in `docs/newsfragments/` is not a fragment type.
 
@@ -69,8 +68,8 @@ The Unreleased sections of `CHANGELOG.md` and `docs/orgmode/changelog.org` stay 
 
 A release is a `vX.Y.Z` tag on `main`.
 Cut it with [cocogitto](https://docs.cocogitto.io/) on `main`: `cog bump --version X.Y.Z`, or `cog bump --auto` to take the version from the Conventional Commits since the last tag.
-The hooks in `cog.toml` set `Cargo.toml`, write every other copy of the version and the release date with cogapp (`ci/version/files.txt`) and `ci/version/sync_json_versions.py`, move both lock files with `cargo update --workspace --offline`, run `towncrier build`, render the Org changelog and export the rst with `pixi run -e docs docs-export`.
-cocogitto then commits and tags, and runs the checks that `.github/workflows/version.yml` also runs on every push.
+The hooks in `cog.toml` run `stackhands/.github`'s `tools/release/prepare.py` (which updates manifests, lock files, `[version]` files in `meerkat.toml`, and `CHANGELOG.md` via towncrier), sync `RGMIN_H_*` in `include/rgmin.h` with `scripts/sync_header_version.py`, and regenerate `README.md` from `README.org`.
+cocogitto then commits and tags, and runs the checks that `.github/workflows/version.yml` and `.github/workflows/policy.yml` also run on every push.
 No version, date or changelog section is edited by hand.
 The tag starts `.github/workflows/publish.yml`, which uploads the crate to crates.io, and `.github/workflows/pypi.yml`, which uploads the Python package to PyPI.
 The Python package takes its version from the `[package]` table of `Cargo.toml`, so the wheels and `rgmin.__version__` always carry the crate version.

@@ -21,16 +21,6 @@ For saddles, bands and intrinsic reaction coordinates, see [[https://github.com/
 
 ** Minimize the Rosenbrock function in Rust
 
-# [[[cog
-# import rgmin_version as v
-# cog.outl(f"Use Rust {v.RUST_VERSION} or newer to create a project and install the release from crates.io.")
-# cog.outl("")
-# cog.outl("#+begin_src bash")
-# cog.outl("cargo new rosenbrock")
-# cog.outl("cd rosenbrock")
-# cog.outl(f"cargo add {v.TUTORIAL_DEPS}")
-# cog.outl("#+end_src")
-# ]]]
 Use Rust 1.89 or newer to create a project and install the release from crates.io.
 
 #+begin_src bash
@@ -38,7 +28,6 @@ cargo new rosenbrock
 cd rosenbrock
 cargo add rgmin@=2.2.1 ndarray@0.17 eindir-core@0.6.0
 #+end_src
-# [[[end]]]
 
 Save this program as ~src/main.rs~ and run ~cargo run~.
 
@@ -138,7 +127,7 @@ See the [[https://rgmin.rgoswami.me/howto/lammps-migration.html][migration guide
 - ~bench/atomistic~ counts force calls on rgpot potentials. The ~gate~ Pixi task uses ~bench/gate~ to compare runs at the same stationary point with censoring.
 - ~validation/~ checks the algebra of interpolation, the two-loop map and FIRE 2.0 with SymPy.
   The [[https://rgmin.rgoswami.me/reference/proofs.html][proof index]] links to the formal statements in [[https://github.com/OmniPotentRPC/rgmin/tree/main/proofs/lean][proofs/lean]].
-- Edit ~README.org~ and the chapters in ~docs/orgmode/~. Run ~pixi run -e docs docs-export~ to generate this page and the Sphinx sources.
+- Edit ~README.org~ and the chapters in ~docs/orgmode/~. Run ~pixi run -e docs docs-readme~ to regenerate ~README.md~ and ~pixi run -e docs docbld~ to build the manual.
   ~docs/source/references.bib~ supplies the [[https://rgmin.rgoswami.me/reference/bibliography.html][bibliography]].
 - For the C reference, run ~scripts/get_doxyyoda.sh~ and then ~doxygen docs/source/Doxyfile_doxyyoda.cfg~.
   See [[https://github.com/HaoZeke/doxyYoda][doxyYoda]] for the theme and [[https://github.com/OmniPotentRPC/rgmin/blob/main/branding/logo/README.md][branding]] for the mark.

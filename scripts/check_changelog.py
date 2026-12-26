@@ -2,10 +2,10 @@
 """Fail when a changelog entry would appear twice in a release.
 
 ``towncrier build`` writes the fragments in ``docs/newsfragments/`` into
-``CHANGELOG.md`` at a release and leaves the Unreleased sections of
-``CHANGELOG.md`` and ``docs/orgmode/changelog.org`` as they are, so an
-entry under either heading would sit beside its fragment. A fragment
-whose type is not in ``towncrier.toml`` is skipped without a warning.
+``CHANGELOG.md`` at a release and leaves the Unreleased section of
+``CHANGELOG.md`` as it is, so an entry under that heading would sit beside
+its fragment. A fragment whose type is not in ``towncrier.toml`` is skipped
+without a warning.
 """
 
 from __future__ import annotations
@@ -21,10 +21,7 @@ except ModuleNotFoundError:
     import tomli as tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
-ORG = ROOT / "docs" / "orgmode" / "changelog.org"
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.S)
-ORG_HEADING = re.compile(r"^(\*+)\s+(.*?)\s*$")
-ORG_COMMENT = re.compile(r"^\s*#(\s|$)")
 
 
 def config() -> dict:
@@ -57,22 +54,6 @@ def markdown_unreleased(path: Path, marker: str) -> list[tuple[int, str]]:
     ]
 
 
-def org_unreleased(path: Path) -> list[tuple[int, str]]:
-    level = None
-    entries: list[tuple[int, str]] = []
-    for number, line in enumerate(path.read_text().splitlines(), start=1):
-        heading = ORG_HEADING.match(line)
-        if level is None:
-            if heading and heading.group(2) == "Unreleased":
-                level = len(heading.group(1))
-            continue
-        if heading and len(heading.group(1)) <= level:
-            break
-        if line.strip() and not ORG_COMMENT.match(line):
-            entries.append((number, line.strip()))
-    return entries
-
-
 def main() -> int:
     settings = config()
     directory = ROOT / settings["directory"]
@@ -94,7 +75,6 @@ def main() -> int:
     changelog = ROOT / settings["filename"]
     marker = settings["start_string"].strip()
     unreleased = [(changelog, n, text) for n, text in markdown_unreleased(changelog, marker)]
-    unreleased += [(ORG, n, text) for n, text in org_unreleased(ORG)]
     if fragments and unreleased:
         failed = True
         for path, number, text in unreleased:

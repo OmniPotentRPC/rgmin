@@ -1,0 +1,1 @@
+Production code in `src/` now returns typed errors or explicit fallbacks in place of `.unwrap()` and `.expect()`. Policy, docs export, adoption metrics, and `meson_cargo_build.py` delegate to shared workflows, and `version.yml` drops a duplicate `concurrency` block.

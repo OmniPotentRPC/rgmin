@@ -42,7 +42,8 @@ pub fn side(len: usize) -> Option<usize> {
 
 /// Flatten a row-major n-by-n matrix into the ambient vector.
 pub fn pack(n: usize, a: Vec<f64>) -> Array1<f64> {
-    Array1::from_shape_vec(n * n, a).unwrap()
+    assert_eq!(a.len(), n * n, "packed matrix length mismatch");
+    Array1::from_vec(a)
 }
 
 /// Split a length-n² ambient vector into (n, row-major entries).

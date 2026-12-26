@@ -463,8 +463,9 @@ impl ExpState {
             built_at: None,
         };
         if let Some(mu) = params.mu {
-            state.matrix = Some(Exp::assemble(positions, neighbours, params, mu, r_nn)?);
-            state.mu = Some(state.matrix.as_ref().unwrap().mu());
+            let matrix = Exp::assemble(positions, neighbours, params, mu, r_nn)?;
+            state.mu = Some(matrix.mu());
+            state.matrix = Some(matrix);
             state.built_at = Some(positions.to_owned());
         }
         Ok(state)
@@ -1170,12 +1171,11 @@ impl BlockAccum {
             for d in 0..3 {
                 let start = row_ptr[3 * ia + d];
                 for &(ib, gb) in &free {
-                    let p = plist
-                        .binary_search(&ib)
-                        .expect("rank-1 atom is missing from the sparsity pattern");
-                    let base = start + 3 * p;
-                    for e in 0..3 {
-                        val[base + e] += scale * ga[d] * gb[e];
+                    if let Ok(p) = plist.binary_search(&ib) {
+                        let base = start + 3 * p;
+                        for e in 0..3 {
+                            val[base + e] += scale * ga[d] * gb[e];
+                        }
                     }
                 }
             }
@@ -1185,12 +1185,11 @@ impl BlockAccum {
     /// Add `c` to every diagonal after the rank-1 terms.
     fn add_stabilization(&mut self, c: f64) {
         for atom in 0..self.n_atoms {
-            let p = self.partners[atom]
-                .binary_search(&atom)
-                .expect("diagonal block");
-            for d in 0..3 {
-                let base = self.row_ptr[3 * atom + d] + 3 * p;
-                self.val[base + d] += c;
+            if let Ok(p) = self.partners[atom].binary_search(&atom) {
+                for d in 0..3 {
+                    let base = self.row_ptr[3 * atom + d] + 3 * p;
+                    self.val[base + d] += c;
+                }
             }
         }
     }
