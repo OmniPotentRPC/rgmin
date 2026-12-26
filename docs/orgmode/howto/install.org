@@ -15,7 +15,7 @@ The first pins rgmin to the release in this manual and adds the two crates the @
 The second prints the version Cargo selected.
 
 #+begin_src bash
-cargo add rgmin@=2.2.2 ndarray@0.17 eindir-core@0.6.0
+cargo add rgmin@=2.2.2 ndarray@0.17 eindir-core@=0.8.1
 cargo tree -p rgmin --depth 0
 #+end_src
 
@@ -67,10 +67,10 @@ To build a commit that is not on crates.io, such as the tip of ~develop~, depend
 
 #+begin_src bash
 cargo add rgmin --git https://github.com/OmniPotentRPC/rgmin --branch develop
-cargo add ndarray@0.17 eindir-core@0.6
+cargo add ndarray@0.17 eindir-core@=0.8.1
 #+end_src
 
-~develop~ also takes ~eindir-core~ 0.6 from crates.io, so this builds one copy of it as well.
+~develop~ also takes ~eindir-core~ 0.8.1 from crates.io, so this builds one copy of it as well.
 Releases are tagged ~vX.Y.Z~; ~--tag~ in place of ~--branch develop~ pins one.
 
 ** Check the install
