@@ -375,7 +375,8 @@ fn a_frozen_atom_stays_at_every_evaluation() {
                 (x, last, solver.precon_scale().map(f64::to_bits))
             };
             let free = walk(0.0);
-            assert!(free.1 < water(1.0)(start.view()).0 - 1.0, "{name}");
+            let change = free.1 - water(1.0)(start.view()).0;
+            assert!(change < -1.0, "{name}: energy change {change}");
             assert_eq!(free, walk(1e4), "{name}");
         }
     }
