@@ -43,3 +43,4 @@ gate = "python -m rggate"
 gate-test = { cmd = "pytest", cwd = "bench/gate" }
 
 [tasks]
+fortran-abi = "ci/fortran_abi.sh"

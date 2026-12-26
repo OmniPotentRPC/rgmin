@@ -912,6 +912,28 @@ class InventoryGuardTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as python_missing:
                 inventory.python_items(root)
             self.assertIn("python/rgmin", str(python_missing.exception))
+            with self.assertRaises(SystemExit) as fortran_missing:
+                inventory.fortran_items(root)
+            self.assertIn("fortran", str(fortran_missing.exception))
+
+    def test_fortran_surface_lists_public_bindings(self) -> None:
+        items = inventory.fortran_items()
+        names = {(item.kind, item.name) for item in items}
+        self.assertIn(("module", "rgmin"), names)
+        self.assertIn(("module", "rgmin_ffi"), names)
+        self.assertIn(("module", "rgmin_capnp"), names)
+        self.assertIn(("generic", "minimize"), names)
+        self.assertIn(("procedure", "set_observer"), names)
+        self.assertIn(("procedure", "rgmin_solver_set_cell_block"), names)
+        self.assertIn(("procedure", "rgmin_solver_set_fire_config"), names)
+        self.assertIn(("constant", "RGMIN_MDMIN"), names)
+        self.assertIn(("component", "rgmin_control_t.observer"), names)
+        self.assertIn(("type-bound procedure", "solver_handle.create"), names)
+        self.assertNotIn(("procedure", "eval_trampoline"), names)
+        self.assertNotIn(("procedure", "observer_trampoline"), names)
+        self.assertNotIn(("type", "solver_owner"), names)
+        rendered = inventory.render_inventory(items, {})
+        self.assertIn("* Fortran", rendered)
 
     def test_struct_and_function_share_a_name(self) -> None:
         text = """
