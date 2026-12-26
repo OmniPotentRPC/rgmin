@@ -37,7 +37,10 @@ from check_abi import BASELINE, ROOT, names
 # either, so a C caller linked against librgmin alone gets them from
 # eindir_objective_new and eindir_core_abi_stamp here. tests/c_eindir.c
 # and tests/cxx_headers.cpp link that way. v0.7.0 and v0.8.0 shipped
-# these names, so hiding them would break released callers.
+# the original thirteen names, so hiding them would break released
+# callers. eindir-core 0.8.1 also exports the descriptor pair and the
+# try-objective names below; rustc puts those on librgmin.so, and a
+# name it exports is public only once it is listed here.
 DEPENDENCY_CRATES = ("eindir_core",)
 # A name eindir-core adds becomes public only once it is listed here.
 EINDIR_REEXPORTS = frozenset(
@@ -49,12 +52,20 @@ EINDIR_REEXPORTS = frozenset(
         "eindir_last_error",
         "eindir_objective_bounds_high",
         "eindir_objective_bounds_low",
+        "eindir_objective_descriptor",
+        "eindir_objective_descriptor_compatible",
         "eindir_objective_dim",
         "eindir_objective_eval",
         "eindir_objective_free",
         "eindir_objective_grad",
         "eindir_objective_has_grad",
         "eindir_objective_new",
+        "eindir_try_objective_dim",
+        "eindir_try_objective_eval",
+        "eindir_try_objective_free",
+        "eindir_try_objective_grad",
+        "eindir_try_objective_has_grad",
+        "eindir_try_objective_new",
     }
 )
 # Linker and unwinder names. A leading underscore is reserved to the

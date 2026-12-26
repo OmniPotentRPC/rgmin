@@ -47,7 +47,12 @@ descriptor = ["dep:rgdesc-core"]
 periodic-product = ["dep:rug"]
 
 [dependencies]
-eindir-core = { version = "0.6.0", features = ["capi"] }
+# The 0.8 C ABI: family `eindir.objective`, minor 2, objective layout 3,
+# dlpk 0.1.5. Cargo keeps one copy per semver line, so the caret already
+# gives a graph one eindir-core and leaves out 0.9.0 and later. An exact
+# requirement would only stop a graph from resolving once another crate
+# asks for a later 0.8 release.
+eindir-core = { version = "0.8.1", features = ["capi"] }
 gauss-jacobi-quad = { version = "0.6.1", default-features = false, features = ["spectral"] }
 dlpk = { version = "0.1.5", features = ["ndarray"] }
 ndarray = "0.17"
@@ -71,7 +76,6 @@ rgconf = { version = ">=0.6.0, <0.9.0", optional = true, features = ["capnp-wire
 approx = "0.5"
 minimage = "=0.3.5"
 rayon = "1.10"
-rgpot-core = "3.8.0"
 sha2 = "0.10"
 
 [build-dependencies]
