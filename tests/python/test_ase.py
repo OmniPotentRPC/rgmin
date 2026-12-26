@@ -21,7 +21,8 @@ from ase.io import read as ase_read
 from ase.optimize.optimize import Optimizer as ASEOptimizer
 
 import rgmin
-from rgmin.ase import BFGS, FIRE, LBFGS, Optimizer, SD
+import rgmin.ase as rgmin_ase
+from rgmin.ase import BFGS, FIRE, FIRE2, LBFGS, Optimizer, SD
 
 _SLOW = bool(os.environ.get("TSAN_OPTIONS"))
 
@@ -208,8 +209,11 @@ class _SessionSpy:
 def test_ase_scale_applies_without_a_cell_filter() -> None:
     atoms = _pt7(3, scale=0.01)
     atoms.calc = EMT()
+    opt = LBFGS(atoms, logfile=None, eon_cap=False, alpha=10.0, maxstep=0.2)
+    assert opt.H0_scale == pytest.approx(0.1)
+    assert "maxstep" not in opt._config_options()
     spy = _SessionSpy()
-    LBFGS(atoms, logfile=None, eon_cap=False)._apply_session(cast(Any, spy))
+    opt._apply_session(cast(Any, spy))
     assert spy.calls == ["set_lbfgs_scaled", "set_fixed_h0"]
 
 
@@ -222,6 +226,7 @@ def test_cell_filter_keeps_wolfe_when_eon_cap_and_line_search_are_off() -> None:
     atoms.calc = EMT()
     opt = LBFGS(FrechetCellFilter(atoms), logfile=None, eon_cap=False, use_line_search=False, maxstep=0.05)
     assert opt._config_options()["linesearch"] == "wolfe"
+    assert opt._ase_scaled() is False
     spy = _SessionSpy()
     opt._apply_session(cast(Any, spy))
     assert spy.calls == []
@@ -576,3 +581,71 @@ def test_close_closes_logfile_and_trajectory(tmp_path: Any) -> None:
     with make(BFGS, "bfgs-with") as stock_with:
         pass
     assert_closed_like_ase(sd_with, stock_with)
+
+
+def test_lbfgs_refuses_maxstep_above_one_and_bfgs_warns() -> None:
+    atoms = _pt7(8)
+    with pytest.raises(ValueError, match="maximum step size"):
+        LBFGS(atoms, logfile=None, maxstep=1.5)
+    with pytest.warns(UserWarning, match="maximum step size"):
+        BFGS(atoms, logfile=None, maxstep=1.5)
+
+
+def test_fire2_refuses_a_dtmin_other_than_the_guenole_floor() -> None:
+    atoms = _pt7(9)
+    with pytest.raises(ValueError, match=r"0\.02 \* dt"):
+        FIRE2(atoms, logfile=None, dt=0.1, dtmin=1e-3)
+
+
+def test_fire2_default_dtmin_follows_the_time_step() -> None:
+    atoms = _pt7(10)
+    opt = FIRE2(atoms, logfile=None, dt=0.05)
+    assert opt.dtmin == pytest.approx(0.02 * 0.05)
+    opt.run(fmax=0.5, steps=1)
+
+
+def test_replay_trajectory_is_lbfgs_only(tmp_path: Any) -> None:
+    atoms = _pt7(16, scale=0.02)
+    path = tmp_path / "opt.traj"
+    LBFGS(atoms, logfile=None, trajectory=str(path)).run(fmax=0.5, steps=3)
+    fresh = _pt7(16, scale=0.02)
+    opt = LBFGS(fresh, logfile=None)
+    opt.replay_trajectory(path)
+    assert opt._open().pair_count() > 0
+    with pytest.raises(TypeError, match="_replay_trajectory"):
+        BFGS(fresh, logfile=None).replay_trajectory(path)
+    with pytest.raises(TypeError, match="_replay_trajectory"):
+        FIRE(fresh, logfile=None).replay_trajectory(path)
+
+
+def test_legacy_step_accepts_forces() -> None:
+    atoms = _pt7(17)
+    FIRE(atoms, logfile=None, maxstep=0.05).step(forces=None)
+
+
+class _LockSpy(EMT):
+    """EMT that records whether the optimizer's calculator lock is held."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.held: list[bool] = []
+
+    def calculate(
+        self,
+        atoms: Atoms | None = None,
+        properties: list[str] | None = None,
+        system_changes: list[str] | None = None,
+    ) -> None:
+        self.held.append(rgmin_ase._calc_locks[self].locked())
+        super().calculate(atoms, properties, system_changes)
+
+
+def test_fire_downhill_check_reads_the_calculator_under_its_lock() -> None:
+    atoms = _pt7(18, scale=0.05)
+    spy = _LockSpy()
+    atoms.calc = spy
+    opt = FIRE(atoms, logfile=None, downhill_check=True)
+    solver = opt._open()
+    spy.held.clear()
+    opt._before_step(solver)
+    assert spy.held and all(spy.held)
