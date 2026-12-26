@@ -163,8 +163,7 @@ fn a_metric_relaxes_molecules_in_a_fraction_of_the_evaluations() {
         install_ff(&mut solver, &x);
         springs += relax(solver, 1.0, x);
     }
-    println!("COUNTS plain {plain} lindh {lindh} springs {springs}");
-    assert!(2 * lindh < plain, "{lindh} evaluations against {plain}");
+    assert!(3 * lindh < plain, "{lindh} evaluations against {plain}");
     assert!(2 * springs < plain, "{springs} evaluations against {plain}");
 }
 
@@ -182,7 +181,6 @@ fn the_unit_of_the_energy_hardly_matters() {
             })
             .sum::<usize>()
     });
-    println!("UNITS {counts:?}");
     let (least, most) = (counts.iter().min().unwrap(), counts.iter().max().unwrap());
     assert!(4 * most < 5 * least, "{counts:?}");
 }
@@ -238,13 +236,8 @@ fn a_wrapped_atom_changes_neither_the_walk_nor_the_scale() {
         (x, Array1::from(scales))
     };
     let ((x, scales), (wrapped, other)) = (walk(false), walk(true));
-    println!(
-        "WRAPPED {} {}",
-        largest(&(&wrapped - &x)),
-        largest(&((&other - &scales) / &scales))
-    );
-    assert!(largest(&(&wrapped - &x)) < 1e-6);
-    assert!(largest(&((&other - &scales) / &scales)) < 1e-6);
+    assert!(largest(&(&wrapped - &x)) < 1e-7);
+    assert!(largest(&((&other - &scales) / &scales)) < 1e-7);
 }
 
 fn fill_water(x: ArrayView1<f64>, gradient: &mut Array1<f64>) -> f64 {
@@ -270,7 +263,6 @@ fn the_fill_loop_walks_like_the_session() {
         (report.evals, report.steps, x)
     };
     let (session, filled) = (walk(false), walk(true));
-    println!("FILL {} {} {} {}", session.0, session.1, filled.0, filled.1);
     assert_eq!(session.0, filled.0);
     assert_eq!(session.1, filled.1);
     assert!(largest(&(&session.2 - &filled.2)) < 1e-9);
@@ -296,7 +288,6 @@ fn the_fill_loop_leaves_frozen_atoms_in_place() {
         }
         let mut x = start.clone();
         let report = solver.run_fill(&mut x, fill_water).expect("run");
-        println!("FROZEN {setting} {} {}", report.evals, report.grad_norm);
         assert!(
             report.grad_norm < 0.01,
             "{setting}: {:?} at {}",
@@ -308,8 +299,11 @@ fn the_fill_loop_leaves_frozen_atoms_in_place() {
     }
 }
 
-/// Every step rule that uses an installed metric, by name.
-fn step_rules() -> [(&'static str, Method, fn(&mut Solver)); 9] {
+/// Name, method and settings of a step rule.
+type StepRule = (&'static str, Method, fn(&mut Solver));
+
+/// Every step rule that uses an installed metric.
+fn step_rules() -> [StepRule; 9] {
     [
         ("capped", Method::lbfgs(), |_| ()),
         ("scaled", Method::lbfgs(), |solver| {
@@ -332,7 +326,9 @@ fn step_rules() -> [(&'static str, Method, fn(&mut Solver)); 9] {
             Method::nlcg(Conjugacy::PolakRibiere),
             |_| (),
         ),
-        ("FIRE", Method::fire(FireKind::V2), |_| ()),
+        ("FIRE", Method::fire(FireKind::V2), |solver| {
+            solver.set_fire_metric_kick(true).expect("kick");
+        }),
         ("steepest descent", Method::Steepest, |_| ()),
         ("ODE12r", Method::Ode12r, |_| ()),
     ]
@@ -379,13 +375,7 @@ fn a_frozen_atom_stays_at_every_evaluation() {
                 (x, last, solver.precon_scale().map(f64::to_bits))
             };
             let free = walk(0.0);
-            println!(
-                "ENERGY {name} {} {} {}",
-                free.1 - water(1.0)(start.view()).0,
-                largest(&(&free.0 - &start)),
-                free.2.map_or(0.0, f64::from_bits)
-            );
-            assert!(largest(&(&free.0 - &start)) > 0.01, "{name}");
+            assert!(free.1 < water(1.0)(start.view()).0 - 1.0, "{name}");
             assert_eq!(free, walk(1e4), "{name}");
         }
     }
@@ -412,7 +402,8 @@ fn a_direction_for_the_caller_is_zero_on_a_frozen_atom() {
     assert!(direction.slice(s![9..]).dot(&gradient.slice(s![9..])) < 0.0);
 }
 
-/// The first capped step costs the two evaluations it has without a metric.
+/// A capped session with a metric evaluates the start and the trial. Without a
+/// metric the first step spends a third evaluation on a finite difference.
 #[test]
 fn a_capped_session_does_not_probe_the_scale() {
     let start = cluster(8);
@@ -427,8 +418,7 @@ fn a_capped_session_does_not_probe_the_scale() {
             .expect("step")
             .evals
     };
-    println!("FIRST {} {}", first(true), first(false));
-    assert!(first(true) <= first(false));
+    assert_eq!((first(true), first(false)), (2, 3));
 }
 
 /// A caller that keeps its own loop hands the session a pair and asks for a
@@ -449,10 +439,9 @@ fn a_pair_of_the_caller_scales_the_metric() {
     let (step, gradient) = (random.vector(0.1), random.vector(1.0));
     assert!(solver.push_pair(step.view(), hessian.dot(&step).view()));
     let scale = solver.precon_scale().expect("scale");
-    assert!((scale / 2.5 - 1.0).abs() < 1e-3, "scale {scale}");
+    assert!((scale / 2.5 - 1.0).abs() < 1e-12, "scale {scale}");
     let direction = solver.search_direction(gradient.view()).expect("direction");
     let rest = largest(&(hessian.dot(&direction) + &gradient));
-    println!("PAIR {scale} {rest}");
     assert!(rest < 1e-2, "{rest}");
 }
 
