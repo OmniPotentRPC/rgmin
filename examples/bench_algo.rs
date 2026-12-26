@@ -8,6 +8,9 @@
 //! A row that stops on the iteration budget is not a win.
 //!
 //! `env -i PATH HOME LANG RUSTUP_HOME CARGO_HOME cargo run --release --example bench_algo -- bench/raw/algo.csv bench/raw/steps.csv`
+//!
+//! `--lindh-starts bench/raw/lindh-starts.csv` compares the Lindh arms with
+//! the eOn cap over many starts of every problem.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
@@ -76,6 +79,7 @@ impl Arm {
     }
 }
 
+#[derive(Clone)]
 struct Problem {
     name: &'static str,
     split: &'static str,
@@ -121,6 +125,14 @@ fn main() {
             .unwrap_or_else(|| "bench/raw/lindh-scale.csv".to_string());
         let repeats = args.next().and_then(|s| s.parse().ok()).unwrap_or(5);
         lindh_scale(&out, repeats);
+        return;
+    }
+    if first.as_deref() == Some("--lindh-starts") {
+        let out = args
+            .next()
+            .unwrap_or_else(|| "bench/raw/lindh-starts.csv".to_string());
+        let starts = args.next().and_then(|s| s.parse().ok()).unwrap_or(1024);
+        lindh_starts(&out, starts, args.next().as_deref());
         return;
     }
     if first.as_deref() == Some("--beat") {
@@ -1321,6 +1333,15 @@ fn atomic_numbers(p: &Problem) -> Vec<u8> {
     }
 }
 
+/// The eOn cap, and the two ways to use the Lindh model with it.
+fn lindh_arms() -> [(&'static str, BeatOpt); 3] {
+    [
+        ("lbfgs-eon", eon_opt()),
+        ("lbfgs-lindh", lindh_opt(false)),
+        ("lbfgs-lindh-atom", lindh_opt(true)),
+    ]
+}
+
 fn lindh_scale(out: &str, repeats: usize) {
     let problems = problems();
     for p in &problems {
@@ -1329,13 +1350,8 @@ fn lindh_scale(out: &str, repeats: usize) {
     let mut rows = String::from(
         "problem,atoms,split,arm,repeat,evals,energy,gnorm,millis,force_millis,overhead_millis,effective_s,converged\n",
     );
-    let arms = [
-        ("lbfgs-eon", eon_opt()),
-        ("lbfgs-lindh", lindh_opt(false)),
-        ("lbfgs-lindh-atom", lindh_opt(true)),
-    ];
     for p in &problems {
-        for (name, opt) in arms {
+        for (name, opt) in lindh_arms() {
             for rep in 0..repeats {
                 let t0 = Instant::now();
                 let (evals, gnorm, energy, converged, force_ms) = run_beat(p, opt, false);
@@ -1372,6 +1388,122 @@ fn lindh_scale(out: &str, repeats: usize) {
     let over = overhead_table();
     std::fs::write(&over_path, over).expect("overhead csv");
     std::fs::write(out, rows).expect("lindh csv");
+    eprintln!("wrote {out}");
+}
+
+/// SplitMix64.
+struct Random(u64);
+
+impl Random {
+    /// Uniform in `[0, 1)`.
+    fn next(&mut self) -> f64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
+/// `p` with a uniform move added to every coordinate of its start.
+fn moved(p: &Problem, start: usize) -> Problem {
+    let most = if matches!(p.kind, Kind::Lj) {
+        0.03
+    } else {
+        0.05
+    };
+    let seed = (start as u64).wrapping_mul(0x5851_f42d_4c95_7f2d);
+    let mut random = Random(seed.wrapping_add(17));
+    let mut p = p.clone();
+    p.budget *= 5;
+    for v in &mut p.x0 {
+        *v += most * (2.0 * random.next() - 1.0);
+    }
+    p
+}
+
+/// Calls, energy and convergence of one run.
+type Run = (usize, f64, bool);
+
+/// Mean and its standard error.
+fn mean(values: impl Iterator<Item = f64>) -> (f64, f64) {
+    let values: Vec<f64> = values.collect();
+    let n = values.len() as f64;
+    let mean = values.iter().sum::<f64>() / n;
+    let squares: f64 = values.iter().map(|v| (v - mean).powi(2)).sum();
+    (mean, (squares / (n * (n - 1.0)).max(1.0)).sqrt())
+}
+
+/// Every arm from `starts` starts of `p`, on all cores.
+fn runs_from(p: &Problem, starts: usize) -> Vec<[Run; 3]> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let next = AtomicUsize::new(0);
+    let runs = std::sync::Mutex::new(vec![[(0, 0.0, false); 3]; starts]);
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                loop {
+                    let s = next.fetch_add(1, Ordering::Relaxed);
+                    if s >= starts {
+                        break;
+                    }
+                    let start = moved(p, s);
+                    let run = lindh_arms().map(|(_, opt)| {
+                        let (evals, _, energy, converged, _) = run_beat(&start, opt, false);
+                        (evals, energy, converged)
+                    });
+                    runs.lock().unwrap()[s] = run;
+                }
+            });
+        }
+    });
+    runs.into_inner().unwrap()
+}
+
+/// Calls and final energies of the Lindh arms against the eOn cap from many
+/// starts. One start decides nothing: a difference in the last bit of a step
+/// moves the calls of a cluster by tens and changes the minimum it ends in.
+///
+/// `ratio` is the geometric mean over the starts of the calls divided by those
+/// of the eOn cap from the same start, `shift` the mean difference of the
+/// final energies. The `_se` columns are standard errors, the one of `ratio`
+/// relative. A problem above 2,000 atoms takes a quarter of the starts. `rows`
+/// names a file for the single runs.
+fn lindh_starts(out: &str, starts: usize, rows: Option<&str>) {
+    let mut table = String::from(
+        "problem,atoms,arm,starts,converged,calls,calls_se,ratio,ratio_se,shift,shift_se\n",
+    );
+    let mut single = String::from("problem,start,arm,evals,energy,converged\n");
+    for p in &problems() {
+        check_force(p);
+        let atoms = p.x0.len() / 3;
+        let runs = runs_from(p, if atoms > 2_000 { starts / 4 } else { starts }.max(1));
+        for (a, (name, _)) in lindh_arms().into_iter().enumerate() {
+            let (calls, calls_se) = mean(runs.iter().map(|r| r[a].0 as f64));
+            let (log, ratio_se) = mean(runs.iter().map(|r| (r[a].0 as f64 / r[0].0 as f64).ln()));
+            let (shift, shift_se) = mean(runs.iter().map(|r| r[a].1 - r[0].1));
+            let row = format!(
+                "{},{atoms},{name},{},{},{calls:.2},{calls_se:.2},{:.4},{ratio_se:.4},{shift:.4},{shift_se:.4}\n",
+                p.name,
+                runs.len(),
+                runs.iter().filter(|r| r[a].2).count(),
+                log.exp(),
+            );
+            eprint!("{row}");
+            table.push_str(&row);
+            for (s, run) in runs.iter().enumerate() {
+                let (evals, energy, converged) = run[a];
+                single.push_str(&format!(
+                    "{},{s},{name},{evals},{energy:.6e},{}\n",
+                    p.name, converged as u8
+                ));
+            }
+        }
+    }
+    std::fs::write(out, table).expect("starts csv");
+    if let Some(rows) = rows {
+        std::fs::write(rows, single).expect("rows csv");
+    }
     eprintln!("wrote {out}");
 }
 
