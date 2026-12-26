@@ -655,10 +655,6 @@ impl Exp {
         Ok(solutions.collect())
     }
 
-    pub(crate) fn metric(&self) -> &Metric {
-        &self.metric
-    }
-
     /// Diagonal SPD matrix. Jacobi PCG inverts it in one iteration.
     #[cfg(test)]
     pub(crate) fn diagonal(diag: &[f64]) -> Self {
@@ -1551,16 +1547,16 @@ mod tests {
         let steps = |metric: &Metric| metric.solve_counted(rhs.view()).expect("pcg").1;
         let cold = exp.solve_iterations(rhs.view()).expect("pcg");
         assert!(cold > 0);
-        assert_eq!(steps(exp.metric()), cold);
+        assert_eq!(steps(&exp.metric), cold);
         // The last solution solves the same system.
-        assert_eq!(steps(exp.metric()), 0);
-        assert_eq!(steps(&exp.metric().shared()), 0);
-        assert_eq!(steps(exp.clone().metric()), cold);
-        // Nor does the scale touch it.
-        let double = exp.metric().shared().scaled(2.0);
+        assert_eq!(steps(&exp.metric), 0);
+        assert_eq!(steps(&exp.metric.shared()), 0);
+        assert_eq!(steps(&exp.clone().metric), cold);
+        // It solves the one of a multiple too.
+        let double = exp.metric.shared().scaled(2.0);
         assert_eq!(steps(&double), 0);
-        let half = double.solve(rhs.view()).expect("pcg");
-        assert_eq!(half, exp.solve(rhs.view()).expect("pcg") * 0.5);
+        let from_zero = |metric: &Metric| metric.clone().solve(rhs.view()).expect("pcg");
+        assert_eq!(from_zero(&double), from_zero(&exp.metric) * 0.5);
         assert_eq!(double.to_dense(), exp.to_dense() * 2.0);
         assert_eq!(double.apply(rhs.view()), exp.apply(rhs.view()) * 2.0);
         assert_eq!(exp.solve_iterations(rhs.view()), Some(cold));
