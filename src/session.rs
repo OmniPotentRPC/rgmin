@@ -7315,7 +7315,8 @@ impl Solver {
                                     && self.precon.is_some()
                                     && matches!(state.kind, FireKind::V2)
                                 {
-                                    match metric_vector(&self.precon, &raw) {
+                                    match preconditioned(&self.precon, self.frozen.as_deref(), &raw)
+                                    {
                                         Ok(image) => steepest = image,
                                         Err(err) => {
                                             state.restore(saved);

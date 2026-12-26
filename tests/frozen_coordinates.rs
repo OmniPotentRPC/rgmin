@@ -330,6 +330,46 @@ fn cg_with_the_exponential_preconditioner_holds_a_frozen_atom() {
 }
 
 #[test]
+fn fire2_metric_kick_with_the_exponential_preconditioner_holds_a_frozen_atom() {
+    let mask = [1_u8, 1, 1, 0, 0, 0];
+    let start = array![0.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let mut neighbours = Neighbours::default();
+    neighbours.i.push(0);
+    neighbours.j.push(1);
+    neighbours.r.push(1.0);
+    let params = ExpParams::default();
+    let mut failures = Vec::new();
+    for pull in [false, true] {
+        let objective = HessianOracle::unbounded(
+            6,
+            move |x| pair_energy(x, pull),
+            move |x| pair_hessian(x, pull),
+        );
+        let outcome = drive(
+            Method::from_name("fire2").unwrap(),
+            6,
+            |solver, x| {
+                solver.set_exp(x.view(), &neighbours, &params).unwrap();
+                solver.set_fire_metric_kick(true).unwrap();
+            },
+            &start,
+            &mask,
+            &objective,
+        );
+        let label = format!("fire2 exp kick force={pull}");
+        if let Err(err) = &outcome.report {
+            failures.push(format!("{label}: {err}"));
+            continue;
+        }
+        collect(
+            &mut failures,
+            judge(&label, &mask, &start, &outcome, |x| pair_energy(x, pull)),
+        );
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 fn a_frozen_coordinate_on_the_sphere_keeps_its_bits() {
     let mask = [1_u8, 0, 0, 0];
     let start = array![0.5, 0.5, 0.5, 0.5];
