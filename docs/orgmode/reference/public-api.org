@@ -5918,22 +5918,22 @@ reference entry and a documentation location.
 
 | Item | Kind | Declaration | Source | Documentation |
 |---+---+---+---+---|
-| ~Adam~ | class | ~class Adam~ | ~python/rgmin/ase.py:1312~ | ~docs/orgmode/reference/public-api.org~ |
+| ~Adam~ | class | ~class Adam~ | ~python/rgmin/ase.py:1319~ | ~docs/orgmode/reference/public-api.org~ |
 | ~Adam~ | class | ~class Adam~ | ~python/rgmin/optimize.py:1024~ | ~docs/orgmode/reference/public-api.org~ |
-| ~BB~ | class | ~class BB~ | ~python/rgmin/ase.py:1475~ | ~docs/orgmode/reference/public-api.org~ |
+| ~BB~ | class | ~class BB~ | ~python/rgmin/ase.py:1482~ | ~docs/orgmode/reference/public-api.org~ |
 | ~BFGS~ | class | ~class BFGS~ | ~python/rgmin/__init__.pyi:67~ | ~docs/orgmode/reference/public-api.org~ |
-| ~BFGS~ | class | ~class BFGS~ | ~python/rgmin/ase.py:1220~ | ~docs/orgmode/reference/public-api.org~ |
+| ~BFGS~ | class | ~class BFGS~ | ~python/rgmin/ase.py:1224~ | ~docs/orgmode/reference/public-api.org~ |
 | ~BFGS~ | class | ~class BFGS~ | ~python/rgmin/optimize.py:340~ | ~docs/orgmode/reference/public-api.org~ |
-| ~BFGSLineSearch~ | class | ~class BFGSLineSearch~ | ~python/rgmin/ase.py:2017~ | ~docs/orgmode/howto/python.org~, ~docs/orgmode/reference/python.org~, ~docs/orgmode/tutorials/migration.org~ |
+| ~BFGSLineSearch~ | class | ~class BFGSLineSearch~ | ~python/rgmin/ase.py:2024~ | ~docs/orgmode/howto/python.org~, ~docs/orgmode/reference/python.org~, ~docs/orgmode/tutorials/migration.org~ |
 | ~BarzilaiBorwein~ | class | ~class BarzilaiBorwein~ | ~python/rgmin/optimize.py:1018~ | ~docs/orgmode/howto/ase-migration.org~ |
 | ~CG~ | class | ~class CG~ | ~python/rgmin/ase.py:827~ | ~docs/orgmode/reference/public-api.org~ |
 | ~CG~ | class | ~class CG~ | ~python/rgmin/optimize.py:1056~ | ~docs/orgmode/reference/public-api.org~ |
-| ~ConjugateDescent~ | class | ~class ConjugateDescent~ | ~python/rgmin/ase.py:1708~ | ~docs/orgmode/reference/public-api.org~ |
+| ~ConjugateDescent~ | class | ~class ConjugateDescent~ | ~python/rgmin/ase.py:1715~ | ~docs/orgmode/reference/public-api.org~ |
 | ~ConjugateDescent~ | class | ~class ConjugateDescent~ | ~python/rgmin/optimize.py:1086~ | ~docs/orgmode/reference/public-api.org~ |
-| ~DIIS~ | class | ~class DIIS~ | ~python/rgmin/ase.py:1541~ | ~docs/orgmode/reference/public-api.org~ |
-| ~DaiYuan~ | class | ~class DaiYuan~ | ~python/rgmin/ase.py:1676~ | ~docs/orgmode/reference/public-api.org~ |
+| ~DIIS~ | class | ~class DIIS~ | ~python/rgmin/ase.py:1548~ | ~docs/orgmode/reference/public-api.org~ |
+| ~DaiYuan~ | class | ~class DaiYuan~ | ~python/rgmin/ase.py:1683~ | ~docs/orgmode/reference/public-api.org~ |
 | ~DaiYuan~ | class | ~class DaiYuan~ | ~python/rgmin/optimize.py:1080~ | ~docs/orgmode/reference/public-api.org~ |
-| ~Dogleg~ | class | ~class Dogleg~ | ~python/rgmin/ase.py:1507~ | ~docs/orgmode/reference/public-api.org~ |
+| ~Dogleg~ | class | ~class Dogleg~ | ~python/rgmin/ase.py:1514~ | ~docs/orgmode/reference/public-api.org~ |
 | ~EonCG~ | class | ~class EonCG~ | ~python/rgmin/optimize.py:1110~ | ~docs/orgmode/howto/ase-migration.org~ |
 | ~FIRE~ | class | ~class FIRE~ | ~python/rgmin/__init__.pyi:239~ | ~docs/orgmode/reference/public-api.org~ |
 | ~FIRE~ | class | ~class FIRE~ | ~python/rgmin/ase.py:974~ | ~docs/orgmode/reference/public-api.org~ |
@@ -5941,9 +5941,9 @@ reference entry and a documentation location.
 | ~FIRE2~ | class | ~class FIRE2~ | ~python/rgmin/ase.py:1097~ | ~docs/orgmode/reference/public-api.org~ |
 | ~FIRE2~ | class | ~class FIRE2~ | ~python/rgmin/optimize.py:595~ | ~docs/orgmode/reference/public-api.org~ |
 | ~FRPR~ | class | ~class FRPR~ | ~python/rgmin/optimize.py:1104~ | ~docs/orgmode/reference/public-api.org~ |
-| ~FletcherReeves~ | class | ~class FletcherReeves~ | ~python/rgmin/ase.py:1610~ | ~docs/orgmode/reference/public-api.org~ |
+| ~FletcherReeves~ | class | ~class FletcherReeves~ | ~python/rgmin/ase.py:1617~ | ~docs/orgmode/reference/public-api.org~ |
 | ~FletcherReeves~ | class | ~class FletcherReeves~ | ~python/rgmin/optimize.py:1068~ | ~docs/orgmode/reference/public-api.org~ |
-| ~FrPr~ | class | ~class FrPr~ | ~python/rgmin/ase.py:1804~ | ~docs/orgmode/reference/public-api.org~ |
+| ~FrPr~ | class | ~class FrPr~ | ~python/rgmin/ase.py:1811~ | ~docs/orgmode/reference/public-api.org~ |
 | ~GPMin~ | class | ~class GPMin~ | ~python/rgmin/__init__.pyi:92~ | ~docs/orgmode/reference/public-api.org~ |
 | ~GPMin~ | class | ~class GPMin~ | ~python/rgmin/optimize.py:1177~ | ~docs/orgmode/reference/public-api.org~ |
 | ~GromacsCg~ | class | ~class GromacsCg~ | ~python/rgmin/__init__.pyi:159~ | ~docs/orgmode/reference/public-api.org~ |
@@ -5952,25 +5952,25 @@ reference entry and a documentation location.
 | ~GromacsLbfgs~ | class | ~class GromacsLbfgs~ | ~python/rgmin/optimize.py:918~ | ~docs/orgmode/reference/public-api.org~ |
 | ~GromacsSteep~ | class | ~class GromacsSteep~ | ~python/rgmin/__init__.pyi:134~ | ~docs/orgmode/reference/public-api.org~ |
 | ~GromacsSteep~ | class | ~class GromacsSteep~ | ~python/rgmin/optimize.py:742~ | ~docs/orgmode/reference/public-api.org~ |
-| ~HagerZhang~ | class | ~class HagerZhang~ | ~python/rgmin/ase.py:1740~ | ~docs/orgmode/reference/public-api.org~ |
+| ~HagerZhang~ | class | ~class HagerZhang~ | ~python/rgmin/ase.py:1747~ | ~docs/orgmode/reference/public-api.org~ |
 | ~HagerZhang~ | class | ~class HagerZhang~ | ~python/rgmin/optimize.py:1092~ | ~docs/orgmode/reference/public-api.org~ |
-| ~HestenesStiefel~ | class | ~class HestenesStiefel~ | ~python/rgmin/ase.py:1644~ | ~docs/orgmode/reference/public-api.org~ |
+| ~HestenesStiefel~ | class | ~class HestenesStiefel~ | ~python/rgmin/ase.py:1651~ | ~docs/orgmode/reference/public-api.org~ |
 | ~HestenesStiefel~ | class | ~class HestenesStiefel~ | ~python/rgmin/optimize.py:1074~ | ~docs/orgmode/reference/public-api.org~ |
 | ~IntermediateResult~ | class | ~class IntermediateResult~ | ~python/rgmin/__init__.pyi:38~ | ~docs/orgmode/reference/public-api.org~ |
 | ~LBFGS~ | class | ~class LBFGS~ | ~python/rgmin/__init__.pyi:207~ | ~docs/orgmode/reference/public-api.org~ |
 | ~LBFGS~ | class | ~class LBFGS~ | ~python/rgmin/ase.py:867~ | ~docs/orgmode/reference/public-api.org~ |
 | ~LBFGS~ | class | ~class LBFGS~ | ~python/rgmin/optimize.py:390~ | ~docs/orgmode/reference/public-api.org~ |
-| ~LBFGSLineSearch~ | class | ~class LBFGSLineSearch~ | ~python/rgmin/ase.py:2147~ | ~docs/orgmode/reference/public-api.org~ |
+| ~LBFGSLineSearch~ | class | ~class LBFGSLineSearch~ | ~python/rgmin/ase.py:2154~ | ~docs/orgmode/reference/public-api.org~ |
 | ~LBFGSLineSearch~ | class | ~class LBFGSLineSearch~ | ~python/rgmin/optimize.py:468~ | ~docs/orgmode/reference/public-api.org~ |
 | ~LbfgsPairs~ | class | ~class LbfgsPairs~ | ~python/rgmin/_maturin.pyi:106~ | ~docs/orgmode/reference/public-api.org~ |
 | ~LineSearch~ | class | ~class LineSearch~ | ~python/rgmin/_maturin.pyi:90~ | ~docs/orgmode/reference/public-api.org~ |
-| ~LiuStorey~ | class | ~class LiuStorey~ | ~python/rgmin/ase.py:1772~ | ~docs/orgmode/reference/public-api.org~ |
+| ~LiuStorey~ | class | ~class LiuStorey~ | ~python/rgmin/ase.py:1779~ | ~docs/orgmode/reference/public-api.org~ |
 | ~LiuStorey~ | class | ~class LiuStorey~ | ~python/rgmin/optimize.py:1098~ | ~docs/orgmode/reference/public-api.org~ |
 | ~MDMin~ | class | ~class MDMin~ | ~python/rgmin/__init__.pyi:303~ | ~docs/orgmode/reference/public-api.org~ |
 | ~MDMin~ | class | ~class MDMin~ | ~python/rgmin/optimize.py:1596~ | ~docs/orgmode/reference/public-api.org~ |
 | ~Manifold~ | class | ~class Manifold~ | ~python/rgmin/manifold.py:39~ | ~docs/orgmode/explanation/product-manifold.org~, ~docs/orgmode/reference/constrained-dynamics.org~, ~docs/orgmode/reference/manifold.org~ |
 | ~Method~ | class | ~class Method~ | ~python/rgmin/_core.pyi:20~ | ~docs/orgmode/reference/public-api.org~ |
-| ~Newton~ | class | ~class Newton~ | ~python/rgmin/ase.py:1343~ | ~docs/orgmode/reference/public-api.org~ |
+| ~Newton~ | class | ~class Newton~ | ~python/rgmin/ase.py:1350~ | ~docs/orgmode/reference/public-api.org~ |
 | ~NewtonCG~ | class | ~class NewtonCG~ | ~python/rgmin/optimize.py:1159~ | ~docs/orgmode/howto/ase-migration.org~ |
 | ~NewtonPCG~ | class | ~class NewtonPCG~ | ~python/rgmin/optimize.py:1171~ | ~docs/orgmode/howto/ase-migration.org~ |
 | ~NotConverged~ | class | ~class NotConverged~ | ~python/rgmin/_core.pyi:212~ | ~docs/orgmode/reference/public-api.org~ |
@@ -5978,23 +5978,23 @@ reference entry and a documentation location.
 | ~ODE12r~ | class | ~class ODE12r~ | ~python/rgmin/__init__.pyi:282~ | ~docs/orgmode/reference/public-api.org~ |
 | ~ODE12r~ | class | ~class ODE12r~ | ~python/rgmin/optimize.py:1534~ | ~docs/orgmode/reference/public-api.org~ |
 | ~Optimizer~ | class | ~class Optimizer~ | ~python/rgmin/ase.py:327~ | ~docs/orgmode/reference/python.org~, ~docs/orgmode/tutorials/migration.org~ |
-| ~PSO~ | class | ~class PSO~ | ~python/rgmin/ase.py:1573~ | ~docs/orgmode/reference/public-api.org~ |
+| ~PSO~ | class | ~class PSO~ | ~python/rgmin/ase.py:1580~ | ~docs/orgmode/reference/public-api.org~ |
 | ~PolakRibiere~ | class | ~class PolakRibiere~ | ~python/rgmin/optimize.py:1062~ | ~docs/orgmode/reference/public-api.org~ |
 | ~PreconFIRE~ | class | ~class PreconFIRE~ | ~python/rgmin/__init__.pyi:351~ | ~docs/orgmode/reference/public-api.org~ |
 | ~PreconFIRE~ | class | ~class PreconFIRE~ | ~python/rgmin/optimize.py:1713~ | ~docs/orgmode/reference/public-api.org~ |
 | ~PreconLBFGS~ | class | ~class PreconLBFGS~ | ~python/rgmin/__init__.pyi:319~ | ~docs/orgmode/reference/public-api.org~ |
 | ~PreconLBFGS~ | class | ~class PreconLBFGS~ | ~python/rgmin/optimize.py:1633~ | ~docs/orgmode/reference/public-api.org~ |
 | ~Product~ | class | ~class Product~ | ~python/rgmin/manifold.py:196~ | ~docs/orgmode/reference/public-api.org~ |
-| ~QuickMin~ | class | ~class QuickMin~ | ~python/rgmin/ase.py:1180~ | ~docs/orgmode/reference/public-api.org~ |
-| ~RFO~ | class | ~class RFO~ | ~python/rgmin/ase.py:1377~ | ~docs/orgmode/reference/public-api.org~ |
+| ~QuickMin~ | class | ~class QuickMin~ | ~python/rgmin/ase.py:1184~ | ~docs/orgmode/reference/public-api.org~ |
+| ~RFO~ | class | ~class RFO~ | ~python/rgmin/ase.py:1384~ | ~docs/orgmode/reference/public-api.org~ |
 | ~Report~ | class | ~class Report~ | ~python/rgmin/_core.pyi:190~ | ~docs/orgmode/reference/public-api.org~ |
 | ~RiemannianCG~ | class | ~class RiemannianCG~ | ~python/rgmin/optimize.py:1116~ | ~docs/orgmode/reference/public-api.org~ |
 | ~RigidQuotient~ | class | ~class RigidQuotient~ | ~python/rgmin/manifold.py:175~ | ~docs/orgmode/reference/public-api.org~ |
-| ~SD~ | class | ~class SD~ | ~python/rgmin/ase.py:1280~ | ~docs/orgmode/reference/python.org~, ~docs/orgmode/tutorials/migration.org~ |
+| ~SD~ | class | ~class SD~ | ~python/rgmin/ase.py:1287~ | ~docs/orgmode/reference/python.org~, ~docs/orgmode/tutorials/migration.org~ |
 | ~SPD~ | class | ~class SPD~ | ~python/rgmin/manifold.py:161~ | ~docs/orgmode/reference/public-api.org~ |
-| ~SR1~ | class | ~class SR1~ | ~python/rgmin/ase.py:1411~ | ~docs/orgmode/reference/public-api.org~ |
+| ~SR1~ | class | ~class SR1~ | ~python/rgmin/ase.py:1418~ | ~docs/orgmode/reference/public-api.org~ |
 | ~SR1~ | class | ~class SR1~ | ~python/rgmin/optimize.py:718~ | ~docs/orgmode/reference/public-api.org~ |
-| ~SR2~ | class | ~class SR2~ | ~python/rgmin/ase.py:1443~ | ~docs/orgmode/reference/public-api.org~ |
+| ~SR2~ | class | ~class SR2~ | ~python/rgmin/ase.py:1450~ | ~docs/orgmode/reference/public-api.org~ |
 | ~SR2~ | class | ~class SR2~ | ~python/rgmin/optimize.py:724~ | ~docs/orgmode/reference/public-api.org~ |
 | ~Session~ | class | ~class Session~ | ~python/rgmin/_maturin.pyi:6~ | ~docs/orgmode/reference/public-api.org~ |
 | ~Solver~ | class | ~class Solver~ | ~python/rgmin/_core.pyi:249~ | ~docs/orgmode/reference/public-api.org~ |
@@ -6008,7 +6008,7 @@ reference entry and a documentation location.
 | ~Adam.default_accept~ | class attribute | ~default_accept = "none"~ | ~python/rgmin/optimize.py:1044~ | ~docs/orgmode/reference/public-api.org~ |
 | ~Adam.kind~ | class attribute | ~kind = "adam"~ | ~python/rgmin/optimize.py:1043~ | ~docs/orgmode/reference/public-api.org~ |
 | ~BFGS.alpha~ | class attribute | ~alpha: float~ | ~python/rgmin/__init__.pyi:69~ | ~docs/orgmode/reference/public-api.org~ |
-| ~BFGS.defaults~ | class attribute | ~defaults: dict[str, float] = {"maxstep": 0.2, "alpha": 70.0}~ | ~python/rgmin/ase.py:1233~ | ~docs/orgmode/reference/public-api.org~ |
+| ~BFGS.defaults~ | class attribute | ~defaults: dict[str, float] = {"maxstep": 0.2, "alpha": 70.0}~ | ~python/rgmin/ase.py:1240~ | ~docs/orgmode/reference/public-api.org~ |
 | ~BFGS.defaults~ | class attribute | ~defaults = {"maxstep": 0.2, "alpha": 70.0}~ | ~python/rgmin/optimize.py:356~ | ~docs/orgmode/reference/public-api.org~ |
 | ~BFGS.kind~ | class attribute | ~kind = "bfgs"~ | ~python/rgmin/optimize.py:355~ | ~docs/orgmode/reference/public-api.org~ |
 | ~BFGS.maxstep~ | class attribute | ~maxstep: float~ | ~python/rgmin/__init__.pyi:68~ | ~docs/orgmode/reference/public-api.org~ |
@@ -6194,23 +6194,23 @@ reference entry and a documentation location.
 | ~lowest_eigenpairs~ | function | ~lowest_eigenpairs(hvp, x0_block, x, tol, max_iter, precond, strict)~ | ~python/rgmin/__init__.pyi:56~ | ~docs/orgmode/reference/public-api.org~ |
 | ~minimize~ | function | ~minimize(f_and_grad, x0, method, **options)~ | ~python/rgmin/__init__.py:154~ | ~docs/orgmode/reference/public-api.org~ |
 | ~minimize~ | function | ~minimize(f_and_grad, x0, method, callback, **options)~ | ~python/rgmin/__init__.pyi:45~ | ~docs/orgmode/reference/public-api.org~ |
-| ~Adam.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1318~ | ~docs/orgmode/reference/public-api.org~ |
+| ~Adam.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1325~ | ~docs/orgmode/reference/public-api.org~ |
 | ~Adam.__init__~ | method | ~__init__(self, *args, learning_rate, **kwargs)~ | ~python/rgmin/optimize.py:1046~ | ~docs/orgmode/reference/public-api.org~ |
-| ~BB.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1482~ | ~docs/orgmode/reference/public-api.org~ |
+| ~BB.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1489~ | ~docs/orgmode/reference/public-api.org~ |
 | ~BFGS.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, alpha, **kwargs)~ | ~python/rgmin/__init__.pyi:70~ | ~docs/orgmode/reference/public-api.org~ |
-| ~BFGS.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, alpha, accept, **options)~ | ~python/rgmin/ase.py:1235~ | ~docs/orgmode/reference/public-api.org~ |
+| ~BFGS.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, alpha, accept, **options)~ | ~python/rgmin/ase.py:1242~ | ~docs/orgmode/reference/public-api.org~ |
 | ~BFGS.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, alpha, **kwargs)~ | ~python/rgmin/optimize.py:358~ | ~docs/orgmode/reference/public-api.org~ |
 | ~BFGS.attach~ | method | ~attach(self, function, interval, *args, **kwargs)~ | ~python/rgmin/__init__.pyi:83~ | ~docs/orgmode/reference/public-api.org~ |
 | ~BFGS.converged~ | method | ~converged(self, forces)~ | ~python/rgmin/__init__.pyi:90~ | ~docs/orgmode/reference/public-api.org~ |
 | ~BFGS.run~ | method | ~run(self, fmax, steps)~ | ~python/rgmin/__init__.pyi:81~ | ~docs/orgmode/reference/public-api.org~ |
 | ~BFGS.step~ | method | ~step(self, forces)~ | ~python/rgmin/__init__.pyi:82~ | ~docs/orgmode/reference/public-api.org~ |
-| ~BFGSLineSearch.__init__~ | method | ~__init__(self, atoms, restart, logfile, maxstep, trajectory, c1, c2, alpha, stpmax, **kwargs)~ | ~python/rgmin/ase.py:2035~ | ~docs/orgmode/reference/public-api.org~ |
-| ~BFGSLineSearch.log~ | method | ~log(self, *args, **kwargs)~ | ~python/rgmin/ase.py:2078~ | ~docs/orgmode/reference/public-api.org~ |
+| ~BFGSLineSearch.__init__~ | method | ~__init__(self, atoms, restart, logfile, maxstep, trajectory, c1, c2, alpha, stpmax, **kwargs)~ | ~python/rgmin/ase.py:2042~ | ~docs/orgmode/reference/public-api.org~ |
+| ~BFGSLineSearch.log~ | method | ~log(self, *args, **kwargs)~ | ~python/rgmin/ase.py:2085~ | ~docs/orgmode/reference/public-api.org~ |
 | ~CG.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, beta, **options)~ | ~python/rgmin/ase.py:840~ | ~docs/orgmode/reference/public-api.org~ |
-| ~ConjugateDescent.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1715~ | ~docs/orgmode/reference/public-api.org~ |
-| ~DIIS.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1548~ | ~docs/orgmode/reference/public-api.org~ |
-| ~DaiYuan.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1683~ | ~docs/orgmode/reference/public-api.org~ |
-| ~Dogleg.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, hessian, **options)~ | ~python/rgmin/ase.py:1514~ | ~docs/orgmode/reference/public-api.org~ |
+| ~ConjugateDescent.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1722~ | ~docs/orgmode/reference/public-api.org~ |
+| ~DIIS.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1555~ | ~docs/orgmode/reference/public-api.org~ |
+| ~DaiYuan.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1690~ | ~docs/orgmode/reference/public-api.org~ |
+| ~Dogleg.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, hessian, **options)~ | ~python/rgmin/ase.py:1521~ | ~docs/orgmode/reference/public-api.org~ |
 | ~FIRE.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, dt, maxstep, maxmove, dtmax, Nmin, finc, fdec, astart, fa, a, downhill_check, position_reset_callback, **kwargs)~ | ~python/rgmin/__init__.pyi:251~ | ~docs/orgmode/reference/public-api.org~ |
 | ~FIRE.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, dt, maxstep, maxmove, dtmax, Nmin, finc, fdec, astart, fa, a, downhill_check, position_reset_callback, append_trajectory, accept, **options)~ | ~python/rgmin/ase.py:994~ | ~docs/orgmode/reference/public-api.org~ |
 | ~FIRE.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, dt, maxstep, maxmove, dtmax, Nmin, finc, fdec, astart, fa, a, downhill_check, position_reset_callback, **kwargs)~ | ~python/rgmin/optimize.py:538~ | ~docs/orgmode/reference/public-api.org~ |
@@ -6220,8 +6220,8 @@ reference entry and a documentation location.
 | ~FIRE.step~ | method | ~step(self, forces)~ | ~python/rgmin/__init__.pyi:272~ | ~docs/orgmode/reference/public-api.org~ |
 | ~FIRE2.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, dt, maxstep, dtmax, dtmin, Nmin, finc, fdec, astart, fa, position_reset_callback, use_abc, append_trajectory, accept, **options)~ | ~python/rgmin/ase.py:1114~ | ~docs/orgmode/reference/public-api.org~ |
 | ~FIRE2.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, dt, maxstep, dtmax, dtmin, Nmin, finc, fdec, astart, fa, position_reset_callback, use_abc, cap_two_step_overshoot, **kwargs)~ | ~python/rgmin/optimize.py:613~ | ~docs/orgmode/reference/public-api.org~ |
-| ~FletcherReeves.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1619~ | ~docs/orgmode/reference/public-api.org~ |
-| ~FrPr.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1811~ | ~docs/orgmode/reference/public-api.org~ |
+| ~FletcherReeves.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1626~ | ~docs/orgmode/reference/public-api.org~ |
+| ~FrPr.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1818~ | ~docs/orgmode/reference/public-api.org~ |
 | ~GPMin.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, prior, kernel, noise, weight, scale, batch_size, bounds, update_prior_strategy, update_hyperparams, maxstep, max_refinements, **kwargs)~ | ~python/rgmin/__init__.pyi:101~ | ~docs/orgmode/reference/public-api.org~ |
 | ~GPMin.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, prior, kernel, noise, weight, scale, batch_size, bounds, update_prior_strategy, update_hyperparams, maxstep, max_refinements, **kwargs)~ | ~python/rgmin/optimize.py:1202~ | ~docs/orgmode/reference/public-api.org~ |
 | ~GPMin.attach~ | method | ~attach(self, function, interval, *args, **kwargs)~ | ~python/rgmin/__init__.pyi:123~ | ~docs/orgmode/reference/public-api.org~ |
@@ -6248,8 +6248,8 @@ reference entry and a documentation location.
 | ~GromacsSteep.run~ | method | ~run(self, fmax, steps)~ | ~python/rgmin/__init__.pyi:156~ | ~docs/orgmode/reference/public-api.org~ |
 | ~GromacsSteep.run~ | method | ~run(self, fmax, steps)~ | ~python/rgmin/optimize.py:803~ | ~docs/orgmode/reference/public-api.org~ |
 | ~GromacsSteep.step~ | method | ~step(self, forces)~ | ~python/rgmin/__init__.pyi:157~ | ~docs/orgmode/reference/public-api.org~ |
-| ~HagerZhang.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1747~ | ~docs/orgmode/reference/public-api.org~ |
-| ~HestenesStiefel.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1651~ | ~docs/orgmode/reference/public-api.org~ |
+| ~HagerZhang.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1754~ | ~docs/orgmode/reference/public-api.org~ |
+| ~HestenesStiefel.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1658~ | ~docs/orgmode/reference/public-api.org~ |
 | ~LBFGS.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, maxstep, memory, damping, alpha, use_line_search, eon_cap, **kwargs)~ | ~python/rgmin/__init__.pyi:214~ | ~docs/orgmode/reference/public-api.org~ |
 | ~LBFGS.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, maxstep, memory, damping, alpha, use_line_search, append_trajectory, accept, eon_cap, **options)~ | ~python/rgmin/ase.py:893~ | ~docs/orgmode/reference/public-api.org~ |
 | ~LBFGS.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, maxstep, memory, damping, alpha, use_line_search, eon_cap, **kwargs)~ | ~python/rgmin/optimize.py:418~ | ~docs/orgmode/reference/public-api.org~ |
@@ -6257,7 +6257,7 @@ reference entry and a documentation location.
 | ~LBFGS.converged~ | method | ~converged(self, forces)~ | ~python/rgmin/__init__.pyi:237~ | ~docs/orgmode/reference/public-api.org~ |
 | ~LBFGS.run~ | method | ~run(self, fmax, steps)~ | ~python/rgmin/__init__.pyi:228~ | ~docs/orgmode/reference/public-api.org~ |
 | ~LBFGS.step~ | method | ~step(self, forces)~ | ~python/rgmin/__init__.pyi:229~ | ~docs/orgmode/reference/public-api.org~ |
-| ~LBFGSLineSearch.__init__~ | method | ~__init__(self, *args, **kwargs)~ | ~python/rgmin/ase.py:2165~ | ~docs/orgmode/reference/public-api.org~ |
+| ~LBFGSLineSearch.__init__~ | method | ~__init__(self, *args, **kwargs)~ | ~python/rgmin/ase.py:2172~ | ~docs/orgmode/reference/public-api.org~ |
 | ~LBFGSLineSearch.__init__~ | method | ~__init__(self, *args, **kwargs)~ | ~python/rgmin/optimize.py:471~ | ~docs/orgmode/reference/public-api.org~ |
 | ~LbfgsPairs.__init__~ | method | ~__init__(self, n, capacity)~ | ~python/rgmin/_maturin.pyi:107~ | ~docs/orgmode/reference/public-api.org~ |
 | ~LbfgsPairs.__len__~ | method | ~__len__(self)~ | ~python/rgmin/_maturin.pyi:108~ | ~docs/orgmode/reference/public-api.org~ |
@@ -6267,7 +6267,7 @@ reference entry and a documentation location.
 | ~LbfgsPairs.push~ | method | ~push(self, s, y, rho)~ | ~python/rgmin/_maturin.pyi:110~ | ~docs/orgmode/explanation/quasi-newton.org~, ~docs/orgmode/howto/c-abi.org~, ~docs/orgmode/tutorials/lbfgs-direction.org~ |
 | ~LineSearch.__init__~ | method | ~__init__(self, kind, x, direction, istep, c1, c2, beta, maxiter, tol)~ | ~python/rgmin/_maturin.pyi:91~ | ~docs/orgmode/reference/public-api.org~ |
 | ~LineSearch.offer~ | method | ~offer(self, f, gradient)~ | ~python/rgmin/_maturin.pyi:104~ | ~docs/orgmode/explanation/linesearch.org~ |
-| ~LiuStorey.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1779~ | ~docs/orgmode/reference/public-api.org~ |
+| ~LiuStorey.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1786~ | ~docs/orgmode/reference/public-api.org~ |
 | ~MDMin.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, dt, maxstep, **kwargs)~ | ~python/rgmin/__init__.pyi:306~ | ~docs/orgmode/reference/public-api.org~ |
 | ~MDMin.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, dt, maxstep, **kwargs)~ | ~python/rgmin/optimize.py:1609~ | ~docs/orgmode/reference/public-api.org~ |
 | ~MDMin.run~ | method | ~run(self, fmax, steps)~ | ~python/rgmin/__init__.pyi:316~ | ~docs/orgmode/reference/public-api.org~ |
@@ -6284,7 +6284,7 @@ reference entry and a documentation location.
 | ~Manifold.shapes~ | method | ~shapes(self)~ | ~python/rgmin/manifold.py:47~ | ~docs/orgmode/reference/public-api.org~ |
 | ~Manifold.size~ | method | ~size(self)~ | ~python/rgmin/manifold.py:52~ | ~docs/orgmode/reference/public-api.org~ |
 | ~Manifold.transport~ | method | ~transport(self, x_from, x_to, v)~ | ~python/rgmin/manifold.py:114~ | ~docs/orgmode/explanation/product-manifold.org~, ~docs/orgmode/howto/c-abi.org~, ~docs/orgmode/howto/manifolds.org~ |
-| ~Newton.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, hessian, **options)~ | ~python/rgmin/ase.py:1350~ | ~docs/orgmode/reference/public-api.org~ |
+| ~Newton.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, hessian, **options)~ | ~python/rgmin/ase.py:1357~ | ~docs/orgmode/reference/public-api.org~ |
 | ~NotConverged.report~ | method | ~report(self)~ | ~python/rgmin/_core.pyi:218~ | ~docs/orgmode/reference/public-api.org~ |
 | ~ODE12r.__init__~ | method | ~__init__(self, atoms, logfile, trajectory, callback_always, alpha, precon, verbose, rtol, **kwargs)~ | ~python/rgmin/__init__.pyi:288~ | ~docs/orgmode/reference/public-api.org~ |
 | ~ODE12r.__init__~ | method | ~__init__(self, atoms, logfile, trajectory, callback_always, alpha, precon, verbose, rtol, **kwargs)~ | ~python/rgmin/optimize.py:1552~ | ~docs/orgmode/reference/public-api.org~ |
@@ -6302,7 +6302,7 @@ reference entry and a documentation location.
 | ~Optimizer.run~ | method | ~run(self, fmax, steps)~ | ~python/rgmin/ase.py:697~ | ~docs/orgmode/reference/public-api.org~ |
 | ~Optimizer.step~ | method | ~step(self, forces)~ | ~python/rgmin/ase.py:636~ | ~docs/orgmode/howto/session.org~ |
 | ~Optimizer.todict~ | method | ~todict(self)~ | ~python/rgmin/ase.py:790~ | ~docs/orgmode/reference/public-api.org~ |
-| ~PSO.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1585~ | ~docs/orgmode/reference/public-api.org~ |
+| ~PSO.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1592~ | ~docs/orgmode/reference/public-api.org~ |
 | ~PreconFIRE.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, dt, maxmove, dtmax, Nmin, finc, fdec, astart, fa, a, theta, precon, use_armijo, variable_cell, **kwargs)~ | ~python/rgmin/__init__.pyi:357~ | ~docs/orgmode/reference/public-api.org~ |
 | ~PreconFIRE.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, dt, maxmove, dtmax, Nmin, finc, fdec, astart, fa, a, theta, precon, use_armijo, variable_cell, **kwargs)~ | ~python/rgmin/optimize.py:1728~ | ~docs/orgmode/reference/public-api.org~ |
 | ~PreconFIRE.run~ | method | ~run(self, fmax, steps)~ | ~python/rgmin/__init__.pyi:378~ | ~docs/orgmode/reference/public-api.org~ |
@@ -6312,8 +6312,8 @@ reference entry and a documentation location.
 | ~PreconLBFGS.run~ | method | ~run(self, fmax, steps)~ | ~python/rgmin/__init__.pyi:348~ | ~docs/orgmode/reference/public-api.org~ |
 | ~PreconLBFGS.step~ | method | ~step(self, forces)~ | ~python/rgmin/__init__.pyi:349~ | ~docs/orgmode/reference/public-api.org~ |
 | ~Product.__init__~ | method | ~__init__(self, *factors)~ | ~python/rgmin/manifold.py:204~ | ~docs/orgmode/reference/public-api.org~ |
-| ~QuickMin.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, dt, **options)~ | ~python/rgmin/ase.py:1192~ | ~docs/orgmode/reference/public-api.org~ |
-| ~RFO.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, hessian, **options)~ | ~python/rgmin/ase.py:1384~ | ~docs/orgmode/reference/public-api.org~ |
+| ~QuickMin.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, dt, **options)~ | ~python/rgmin/ase.py:1196~ | ~docs/orgmode/reference/public-api.org~ |
+| ~RFO.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, hessian, **options)~ | ~python/rgmin/ase.py:1391~ | ~docs/orgmode/reference/public-api.org~ |
 | ~Report.converged~ | method | ~converged(self)~ | ~python/rgmin/_core.pyi:209~ | ~docs/orgmode/howto/session.org~, ~docs/orgmode/reference/python.org~ |
 | ~Report.grad_norm~ | method | ~grad_norm(self)~ | ~python/rgmin/_core.pyi:202~ | ~docs/orgmode/howto/session.org~ |
 | ~Report.steps~ | method | ~steps(self)~ | ~python/rgmin/_core.pyi:198~ | ~docs/orgmode/reference/public-api.org~ |
@@ -6321,10 +6321,10 @@ reference entry and a documentation location.
 | ~Report.value~ | method | ~value(self)~ | ~python/rgmin/_core.pyi:194~ | ~docs/orgmode/howto/level-set.org~, ~docs/orgmode/howto/manifolds.org~, ~docs/orgmode/reference/product-manifold.org~ |
 | ~RiemannianCG.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, alpha, accept, **kwargs)~ | ~python/rgmin/optimize.py:1129~ | ~docs/orgmode/reference/public-api.org~ |
 | ~RigidQuotient.__init__~ | method | ~__init__(self, n_atoms, periodic)~ | ~python/rgmin/manifold.py:190~ | ~docs/orgmode/reference/public-api.org~ |
-| ~SD.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1287~ | ~docs/orgmode/reference/public-api.org~ |
+| ~SD.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1294~ | ~docs/orgmode/reference/public-api.org~ |
 | ~SPD.__init__~ | method | ~__init__(self, p, metric)~ | ~python/rgmin/manifold.py:169~ | ~docs/orgmode/reference/public-api.org~ |
-| ~SR1.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1418~ | ~docs/orgmode/reference/public-api.org~ |
-| ~SR2.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1450~ | ~docs/orgmode/reference/public-api.org~ |
+| ~SR1.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1425~ | ~docs/orgmode/reference/public-api.org~ |
+| ~SR2.__init__~ | method | ~__init__(self, atoms, restart, logfile, trajectory, append_trajectory, maxstep, accept, **options)~ | ~python/rgmin/ase.py:1457~ | ~docs/orgmode/reference/public-api.org~ |
 | ~Session.__init__~ | method | ~__init__(self, kind, n, max_atom, uncapped, wolfe, eon_cap, memory, dt, dt_max, n_min, f_inc, f_dec, alpha, f_alpha, cap_two_step_overshoot, downhill, h0, maxmove, preset, abc, accept, istep, shrink, max_constraint_shrinks, nstcgsteep, nbfgscorr, level_set, error_on_unmet, backward_polish, etol, max_evals, scale, weight, noise, prior, update_prior_strategy, update_hyperparams, batch_size, bounds, unbounded_hyperparams, max_refinements, cg_probe)~ | ~python/rgmin/_maturin.pyi:7~ | ~docs/orgmode/reference/public-api.org~ |
 | ~Session.configure_ode12r_ase~ | method | ~configure_ode12r_ase(self, rtol)~ | ~python/rgmin/_maturin.pyi:62~ | ~docs/orgmode/reference/public-api.org~ |
 | ~Session.evals~ | method | ~evals(self)~ | ~python/rgmin/_maturin.pyi:68~ | ~docs/orgmode/howto/stopping.org~ |
@@ -6368,7 +6368,7 @@ reference entry and a documentation location.
 | ~rgmin.ase~ | module | ~module rgmin.ase~ | ~python/rgmin/ase.py:1~ | ~docs/orgmode/explanation/python-threads.org~, ~docs/orgmode/howto/ase-migration.org~, ~docs/orgmode/howto/install.org~ |
 | ~rgmin.manifold~ | module | ~module rgmin.manifold~ | ~python/rgmin/manifold.py:1~ | ~docs/orgmode/explanation/product-manifold.org~, ~docs/orgmode/reference/product-manifold.org~ |
 | ~rgmin.optimize~ | module | ~module rgmin.optimize~ | ~python/rgmin/optimize.py:1~ | ~docs/orgmode/howto/ase-migration.org~, ~docs/orgmode/howto/c-abi.org~, ~docs/orgmode/howto/gpmin.org~ |
-| ~QuasiNewton~ | module attribute | ~QuasiNewton = BFGSLineSearch~ | ~python/rgmin/ase.py:2106~ | ~docs/orgmode/howto/ase-migration.org~, ~docs/orgmode/howto/precon.org~, ~docs/orgmode/reference/python.org~ |
+| ~QuasiNewton~ | module attribute | ~QuasiNewton = BFGSLineSearch~ | ~python/rgmin/ase.py:2113~ | ~docs/orgmode/howto/ase-migration.org~, ~docs/orgmode/howto/precon.org~, ~docs/orgmode/reference/python.org~ |
 | ~__version__~ | module attribute | ~__version__ = getattr(_core, "__version__", None)~ | ~python/rgmin/__init__.py:20~ | ~docs/orgmode/reference/public-api.org~ |
 | ~__version__~ | module attribute | ~__version__: str~ | ~python/rgmin/__init__.pyi:25~ | ~docs/orgmode/reference/public-api.org~ |
 | ~Any~ | reexport | ~from typing import Any~ | ~python/rgmin/__init__.pyi:2~ | ~docs/orgmode/reference/public-api.org~ |
