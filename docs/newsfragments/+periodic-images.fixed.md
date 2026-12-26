@@ -1,0 +1,1 @@
+In a periodic cell the Lindh metric counts every image that is close enough to bond, and so do the bends of the start matrix. Only the nearest image of a pair counted, so a small cell had another metric than its supercell.

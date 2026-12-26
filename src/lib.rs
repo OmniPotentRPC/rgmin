@@ -342,8 +342,8 @@ pub use precon::{
     AngleTerm, BondTerm, DEFAULT_PRECON_RTOL, DihedralTerm, Exp, ExpParams, ExpPcKind, Ff,
     FfParams, FfTerms, GeometryKind, Ghost, Lindh, LindhParams, MorseTerm, N_LINDH, N_PAR_ASSEMBLE,
     N_PAR_EXP_APPLY, N_PAR_EXP_SOLVE, N_PAR_LINDH_APPLY, N_PAR_LINDH_SOLVE, Neighbours,
-    OptimizerFamily, PreconChoice, PreconSpec, bonded_terms, estimate_mu, max_atom_displacement,
-    nearest_neighbour_distance, needs_rebuild, select_precon, sine_probe,
+    OptimizerFamily, PreconChoice, PreconSpec, bonded_terms, bonded_terms_in_cell, estimate_mu,
+    max_atom_displacement, nearest_neighbour_distance, needs_rebuild, select_precon, sine_probe,
 };
 #[cfg(feature = "descriptor")]
 pub use precon::{DescriptorParams, DescriptorPrecon};

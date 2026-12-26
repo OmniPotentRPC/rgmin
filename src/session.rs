@@ -52,7 +52,7 @@ use crate::method::Method;
 use crate::newton::{HessianObjective, NewtonKind, rfo_direction, shifted_newton};
 use crate::nlcg::{Conjugacy, ConjugacyContext, Restart};
 use crate::precon::{
-    ExpParams, FfParams, FfTerms, Ghost, LindhParams, Neighbours, PreconSpec, Slot,
+    Exec, ExpParams, FfParams, FfTerms, Ghost, LindhParams, Metric, Neighbours, PreconSpec, Slot,
 };
 use crate::pso::{Particle, RNG_SEED, random_velocity, update_swarm};
 use crate::qn::{
@@ -1005,6 +1005,8 @@ pub struct Solver {
     precon: Option<Slot>,
     /// Optional worker-thread setting propagated to geometry preconditioners.
     precon_threads: Option<usize>,
+    /// The threads of that setting, for the Lindh start matrix.
+    precon_exec: Exec,
     /// Bumped when `P` is installed, cleared, or rebuilt.
     metric_epoch: u64,
     /// Times NLCG replaced a non-descent direction with steepest descent.
@@ -1286,6 +1288,7 @@ impl Solver {
             geometry_step: None,
             precon: None,
             precon_threads: None,
+            precon_exec: Exec::default(),
             metric_epoch: 0,
             nlcg_descent_fallbacks: 0,
             cg_probe: None,
@@ -1473,15 +1476,11 @@ impl Solver {
     /// `1` (the default) runs preconditioner assembly and PCG serially.
     /// `0` returns [`Error::Precon`].
     pub fn set_threads(&mut self, threads: usize) -> Result<()> {
-        if threads == 0 {
-            return Err(Error::Precon {
-                what: "thread count is zero",
-            });
-        }
+        self.precon_exec = Exec::new(Some(threads))?;
         self.precon_threads = Some(threads);
         if let Some(slot) = &mut self.precon {
             slot.set_threads(Some(threads))?;
-            let matrix = slot.metric().cloned();
+            let matrix = slot.metric().map(Metric::shared);
             #[cfg(feature = "descriptor")]
             let scaled = matches!(slot, Slot::Descriptor(_));
             if let Inner::Lbfgs(solver) = &mut self.inner {
@@ -1610,7 +1609,7 @@ impl Solver {
         let is_exp = matches!(&slot, Slot::Exp(_));
         #[cfg(feature = "descriptor")]
         let is_descriptor = matches!(&slot, Slot::Descriptor(_));
-        let matrix = slot.metric().cloned();
+        let matrix = slot.metric().map(Metric::shared);
         self.precon = Some(slot);
         self.exp = if is_exp { Some(()) } else { None };
         self.metric_epoch = self.metric_epoch.wrapping_add(1);
@@ -1788,7 +1787,10 @@ impl Solver {
         if rebuilt {
             self.metric_epoch = self.metric_epoch.wrapping_add(1);
         }
-        let matrix = self.precon.as_ref().and_then(|s| s.metric().cloned());
+        let matrix = self
+            .precon
+            .as_ref()
+            .and_then(|s| s.metric().map(Metric::shared));
         #[cfg(feature = "descriptor")]
         let is_descriptor = matches!(self.precon.as_ref(), Some(Slot::Descriptor(_)));
         if let Inner::Lbfgs(solver) = &mut self.inner {
@@ -8751,58 +8753,22 @@ impl Solver {
         Ok(())
     }
 
-    fn ensure_lindh<G>(&mut self, x: &[f64], g: &[f64], mut grad_at: G)
+    fn ensure_lindh<G>(&mut self, x: &[f64], g: &[f64], grad_at: G)
     where
         G: FnMut(&[f64]) -> Array1<f64>,
     {
-        if self.lindh_spec.is_none() {
+        let Some(spec) = &self.lindh_spec else {
             return;
-        }
-        if self.lindh_mu.is_none() {
-            self.lindh_mu = Some(self.probe_lindh_mu(x, g, &mut grad_at));
-        }
-        let mu = self.lindh_mu.unwrap_or(1.0);
-        let built = self
-            .lindh_spec
-            .as_ref()
-            .and_then(|spec| crate::lindh::factor(x, &spec.z, spec.c_stab, spec.cell, mu));
+        };
+        let built = crate::lindh::factor(x, &spec.z, spec.c_stab, spec.cell, 1.0).map(|model| {
+            let model = model.on(&self.precon_exec);
+            let mu = self
+                .lindh_mu
+                .get_or_insert_with(|| lindh_scale(&model, x, g, grad_at));
+            model.scaled(*mu)
+        });
         if let Inner::Lbfgs(solver) = &mut self.inner {
             solver.set_lindh_factor(built);
-        }
-    }
-
-    fn probe_lindh_mu<G>(&self, x: &[f64], g: &[f64], grad_at: &mut G) -> f64
-    where
-        G: FnMut(&[f64]) -> Array1<f64>,
-    {
-        let norm = crate::vecops::nrm2_slice(g);
-        if !(norm.is_finite() && norm > 0.0 && g.len() == x.len()) {
-            return 1.0;
-        }
-        let fd = crate::lbfgs::EON_FINITE_DIFFERENCE;
-        let mut probe = x.to_vec();
-        let mut u = vec![0.0; g.len()];
-        for i in 0..g.len() {
-            u[i] = -g[i] / norm;
-            probe[i] = x[i] + fd * u[i];
-        }
-        let gp = grad_at(&probe);
-        if gp.len() != g.len() {
-            return 1.0;
-        }
-        let mut curv = crate::vecops::Acc::new();
-        for i in 0..g.len() {
-            curv.add_prod(gp[i] - g[i], u[i]);
-        }
-        let curv = curv.value() / fd;
-        let Some(spec) = self.lindh_spec.as_ref() else {
-            return 1.0;
-        };
-        let quad = crate::lindh::shape_quad(x, &spec.z, spec.c_stab, spec.cell, &u);
-        if curv.is_finite() && curv > 0.0 && quad > 1e-18 {
-            curv / quad
-        } else {
-            1.0
         }
     }
 
@@ -9604,6 +9570,35 @@ impl Solver {
         *grad_out = grad;
         *energy_out = energy_stall;
         Ok(())
+    }
+}
+
+/// `μ` of the Lindh start matrix: the curvature of the objective along the
+/// force over the one of `model`, which is at scale 1. A trial move of
+/// [`crate::lbfgs::EON_FINITE_DIFFERENCE`] measures the first. 1 when one of
+/// them is not positive.
+fn lindh_scale<G>(model: &crate::lindh::LindhFactor, x: &[f64], g: &[f64], mut grad_at: G) -> f64
+where
+    G: FnMut(&[f64]) -> Array1<f64>,
+{
+    let norm = crate::vecops::nrm2_slice(g);
+    if !(norm.is_finite() && norm > 0.0 && g.len() == x.len()) {
+        return 1.0;
+    }
+    let fd = crate::lbfgs::EON_FINITE_DIFFERENCE;
+    let u: Vec<f64> = g.iter().map(|g| -g / norm).collect();
+    let probe: Vec<f64> = x.iter().zip(&u).map(|(x, u)| x + fd * u).collect();
+    let there = grad_at(&probe);
+    if there.len() != g.len() {
+        return 1.0;
+    }
+    let change = there.iter().zip(g).map(|(there, here)| there - here);
+    let curvature = crate::vecops::dot_iter(change.zip(u.iter().copied())) / fd;
+    let quad = model.quadratic_form(&u);
+    if curvature.is_finite() && curvature > 0.0 && quad > 1e-18 {
+        curvature / quad
+    } else {
+        1.0
     }
 }
 

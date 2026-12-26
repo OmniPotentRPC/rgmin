@@ -10,11 +10,16 @@
 //! parameters unless the caller supplies them. The atomistic bench
 //! uses unit constants and reports this as a bonded geometric metric.
 //!
-//! `P` is the reduced (absolute-curvature) Hessian, the same matrix as
-//! ASE `FF` with `hessian='reduced'`. ASE's default is `spectral`.
-//! Each term is `|∂²V/∂q²| (∂q/∂x)(∂q/∂x)^T`, plus `c_stab` on the
-//! diagonal. A
-//! harmonic bond uses `k` as that curvature. A harmonic angle uses
+//! `P` is the reduced (absolute-curvature) Hessian, the matrix of ASE
+//! `FF` with `hessian='reduced'`. ASE's default is `spectral`. Each term
+//! is `|∂²V/∂q²| (∂q/∂x)(∂q/∂x)^T`, plus `c_stab` on the diagonal. Two
+//! terms differ from ASE near a line, where the derivative of the
+//! coordinate has no limit. An angle within 10 degrees of straight also
+//! bends in the second plane that holds its legs, so a straight angle has
+//! a stiffness. A torsion fades between 20 and 10 degrees of a leg from
+//! the axis, so `P` stays bounded. [`super::Lindh`] has the same terms.
+//!
+//! A harmonic bond uses `k` as the curvature. A harmonic angle uses
 //! `k_θ`. A Morse bond uses the absolute second derivative
 //! `|2 D α² exp(-α(r-r0)) (2 exp(-α(r-r0)) - 1)|`, which is the ASE
 //! reduced Morse term, so the tail does not make `P` indefinite. A
@@ -27,19 +32,15 @@
 //! it by `μ`. [`FfParams::mu`] `None` estimates `μ` with the sine-probe
 //! Rayleigh quotient shared with [`super::Exp`]. The matrix is
 //! symmetric positive definite for `c_stab > 0` and `μ > 0`. The solve
-//! and the rebuild rule are those of [`super::Exp`].
+//! and the rebuild rule are those of [`super::Lindh`].
 
 use ndarray::{Array1, ArrayView1};
 
-use super::geom::{angle_grad, dihedral_grad, mic, norm3, pos_of, require_atoms, scale3};
-use super::{
-    BlockAccum, DEFAULT_PRECON_RTOL, Exec, Metric, N_PAR_LINDH_APPLY, N_PAR_LINDH_SOLVE,
-    max_atom_displacement, needs_rebuild, note_block,
-};
+use super::blocks::{Blocks, Partners, Upper};
+use super::geom::{Lattice, bend, nearest_pairs, norm, pos_of, require_atoms, scale3, torsion_end};
+use super::solve::Spd;
+use super::{DEFAULT_PRECON_RTOL, Held, Metric, Settings, largest_finite};
 use crate::error::{Error, Result};
-
-/// Minimum bond or leg distance accepted into a reduced force-field term.
-const MIN_LEG_DIST: f64 = 1.0e-8;
 
 /// Harmonic bond. `k` is the curvature, energy / Å².
 #[derive(Clone, Copy, Debug)]
@@ -116,8 +117,12 @@ pub struct FfParams {
     pub c_stab: f64,
     /// Drop a term whose leg is at least this long. `None` keeps all.
     pub r_cut: Option<f64>,
-    /// Orthorhombic cell lengths for the minimum image.
+    /// Edges of an orthorhombic cell along x, y and z for the nearest image.
+    /// A nonpositive component leaves that axis open.
     pub lengths: Option<[f64; 3]>,
+    /// Lattice vectors in rows for the nearest image. A zero row leaves its
+    /// axis open. Set this or [`Self::lengths`], not both.
+    pub cell: Option<[[f64; 3]; 3]>,
     /// Energy scale. `None` estimates it on the step that builds `P`.
     pub mu: Option<f64>,
     /// Reestimate `μ` whenever the matrix is rebuilt.
@@ -126,7 +131,7 @@ pub struct FfParams {
     pub rtol: f64,
     /// Reuse the previous PCG solution via Rayleigh projection when helpful.
     pub warm_start: bool,
-    /// Worker threads for preconditioner assembly and PCG. `None` is serial
+    /// Worker threads of the products and the PCG solve. `None` is serial
     /// (`1` thread) unless called inside a multi-thread Rayon pool; `Some(1)`
     /// forces serial execution.
     pub threads: Option<usize>,
@@ -136,6 +141,7 @@ with_setters!(FfParams {
     with_c_stab => c_stab: val f64,
     with_r_cut => r_cut: opt f64,
     with_lengths => lengths: opt [f64; 3],
+    with_cell => cell: opt [[f64; 3]; 3],
     with_mu => mu: opt f64,
     with_recalc_mu => recalc_mu: val bool,
     with_rtol => rtol: val f64,
@@ -149,12 +155,23 @@ impl Default for FfParams {
             c_stab: 0.1,
             r_cut: None,
             lengths: None,
+            cell: None,
             mu: None,
             recalc_mu: false,
             rtol: DEFAULT_PRECON_RTOL,
             warm_start: true,
             threads: None,
         }
+    }
+}
+
+impl FfParams {
+    fn lattice(&self) -> Result<Lattice> {
+        Lattice::of(self.cell, self.lengths)
+    }
+
+    fn settings(&self) -> Result<Settings> {
+        Settings::new(self.rtol, self.warm_start, self.threads)
     }
 }
 
@@ -173,10 +190,7 @@ pub(crate) struct FfState {
     morses: Vec<MorseTerm>,
     dihedrals: Vec<DihedralTerm>,
     params: FfParams,
-    metric: Option<Metric>,
-    mu: Option<f64>,
-    r_nn: f64,
-    built_at: Option<Array1<f64>>,
+    held: Held,
 }
 
 impl Ff {
@@ -189,38 +203,24 @@ impl Ff {
         terms: FfTerms<'_>,
         params: &FfParams,
     ) -> Result<Self> {
-        let natoms = require_atoms(positions.len())?;
-        if !(params.c_stab.is_finite() && params.c_stab > 0.0) {
-            return Err(Error::Precon {
-                what: "c_stab is not positive",
-            });
-        }
-        if !(params.rtol.is_finite() && params.rtol > 0.0) {
-            return Err(Error::Precon {
-                what: "rtol is not positive",
-            });
-        }
-        let exec = Exec::new(params.threads)?;
-        if terms.bonds.is_empty()
-            && terms.angles.is_empty()
-            && terms.morses.is_empty()
-            && terms.dihedrals.is_empty()
-        {
-            return Err(Error::Precon {
-                what: "ff has no bonded terms",
-            });
-        }
-        let coords = match positions.as_slice() {
-            Some(s) => s.to_vec(),
-            None => positions.to_vec(),
-        };
-        if coords.iter().any(|v| !v.is_finite()) {
-            return Err(Error::Precon {
-                what: "a coordinate is not finite",
-            });
-        }
-        let (metric, r_nn) = assemble_metric(natoms, &coords, terms, params, exec)?;
-        Ok(Self { r_nn, metric })
+        let (settings, lattice) = (params.settings()?, params.lattice()?);
+        let (blocks, r_nn) = blocks_at(&lattice, positions, &terms, params, params.c_stab)?;
+        Ok(Self {
+            r_nn,
+            metric: Metric::of_blocks(blocks, settings),
+        })
+    }
+
+    /// The reduced Hessian of the terms as a dense array: the matrix of
+    /// [`Self::assemble`] without `c_stab`. It is symmetric to the last bit.
+    /// It is a sum of squares, so no eigenvalue is negative beyond rounding.
+    pub fn hessian(
+        positions: ArrayView1<f64>,
+        terms: FfTerms<'_>,
+        params: &FfParams,
+    ) -> Result<ndarray::Array2<f64>> {
+        let (blocks, _) = blocks_at(&params.lattice()?, positions, &terms, params, 0.0)?;
+        Ok(blocks.to_dense())
     }
 
     /// Nearest-neighbour distance among the terms that entered `P`.
@@ -247,25 +247,25 @@ impl Ff {
         self.metric.solve(rhs)
     }
 
-    /// PCG iterations for one cold solve.
+    /// Conjugate gradient iterations of a solve that starts from zero.
     #[must_use]
     pub fn solve_iterations(&self, rhs: ArrayView1<f64>) -> Option<usize> {
         self.metric.solve_iterations(rhs)
     }
 
-    /// Number of stored scalar CSR entries.
+    /// Number of stored scalar entries.
     #[must_use]
     pub fn stored_nonzeros(&self) -> usize {
         self.metric.stored_nonzeros()
     }
 
-    /// Heap bytes occupied by the CSR index, value, and diagonal arrays.
+    /// Heap bytes of the stored matrix.
     #[must_use]
     pub fn csr_bytes(&self) -> usize {
         self.metric.csr_bytes()
     }
 
-    /// Dense copy, for tests and for a dense Cholesky reference.
+    /// The matrix as a dense array.
     #[must_use]
     pub fn to_dense(&self) -> ndarray::Array2<f64> {
         self.metric.to_dense()
@@ -278,20 +278,17 @@ impl FfState {
         terms: FfTerms<'_>,
         params: &FfParams,
     ) -> Result<Self> {
-        let built = Ff::assemble(positions, terms, params)?;
-        let mu = usable_mu(params.mu)?;
-        let metric = mu.map(|m| built.metric.scaled(m));
-        let built_at = metric.as_ref().map(|_| positions.to_owned());
+        let (settings, lattice) = (params.settings()?, params.lattice()?);
+        let mut held = Held::new(lattice, params.mu, params.recalc_mu, settings)?;
+        let (built, r_nn) = blocks_at(&held.lattice, positions, &terms, params, params.c_stab)?;
+        held.seed(built, r_nn, positions);
         Ok(Self {
             bonds: terms.bonds.to_vec(),
             angles: terms.angles.to_vec(),
             morses: terms.morses.to_vec(),
             dihedrals: terms.dihedrals.to_vec(),
             params: params.clone(),
-            r_nn: built.r_nn(),
-            metric,
-            mu,
-            built_at,
+            held,
         })
     }
 
@@ -306,42 +303,26 @@ impl FfState {
                 what: "ff has no bonded terms",
             });
         }
-        if !(params.c_stab.is_finite() && params.c_stab > 0.0) {
-            return Err(Error::Precon {
-                what: "c_stab is not positive",
-            });
-        }
-        if !(params.rtol.is_finite() && params.rtol > 0.0) {
-            return Err(Error::Precon {
-                what: "rtol is not positive",
-            });
-        }
-        let exec = Exec::new(params.threads)?;
-        let _ = exec;
-        let mu = usable_mu(params.mu)?;
+        check_c_stab(&params)?;
+        let (settings, lattice) = (params.settings()?, params.lattice()?);
+        let held = Held::new(lattice, params.mu, params.recalc_mu, settings)?;
         Ok(Self {
             bonds,
             angles,
             morses: Vec::new(),
             dihedrals: Vec::new(),
             params,
-            metric: None,
-            mu,
-            r_nn: 1.0,
-            built_at: None,
+            held,
         })
     }
 
     pub(crate) fn metric(&self) -> Option<&Metric> {
-        self.metric.as_ref()
+        self.held.metric.as_ref()
     }
 
     pub(crate) fn set_threads(&mut self, threads: Option<usize>) -> Result<()> {
-        let exec = Exec::new(threads)?;
+        self.held.set_threads(threads)?;
         self.params.threads = threads;
-        if let Some(metric) = &mut self.metric {
-            metric.set_exec(exec);
-        }
         Ok(())
     }
 
@@ -351,7 +332,7 @@ impl FfState {
     }
 
     pub(crate) fn mu(&self) -> Option<f64> {
-        self.mu
+        self.held.mu
     }
 
     pub(crate) fn refresh<G>(
@@ -363,238 +344,211 @@ impl FfState {
     where
         G: Fn(ArrayView1<f64>) -> Array1<f64>,
     {
-        if self.metric.is_some()
-            && self.mu.is_some()
-            && !self.params.recalc_mu
-            && self.built_at.as_ref().is_some_and(|prev| {
-                !needs_rebuild(max_atom_displacement(prev.view(), positions), self.r_nn)
-            })
-        {
-            return Ok(false);
-        }
         let terms = FfTerms {
             bonds: &self.bonds,
             angles: &self.angles,
             morses: &self.morses,
             dihedrals: &self.dihedrals,
         };
-        let built = Ff::assemble(positions, terms, &self.params)?;
-        self.r_nn = built.r_nn();
-        if self.mu.is_none() || self.params.recalc_mu {
-            match super::model_scale(
-                &built.metric,
-                positions,
-                self.r_nn,
-                self.params.lengths,
-                grad_here,
-                &grad,
-            ) {
-                Ok(mu) => self.mu = Some(mu),
-                Err(_) => {
-                    if self.mu.is_none() {
-                        self.mu = Some(1.0);
-                    }
-                }
-            }
-        }
-        let mu = *self.mu.get_or_insert(1.0);
-        self.metric = Some(built.metric.scaled(mu));
-        self.built_at = Some(positions.to_owned());
-        Ok(true)
+        let params = &self.params;
+        self.held.refresh(positions, grad_here, grad, |lattice| {
+            blocks_at(lattice, positions, &terms, params, params.c_stab)
+        })
     }
 }
 
-fn usable_mu(mu: Option<f64>) -> Result<Option<f64>> {
-    if let Some(mu) = mu
-        && !(mu.is_finite() && mu > 0.0)
-    {
+fn check_c_stab(params: &FfParams) -> Result<()> {
+    if !(params.c_stab.is_finite() && params.c_stab > 0.0) {
         return Err(Error::Precon {
-            what: "mu is not positive",
+            what: "c_stab is not positive",
         });
     }
-    Ok(mu)
+    Ok(())
 }
 
-fn in_range(atom: usize, natoms: usize) -> Result<()> {
-    if atom >= natoms {
-        Err(Error::Precon {
-            what: "bonded index is out of range",
-        })
-    } else {
+/// Every index names an atom, no term names one twice, and every parameter is
+/// finite.
+fn check_terms(terms: &FfTerms<'_>, natoms: usize) -> Result<()> {
+    let distinct = |atoms: &[usize], usable: bool, what: &'static str| {
+        if atoms.iter().any(|atom| *atom >= natoms) {
+            return Err(Error::Precon {
+                what: "bonded index is out of range",
+            });
+        }
+        let repeated = (1..atoms.len()).any(|k| atoms[..k].contains(&atoms[k]));
+        if repeated || !usable {
+            return Err(Error::Precon { what });
+        }
         Ok(())
-    }
-}
-
-fn leg_ok(r: f64, cut: Option<f64>) -> bool {
-    r.is_finite() && r > MIN_LEG_DIST && cut.is_none_or(|c| r < c)
-}
-
-fn assemble_metric(
-    natoms: usize,
-    positions: &[f64],
-    terms: FfTerms<'_>,
-    params: &FfParams,
-    exec: Exec,
-) -> Result<(Metric, f64)> {
-    for b in terms.bonds {
-        in_range(b.i, natoms)?;
-        in_range(b.j, natoms)?;
-        if b.i == b.j || !b.k.is_finite() {
-            return Err(Error::Precon {
-                what: "a bond term is not usable",
-            });
-        }
-    }
-    for a in terms.angles {
-        in_range(a.i, natoms)?;
-        in_range(a.vertex, natoms)?;
-        in_range(a.k, natoms)?;
-        if a.i == a.vertex || a.k == a.vertex || a.i == a.k || !a.k_theta.is_finite() {
-            return Err(Error::Precon {
-                what: "an angle term is not usable",
-            });
-        }
-    }
-    for m in terms.morses {
-        in_range(m.i, natoms)?;
-        in_range(m.j, natoms)?;
-        if !(m.i != m.j && m.d.is_finite() && m.alpha.is_finite() && m.r0.is_finite() && m.r0 > 0.0)
-        {
-            return Err(Error::Precon {
-                what: "a morse term is not usable",
-            });
-        }
-    }
-    for d in terms.dihedrals {
-        in_range(d.i, natoms)?;
-        in_range(d.j, natoms)?;
-        in_range(d.k, natoms)?;
-        in_range(d.l, natoms)?;
-        let ids = [d.i, d.j, d.k, d.l];
-        if ids.iter().collect::<std::collections::HashSet<_>>().len() != 4 || !d.k_phi.is_finite() {
-            return Err(Error::Precon {
-                what: "a dihedral term is not usable",
-            });
-        }
-    }
-    let mut partners = vec![Vec::new(); natoms];
-    let r_nn = emit_ff(positions, terms, params, |atoms, scale| {
-        note_block(&mut partners, atoms, scale);
-    });
-    let mut acc = BlockAccum::new(natoms, partners);
-    let _ = emit_ff(positions, terms, params, |atoms, scale| {
-        acc.add_rank1(atoms, scale);
-    });
-    acc.add_stabilization(params.c_stab);
-    let csr = acc.finish(N_PAR_LINDH_APPLY, N_PAR_LINDH_SOLVE, &exec);
-    Ok((
-        Metric::from_general_csr(csr, params.rtol, params.warm_start, exec),
-        r_nn,
-    ))
-}
-
-fn emit_ff(
-    positions: &[f64],
-    terms: FfTerms<'_>,
-    params: &FfParams,
-    mut emit: impl FnMut(&[(Option<usize>, [f64; 3])], f64),
-) -> f64 {
-    let natoms = positions.len() / 3;
-    let mut min_d = vec![f64::INFINITY; natoms];
-    let note = |min_d: &mut [f64], i: usize, j: usize, r: f64| {
-        min_d[i] = min_d[i].min(r);
-        min_d[j] = min_d[j].min(r);
     };
     for b in terms.bonds {
-        let pi = pos_of(positions, b.i);
-        let pj = pos_of(positions, b.j);
-        let delta = mic(pi, pj, params.lengths);
-        let r = norm3(delta);
-        if !leg_ok(r, params.r_cut) {
-            continue;
-        }
-        let e = scale3(delta, 1.0 / r);
-        let neg = scale3(e, -1.0);
-        emit(&[(Some(b.i), e), (Some(b.j), neg)], b.k.abs());
-        note(&mut min_d, b.i, b.j, r);
-    }
-    for m in terms.morses {
-        let pi = pos_of(positions, m.i);
-        let pj = pos_of(positions, m.j);
-        let delta = mic(pi, pj, params.lengths);
-        let r = norm3(delta);
-        if !leg_ok(r, params.r_cut) {
-            continue;
-        }
-        let efold = (-m.alpha * (r - m.r0)).exp();
-        let curv = (2.0 * m.d * m.alpha * m.alpha * efold * (2.0 * efold - 1.0)).abs();
-        let e = scale3(delta, 1.0 / r);
-        let neg = scale3(e, -1.0);
-        emit(&[(Some(m.i), e), (Some(m.j), neg)], curv);
-        note(&mut min_d, m.i, m.j, r);
+        distinct(&[b.i, b.j], b.k.is_finite(), "a bond term is not usable")?;
     }
     for a in terms.angles {
-        let pi = pos_of(positions, a.i);
-        let pv = pos_of(positions, a.vertex);
-        let pk = pos_of(positions, a.k);
-        let ri = norm3(mic(pi, pv, params.lengths));
-        let rk = norm3(mic(pk, pv, params.lengths));
-        if !leg_ok(ri, params.r_cut) || !leg_ok(rk, params.r_cut) {
-            continue;
-        }
-        let Some((gi, gj, gk)) = angle_grad(pi, pv, pk, params.lengths) else {
-            continue;
-        };
-        emit(
-            &[(Some(a.i), gi), (Some(a.vertex), gj), (Some(a.k), gk)],
-            a.k_theta.abs(),
-        );
-        note(&mut min_d, a.i, a.vertex, ri);
-        note(&mut min_d, a.k, a.vertex, rk);
+        let usable = a.k_theta.is_finite();
+        distinct(&[a.i, a.vertex, a.k], usable, "an angle term is not usable")?;
+    }
+    for m in terms.morses {
+        let usable = m.d.is_finite() && m.alpha.is_finite() && m.r0.is_finite() && m.r0 > 0.0;
+        distinct(&[m.i, m.j], usable, "a morse term is not usable")?;
     }
     for d in terms.dihedrals {
-        let pi = pos_of(positions, d.i);
-        let pj = pos_of(positions, d.j);
-        let pk = pos_of(positions, d.k);
-        let pl = pos_of(positions, d.l);
-        let rij = norm3(mic(pi, pj, params.lengths));
-        let rjk = norm3(mic(pj, pk, params.lengths));
-        let rkl = norm3(mic(pk, pl, params.lengths));
-        if !leg_ok(rij, params.r_cut) || !leg_ok(rjk, params.r_cut) || !leg_ok(rkl, params.r_cut) {
-            continue;
+        let usable = d.k_phi.is_finite();
+        distinct(
+            &[d.i, d.j, d.k, d.l],
+            usable,
+            "a dihedral term is not usable",
+        )?;
+    }
+    Ok(())
+}
+
+/// The matrix at scale 1 with `shift` on its diagonal, and the largest
+/// nearest-neighbour distance among the legs of the terms, 1 when there is
+/// none.
+fn blocks_at(
+    lattice: &Lattice,
+    positions: ArrayView1<f64>,
+    terms: &FfTerms<'_>,
+    params: &FfParams,
+    shift: f64,
+) -> Result<(Blocks, f64)> {
+    let natoms = require_atoms(positions.len())?;
+    check_c_stab(params)?;
+    if terms.bonds.is_empty()
+        && terms.angles.is_empty()
+        && terms.morses.is_empty()
+        && terms.dihedrals.is_empty()
+    {
+        return Err(Error::Precon {
+            what: "ff has no bonded terms",
+        });
+    }
+    if positions.iter().any(|v| !v.is_finite()) {
+        return Err(Error::Precon {
+            what: "a coordinate is not finite",
+        });
+    }
+    check_terms(terms, natoms)?;
+    let coords = positions.to_vec();
+    let pos: Vec<[f64; 3]> = (0..natoms).map(|i| pos_of(&coords, i)).collect();
+    let mut partners = Partners::new(pos.len());
+    let mut note = |atoms: &[usize]| {
+        for (n, s) in atoms.iter().enumerate() {
+            for t in &atoms[n + 1..] {
+                partners.note(*s, *t);
+            }
         }
-        let Some(g) = dihedral_grad(pi, pj, pk, pl, params.lengths) else {
+    };
+    terms.bonds.iter().for_each(|b| note(&[b.i, b.j]));
+    terms.morses.iter().for_each(|m| note(&[m.i, m.j]));
+    terms
+        .angles
+        .iter()
+        .for_each(|a| note(&[a.i, a.vertex, a.k]));
+    terms
+        .dihedrals
+        .iter()
+        .for_each(|d| note(&[d.i, d.j, d.k, d.l]));
+    let mut upper = Upper::new(partners.pattern());
+
+    // Unit vector from one atom to the nearest image of another, and its
+    // length. `None` for a leg that takes no part.
+    let leg = |from: usize, to: usize| {
+        let d = lattice.nearest(pos[from], pos[to]);
+        let r = norm(d);
+        let kept = r > 1e-8 && params.r_cut.is_none_or(|cut| r < cut);
+        kept.then(|| (scale3(d, 1.0 / r), r))
+    };
+    let mut nearest = vec![f64::INFINITY; pos.len()];
+    let mut close = |i: usize, j: usize, r: f64| {
+        nearest[i] = nearest[i].min(r);
+        nearest[j] = nearest[j].min(r);
+    };
+    for b in terms.bonds {
+        if let Some((e, r)) = leg(b.i, b.j) {
+            upper.add_term(b.k.abs(), &[(b.i, e), (b.j, scale3(e, -1.0))]);
+            close(b.i, b.j, r);
+        }
+    }
+    for m in terms.morses {
+        if let Some((e, r)) = leg(m.i, m.j) {
+            let fold = crate::portable::exp(-m.alpha * (r - m.r0));
+            let curvature = 2.0 * m.d * m.alpha * m.alpha * fold * (2.0 * fold - 1.0);
+            upper.add_term(curvature.abs(), &[(m.i, e), (m.j, scale3(e, -1.0))]);
+            close(m.i, m.j, r);
+        }
+    }
+    for a in terms.angles {
+        let (Some((u, ru)), Some((v, rv))) = (leg(a.vertex, a.i), leg(a.vertex, a.k)) else {
             continue;
         };
-        emit(
-            &[
-                (Some(d.i), g[0]),
-                (Some(d.j), g[1]),
-                (Some(d.k), g[2]),
-                (Some(d.l), g[3]),
-            ],
-            d.k_phi.abs(),
-        );
-    }
-    let mut r_nn = 0.0_f64;
-    let mut any = false;
-    for d in min_d {
-        if d.is_finite() {
-            r_nn = r_nn.max(d);
-            any = true;
+        for plane in bend(u, ru, v, rv) {
+            if plane.weight > 0.0 {
+                let vertex = std::array::from_fn(|x| -(plane.a[x] + plane.b[x]));
+                let g = [(a.i, plane.a), (a.vertex, vertex), (a.k, plane.b)];
+                upper.add_term(a.k_theta.abs() * plane.weight, &g);
+            }
         }
+        close(a.i, a.vertex, ru);
+        close(a.k, a.vertex, rv);
     }
-    if !any { 1.0 } else { r_nn }
+    for d in terms.dihedrals {
+        let legs = (leg(d.j, d.i), leg(d.j, d.k), leg(d.k, d.l));
+        let (Some((ei, ri)), Some((axis, length)), Some((el, rl))) = legs else {
+            continue;
+        };
+        let back = scale3(axis, -1.0);
+        let ends = (
+            torsion_end(ei, ri, axis, length),
+            torsion_end(el, rl, back, length),
+        );
+        let (Some(one), Some(two)) = ends else {
+            continue;
+        };
+        let at_j = std::array::from_fn(|x| one.near * one.row[x] + two.far * two.row[x]);
+        let at_k = std::array::from_fn(|x| two.near * two.row[x] + one.far * one.row[x]);
+        let g = [(d.i, one.row), (d.j, at_j), (d.k, at_k), (d.l, two.row)];
+        upper.add_term(d.k_phi.abs() * one.weight * two.weight, &g);
+    }
+    let r_nn = largest_finite(&nearest).unwrap_or(1.0);
+    Ok((upper.finish(shift)?, r_nn))
 }
 
 /// Bonds for every pair inside `r_cut`, and an angle at each atom for
 /// every pair of its neighbours. Force constants are the caller's.
+///
+/// `lengths` are the edges of an orthorhombic cell, [`bonded_terms_in_cell`]
+/// takes any lattice.
 pub fn bonded_terms(
     positions: ArrayView1<f64>,
     r_cut: f64,
     k_bond: f64,
     k_angle: f64,
     lengths: Option<[f64; 3]>,
+) -> Result<(Vec<BondTerm>, Vec<AngleTerm>)> {
+    let lattice = Lattice::orthorhombic(lengths)?;
+    terms_on_lattice(positions, r_cut, k_bond, k_angle, &lattice)
+}
+
+/// [`bonded_terms`] in the cell with the lattice vectors `cell` in rows. A
+/// zero row leaves its axis open.
+pub fn bonded_terms_in_cell(
+    positions: ArrayView1<f64>,
+    r_cut: f64,
+    k_bond: f64,
+    k_angle: f64,
+    cell: [[f64; 3]; 3],
+) -> Result<(Vec<BondTerm>, Vec<AngleTerm>)> {
+    terms_on_lattice(positions, r_cut, k_bond, k_angle, &Lattice::new(cell)?)
+}
+
+fn terms_on_lattice(
+    positions: ArrayView1<f64>,
+    r_cut: f64,
+    k_bond: f64,
+    k_angle: f64,
+    lattice: &Lattice,
 ) -> Result<(Vec<BondTerm>, Vec<AngleTerm>)> {
     let natoms = require_atoms(positions.len())?;
     if !(r_cut.is_finite() && r_cut > 0.0 && k_bond.is_finite() && k_angle.is_finite()) {
@@ -604,26 +558,22 @@ pub fn bonded_terms(
     }
     let owned = positions.to_vec();
     let coords: Vec<[f64; 3]> = (0..natoms).map(|i| pos_of(&owned, i)).collect();
-    let exec = Exec::default();
-    let found = super::geom::pairs_in_range(&coords, r_cut, lengths, &exec);
     let mut bonds = Vec::new();
     let mut adj = vec![Vec::new(); natoms];
-    for (i, j, _) in found {
+    // The pairs are sorted, so every atom receives its neighbours in order.
+    for (i, j, _) in nearest_pairs(&coords, r_cut, lattice)? {
         bonds.push(BondTerm { i, j, k: k_bond });
         adj[i].push(j);
         adj[j].push(i);
     }
-    for row in &mut adj {
-        row.sort_unstable();
-    }
     let mut angles = Vec::new();
-    for v in 0..natoms {
-        for a in 0..adj[v].len() {
-            for b in (a + 1)..adj[v].len() {
+    for (vertex, ends) in adj.iter().enumerate() {
+        for (n, &i) in ends.iter().enumerate() {
+            for &k in &ends[n + 1..] {
                 angles.push(AngleTerm {
-                    i: adj[v][a],
-                    vertex: v,
-                    k: adj[v][b],
+                    i,
+                    vertex,
+                    k,
                     k_theta: k_angle,
                 });
             }
@@ -634,6 +584,7 @@ pub fn bonded_terms(
 
 #[cfg(test)]
 mod tests {
+    use super::super::geom::reference::angle_grad;
     use super::*;
     use ndarray::array;
 

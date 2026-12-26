@@ -9,7 +9,7 @@
 //! Sizes are 160, 2,000, 8,000, 32,000, and 100,000 atoms. Threads are
 //! 1, 2, 4, and the machine maximum. Five repetitions are interleaved.
 //! Assembly, apply, and solve are timed separately. The run also prints
-//! the Jacobi PCG iteration count and the process RSS.
+//! the iteration count of one solve and the process RSS.
 
 #![cfg(feature = "par")]
 

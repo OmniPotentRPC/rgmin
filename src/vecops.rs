@@ -1175,15 +1175,20 @@ fn row_major(a: ArrayView2<'_, f64>) -> std::borrow::Cow<'_, [f64]> {
     }
 }
 
+/// The numbers of `v` in their order, borrowed where they are contiguous.
+pub(crate) fn contiguous_slice(v: ArrayView1<'_, f64>) -> std::borrow::Cow<'_, [f64]> {
+    match v.to_slice() {
+        Some(s) => std::borrow::Cow::Borrowed(s),
+        None => std::borrow::Cow::Owned(v.iter().copied().collect()),
+    }
+}
+
 /// `A x`, each entry one [`dot`] of a row with `x`.
 pub fn gemv(a: ArrayView2<f64>, x: ArrayView1<f64>) -> Array1<f64> {
     let (m, k) = a.dim();
     assert_eq!(k, x.len());
     let rows = row_major(a);
-    let xs: std::borrow::Cow<'_, [f64]> = match x.to_slice() {
-        Some(s) => std::borrow::Cow::Borrowed(s),
-        None => std::borrow::Cow::Owned(x.iter().copied().collect()),
-    };
+    let xs = contiguous_slice(x);
     Array1::from_shape_fn(m, |i| dot_contiguous(&rows[i * k..(i + 1) * k], &xs))
 }
 

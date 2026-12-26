@@ -1,0 +1,3 @@
+`ExpParams`, `LindhParams` and `FfParams` gain `with_rtol`, `with_warm_start` and `with_threads`, and `Solver` gains `set_threads` and `threads`. A geometry metric works on one thread unless it is given more or its caller runs inside of a Rayon pool, and a small one stays on one thread. `Exp::assemble_batch` and `Exp::solve_batch` share the threads among the images of a band.
+
+`Exp::solve_counted` and `Exp::solve_iterations` return the number of steps of a solve, `Exp::stored_nonzeros` and `Exp::csr_bytes` the size of the matrix, and `DescriptorPrecon::rebuild_radius` the length that `needs_rebuild` takes for a descriptor metric. `precon::dot` is the dot product of the solves.

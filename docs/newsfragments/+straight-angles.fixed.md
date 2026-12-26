@@ -1,0 +1,1 @@
+A straight angle has a bending stiffness in the Lindh metric, the bonded metric and the start matrix of `Solver::set_lindh_model`. It had none. Within 10 degrees of straight a second plane of bending fades in, and a straight angle bends in both. A torsion fades out between 20 and 10 degrees of a leg from its axis. Its stiffness grew without limit as the leg turned into the axis.
