@@ -1050,8 +1050,6 @@ pub struct Solver {
     scratch: Array1<f64>,
     scratch_b: Array1<f64>,
     saved_x: Array1<f64>,
-    lindh_spec: Option<LindhSpec>,
-    lindh_mu: Option<f64>,
     /// SR1/SR2 trust radius. The matrix itself lives on [`Inner`].
     sr_radius: f64,
     /// Published FIRE 2.0 schedule. `None` is the rgmin integrator.
@@ -1311,8 +1309,6 @@ impl Solver {
             scratch: Array1::zeros(dim),
             scratch_b: Array1::zeros(dim),
             saved_x: Array1::zeros(dim),
-            lindh_spec: None,
-            lindh_mu: None,
             sr_radius: 0.0,
             fire2: None,
             overlay: Overlay::None,
@@ -5091,11 +5087,6 @@ impl Solver {
         O: DifferentiableObjective<f64> + ?Sized,
     {
         use crate::lbfgs::{EON_INVERSE_CURVATURE, EonSeed};
-        if self.lindh_spec.is_some() {
-            let xs: Vec<f64> = x.iter().copied().collect();
-            let gs: Vec<f64> = grad.iter().copied().collect();
-            self.ensure_lindh(&xs, &gs, |p| obj.grad(ArrayView1::from(p)));
-        }
         let cap = self.motion_cap()?;
         let mut txn = match &mut self.inner {
             Inner::Lbfgs(solver) => solver.begin_txn(),
@@ -8726,51 +8717,27 @@ impl Solver {
         }
     }
 
-    /// Lindh model used by the eOn fill path. Distinct from [`Self::set_lindh`],
-    /// which installs the geometry preconditioner.
+    /// Install the model Hessian of `spec` as the metric of an L-BFGS session.
+    ///
+    /// It is the metric of [`Self::set_lindh`] with the terms and the ridge of
+    /// [`LindhSpec`]. A later metric replaces it. `None` drops an installed
+    /// Lindh metric, and other metrics stay.
     pub fn set_lindh_model(&mut self, spec: Option<LindhSpec>) -> Result<()> {
         if !matches!(self.inner, Inner::Lbfgs(_)) {
             return Err(Error::LbfgsCap {
                 what: "requires an L-BFGS session",
             });
         }
-        if let Some(spec) = &spec {
-            if !(spec.c_stab.is_finite() && spec.c_stab > 0.0) {
-                return Err(Error::Precon {
-                    what: "c_stab is not positive",
-                });
+        match spec {
+            Some(spec) => {
+                let atoms = crate::precon::geom::require_atoms(self.dim)?;
+                let slot = Slot::Lindh(spec.metric(atoms)?);
+                self.install_slot(slot);
             }
-            if !spec.z.is_empty() && spec.z.len() * 3 != self.dim {
-                return Err(Error::Precon {
-                    what: "atomic numbers do not match the dimension",
-                });
-            }
-        }
-        self.lindh_spec = spec;
-        self.lindh_mu = None;
-        if let Inner::Lbfgs(solver) = &mut self.inner {
-            solver.set_lindh_factor(None);
+            None if matches!(self.precon, Some(Slot::Lindh(_))) => self.clear_precon(),
+            None => {}
         }
         Ok(())
-    }
-
-    fn ensure_lindh<G>(&mut self, x: &[f64], g: &[f64], grad_at: G)
-    where
-        G: FnMut(&[f64]) -> Array1<f64>,
-    {
-        let Some(spec) = &self.lindh_spec else {
-            return;
-        };
-        let built = crate::lindh::factor(x, &spec.z, spec.c_stab, spec.cell, 1.0).map(|model| {
-            let model = model.on(&self.precon_exec);
-            let mu = self
-                .lindh_mu
-                .get_or_insert_with(|| lindh_scale(&model, x, g, grad_at));
-            model.scaled(*mu)
-        });
-        if let Inner::Lbfgs(solver) = &mut self.inner {
-            solver.set_lindh_factor(built);
-        }
     }
 
     /// Drop the exponential preconditioner. Other geometry metrics stay.
@@ -9570,35 +9537,6 @@ impl Solver {
         *grad_out = grad;
         *energy_out = energy_stall;
         Ok(())
-    }
-}
-
-/// `μ` of the Lindh start matrix: the curvature of the objective along the
-/// force over the one of `model`, which is at scale 1. A trial move of
-/// [`crate::lbfgs::EON_FINITE_DIFFERENCE`] measures the first. 1 when one of
-/// them is not positive.
-fn lindh_scale<G>(model: &crate::lindh::LindhFactor, x: &[f64], g: &[f64], mut grad_at: G) -> f64
-where
-    G: FnMut(&[f64]) -> Array1<f64>,
-{
-    let norm = crate::vecops::nrm2_slice(g);
-    if !(norm.is_finite() && norm > 0.0 && g.len() == x.len()) {
-        return 1.0;
-    }
-    let fd = crate::lbfgs::EON_FINITE_DIFFERENCE;
-    let u: Vec<f64> = g.iter().map(|g| -g / norm).collect();
-    let probe: Vec<f64> = x.iter().zip(&u).map(|(x, u)| x + fd * u).collect();
-    let there = grad_at(&probe);
-    if there.len() != g.len() {
-        return 1.0;
-    }
-    let change = there.iter().zip(g).map(|(there, here)| there - here);
-    let curvature = crate::vecops::dot_iter(change.zip(u.iter().copied())) / fd;
-    let quad = model.quadratic_form(&u);
-    if curvature.is_finite() && curvature > 0.0 && quad > 1e-18 {
-        curvature / quad
-    } else {
-        1.0
     }
 }
 

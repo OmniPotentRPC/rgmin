@@ -52,7 +52,7 @@ use crate::error::{Error, Result};
 /// Å.
 pub(crate) const BOHR: f64 = 0.529177210903;
 /// eV.
-const HARTREE: f64 = 27.211386245988;
+pub(crate) const HARTREE: f64 = 27.211386245988;
 const BOHR2: f64 = BOHR * BOHR;
 /// Least weight of a bond, an angle leg and a torsion leg without a cutoff.
 const RHO_MIN: f64 = 1e-3;
@@ -114,6 +114,7 @@ pub(crate) struct Site {
 }
 
 /// What a user of the model asks for.
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Model {
     /// One hartree in the energy unit of the matrix.
     pub energy: f64,
@@ -578,6 +579,20 @@ impl LindhParams {
     fn settings(&self) -> Result<Settings> {
         Settings::new(self.rtol, self.warm_start, self.threads)
     }
+
+    /// The model in eV and Å with `shift` on its diagonal.
+    fn model(&self, shift: f64) -> Result<Model> {
+        self.check()?;
+        Ok(Model {
+            energy: HARTREE,
+            bond: RHO_MIN,
+            leg: RHO_MIN,
+            r_cut: self.r_cut,
+            bends: self.angles,
+            torsions: self.dihedrals,
+            c_stab: shift,
+        })
+    }
 }
 
 fn check_numbers(z: &[i32], ghosts: &[Ghost]) -> Result<()> {
@@ -589,15 +604,13 @@ fn check_numbers(z: &[i32], ghosts: &[Ghost]) -> Result<()> {
     Ok(())
 }
 
-/// The model in eV and Å with `shift` on its diagonal, and its
-/// nearest-neighbour distance.
+/// The matrix of `model` at `positions`, and its nearest-neighbour distance.
 fn blocks_at(
     lattice: &Lattice,
     positions: ArrayView1<f64>,
     z: &[i32],
     ghosts: &[Ghost],
-    params: &LindhParams,
-    shift: f64,
+    model: &Model,
 ) -> Result<(Blocks, f64)> {
     let natoms = require_atoms(positions.len())?;
     if z.len() != natoms {
@@ -605,7 +618,6 @@ fn blocks_at(
             what: "atomic numbers do not match the coordinate vector",
         });
     }
-    params.check()?;
     check_numbers(z, ghosts)?;
     let coords = positions.to_vec();
     let free = z.iter().enumerate().map(|(i, z)| (*z, pos_of(&coords, i)));
@@ -615,16 +627,7 @@ fn blocks_at(
         pos,
     };
     let sites: Vec<Site> = free.chain(frozen).map(site).collect();
-    let model = Model {
-        energy: HARTREE,
-        bond: RHO_MIN,
-        leg: RHO_MIN,
-        r_cut: params.r_cut,
-        bends: params.angles,
-        torsions: params.dihedrals,
-        c_stab: shift,
-    };
-    assemble_model(&sites, natoms, lattice, &model)
+    assemble_model(&sites, natoms, lattice, model)
 }
 
 /// Assembled Lindh preconditioner.
@@ -639,7 +642,7 @@ pub struct Lindh {
 pub(crate) struct LindhState {
     z: Vec<i32>,
     ghosts: Vec<Ghost>,
-    params: LindhParams,
+    model: Model,
     lattice: Lattice,
     pub(super) held: Held,
 }
@@ -658,7 +661,8 @@ impl Lindh {
         params: &LindhParams,
     ) -> Result<Self> {
         let (settings, lattice) = (params.settings()?, params.lattice()?);
-        let (blocks, r_nn) = blocks_at(&lattice, positions, z, ghosts, params, params.c_stab)?;
+        let model = params.model(params.c_stab)?;
+        let (blocks, r_nn) = blocks_at(&lattice, positions, z, ghosts, &model)?;
         Ok(Self {
             r_nn,
             metric: Metric::of_blocks(blocks, settings),
@@ -675,7 +679,8 @@ impl Lindh {
         ghosts: &[Ghost],
         params: &LindhParams,
     ) -> Result<ndarray::Array2<f64>> {
-        let (blocks, _) = blocks_at(&params.lattice()?, positions, z, ghosts, params, 0.0)?;
+        let (lattice, model) = (params.lattice()?, params.model(0.0)?);
+        let (blocks, _) = blocks_at(&lattice, positions, z, ghosts, &model)?;
         Ok(blocks.to_dense())
     }
 
@@ -735,34 +740,44 @@ impl LindhState {
         ghosts: &[Ghost],
         params: &LindhParams,
     ) -> Result<Self> {
-        let mut state = Self::listed(z.to_vec(), ghosts.to_vec(), params.clone())?;
-        let built = blocks_at(&state.lattice, positions, z, ghosts, params, params.c_stab)?;
+        let mut state = Self::listed(z.to_vec(), ghosts.to_vec(), params)?;
+        let built = blocks_at(&state.lattice, positions, z, ghosts, &state.model)?;
         state.held.seed_model(built, positions);
         Ok(state)
     }
 
     /// The atoms without a matrix.
-    fn listed(z: Vec<i32>, ghosts: Vec<Ghost>, params: LindhParams) -> Result<Self> {
+    fn listed(z: Vec<i32>, ghosts: Vec<Ghost>, params: &LindhParams) -> Result<Self> {
         let (settings, lattice) = (params.settings()?, params.lattice()?);
         Ok(Self {
             held: Held::of_model(settings, params.threads, params.mu, params.recalc_mu)?,
             z,
             ghosts,
-            params,
+            model: params.model(params.c_stab)?,
             lattice,
         })
     }
 
     #[cfg(feature = "capi")]
-    pub(crate) fn deferred(z: Vec<i32>, ghosts: Vec<Ghost>, params: LindhParams) -> Result<Self> {
+    pub(crate) fn deferred(z: Vec<i32>, ghosts: Vec<Ghost>, params: &LindhParams) -> Result<Self> {
         if z.is_empty() {
             return Err(Error::Precon {
                 what: "atomic number is not positive",
             });
         }
         check_numbers(&z, &ghosts)?;
-        params.check()?;
         Self::listed(z, ghosts, params)
+    }
+
+    /// `terms` in place of what `params` selects, without a matrix.
+    pub(crate) fn with_terms(z: Vec<i32>, params: &LindhParams, terms: Model) -> Result<Self> {
+        let mut state = Self::listed(z, Vec::new(), params)?;
+        state.model = Model {
+            energy: HARTREE,
+            c_stab: params.c_stab,
+            ..terms
+        };
+        Ok(state)
     }
 
     /// Brings the metric to `positions`, see [`Held::refresh`].
@@ -775,11 +790,10 @@ impl LindhState {
     where
         G: FnMut(ArrayView1<f64>) -> Array1<f64>,
     {
-        let (z, ghosts, params) = (&self.z, &self.ghosts, &self.params);
-        let lattice = &self.lattice;
+        let (z, ghosts, model, lattice) = (&self.z, &self.ghosts, &self.model, &self.lattice);
         self.held
             .refresh_model(positions, grad_here, lattice, grad, || {
-                blocks_at(lattice, positions, z, ghosts, params, params.c_stab)
+                blocks_at(lattice, positions, z, ghosts, model)
             })
     }
 }

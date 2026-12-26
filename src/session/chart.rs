@@ -195,8 +195,6 @@ impl Solver {
     fn refuse_in_chart(&self) -> Result<()> {
         let what = if let Some(slot) = &self.precon {
             Some(slot.name())
-        } else if self.lindh_spec.is_some() {
-            Some("the Lindh model Hessian")
         } else if self.project_rigid {
             Some("rigid-motion projection of the whole vector")
         } else {

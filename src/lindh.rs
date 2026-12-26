@@ -1,29 +1,29 @@
-//! Sparse Lindh model Hessian, used as `H₀⁻¹ = P⁻¹`.
+//! The Lindh model Hessian with fewer terms and a larger ridge.
 //!
 //! The stretches and bends of Lindh, Bernhardsson, Karlström, and
 //! Malmqvist, Chem. Phys. Lett. 241, 423 (1995),
 //! <https://doi.org/10.1016/0009-2614(95)00646-L>, with the constants
 //! tabulated by Bakken and Helgaker, J. Chem. Phys. 117, 9160 (2002),
 //! <https://doi.org/10.1063/1.1515483>. [`crate::Lindh`] is the same model
-//! and comes from the same assembly. This form of it is made for a start
-//! matrix that is built again at every iterate: torsions are left out, a
-//! stretch is kept down to a weight of `1e-4`, and a bend needs a weight of
-//! `0.05` on both of its legs.
+//! and comes from the same assembly. Here torsions are left out, a stretch
+//! is kept down to a weight of `1e-4`, and a bend needs a weight of `0.05`
+//! on both of its legs. An atomic number past argon uses the third row of
+//! the table.
 //!
-//! The matrix holds hartree and Å. `μ` scales it into the units of the
-//! objective, and `c_stab I` keeps it positive definite. An atomic number
-//! past argon uses the third row of the table.
+//! [`crate::Solver::set_lindh_model`] makes it the metric of an L-BFGS
+//! session, and [`crate::lindh::apply_inverse`] solves with it at one
+//! geometry. `μ` scales the matrix, which holds hartree and Å, into the
+//! units of the objective, and `c_stab I` keeps it positive definite.
 //!
-//! `P⁻¹ rhs` comes from conjugate gradients, preconditioned by the inverses
-//! of the 3 by 3 diagonal blocks. The iteration stops at a relative residual
+//! The solve is a conjugate gradient iteration, preconditioned by the
+//! inverses of the 3 by 3 diagonal blocks. It stops at a relative residual
 //! of [`crate::lindh::SOLVE_RTOL`] or after `SOLVE_MAXIT` products. Neither
 //! depends on the number of atoms, so one application is linear in it.
 
-use ndarray::Array1;
-
+use crate::error::{Error, Result};
 use crate::precon::geom::{Lattice, pos_of, require_atoms};
-use crate::precon::lindh::{Model, Site, assemble_model, row_of};
-use crate::precon::{Exec, Metric, Settings};
+use crate::precon::lindh::{HARTREE, Model, Site, assemble_model, row_of};
+use crate::precon::{Exec, LindhParams, LindhState, Metric, Settings};
 
 /// Least weight of a stretch.
 const STRETCH_RHO: f64 = 1.0e-4;
@@ -42,7 +42,7 @@ const SOLVE_MAXIT: usize = 32;
 pub struct LindhSpec {
     /// Length `N`. Empty means every atom is period 1 (H, He).
     pub z: Vec<u8>,
-    /// Diagonal ridge in the unscaled matrix. Must be positive.
+    /// Diagonal ridge in the unscaled matrix, hartree/Å². Must be positive.
     pub c_stab: f64,
     /// Periodic lengths. A non-positive entry is open.
     pub cell: [f64; 3],
@@ -52,6 +52,25 @@ impl LindhSpec {
     /// Atomic numbers `z`, ridge `c_stab`, and periodic lengths `cell`.
     pub fn new(z: Vec<u8>, c_stab: f64, cell: [f64; 3]) -> Self {
         Self { z, c_stab, cell }
+    }
+
+    /// The metric of `atoms` atoms with this model. The first refresh
+    /// assembles its matrix.
+    pub(crate) fn metric(&self, atoms: usize) -> Result<LindhState> {
+        let z = if self.z.is_empty() {
+            vec![1; atoms]
+        } else {
+            self.z.iter().map(|z| i32::from(*z).max(1)).collect()
+        };
+        if z.len() != atoms {
+            return Err(Error::Precon {
+                what: "atomic numbers do not match the dimension",
+            });
+        }
+        let params = LindhParams::default()
+            .with_c_stab(HARTREE * self.c_stab)
+            .with_lengths(self.cell);
+        LindhState::with_terms(z, &params, model(self.c_stab))
     }
 }
 
@@ -106,7 +125,9 @@ pub(crate) fn factor(
     let lattice = Lattice::orthorhombic(Some(cell)).ok()?;
     let (matrix, _) = assemble_model(&sites(x, z), atoms, &lattice, &model(c_stab)).ok()?;
     let metric = Metric::of_blocks(matrix, Settings::on(Exec::default()));
-    Some(LindhFactor { metric }.scaled(mu))
+    Some(LindhFactor {
+        metric: metric.scaled(mu),
+    })
 }
 
 /// The atoms of `x`. One without an atomic number is period 1.
@@ -132,30 +153,8 @@ fn model(c_stab: f64) -> Model {
 }
 
 impl LindhFactor {
-    /// This matrix times `mu`.
-    pub(crate) fn scaled(self, mu: f64) -> Self {
-        Self {
-            metric: self.metric.scaled(mu),
-        }
-    }
-
-    /// This matrix with its products on the threads of `exec`.
-    pub(crate) fn on(mut self, exec: &Exec) -> Self {
-        self.metric.set_exec(exec);
-        self
-    }
-
-    /// `P⁻¹ q`, to [`SOLVE_RTOL`]. False when the lengths differ or the
-    /// iterate is not finite, and `q` is then unchanged.
-    pub(crate) fn solve_into(&self, q: &mut Array1<f64>) -> bool {
-        self.solve_tol(q, SOLVE_RTOL, SOLVE_MAXIT)
-    }
-
-    fn solve_tol(&self, q: &mut Array1<f64>, rtol: f64, maxit: usize) -> bool {
-        q.as_slice_mut()
-            .is_some_and(|q| self.solve_slice(q, rtol, maxit))
-    }
-
+    /// `P⁻¹ q`. False when the lengths differ or the iterate is not finite,
+    /// and `q` is then unchanged.
     fn solve_slice(&self, q: &mut [f64], rtol: f64, maxit: usize) -> bool {
         let Some(solved) = self.metric.solve_loosely(q, rtol, maxit) else {
             return false;
@@ -163,28 +162,42 @@ impl LindhFactor {
         q.copy_from_slice(&solved);
         true
     }
-
-    /// `vᵀ P v`. The length of `v` is the order of the matrix.
-    pub(crate) fn quadratic_form(&self, v: &[f64]) -> f64 {
-        let mut pv = vec![0.0; v.len()];
-        self.mul(v, &mut pv);
-        crate::vecops::dot_slice(v, &pv)
-    }
-
-    /// `y = P x`.
-    fn mul(&self, x: &[f64], y: &mut [f64]) {
-        self.metric.product(x, y);
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
 
+    use ndarray::Array1;
+
     use super::*;
     use crate::precon::geom::norm;
     use crate::precon::geom::reference::mic;
     use crate::precon::lindh::{ALPHA, BOHR, RREF, bonds, reach};
+
+    impl LindhFactor {
+        /// `P⁻¹ q`, to [`SOLVE_RTOL`].
+        fn solve_into(&self, q: &mut Array1<f64>) -> bool {
+            self.solve_tol(q, SOLVE_RTOL, SOLVE_MAXIT)
+        }
+
+        fn solve_tol(&self, q: &mut Array1<f64>, rtol: f64, maxit: usize) -> bool {
+            q.as_slice_mut()
+                .is_some_and(|q| self.solve_slice(q, rtol, maxit))
+        }
+
+        /// `vᵀ P v`. The length of `v` is the order of the matrix.
+        fn quadratic_form(&self, v: &[f64]) -> f64 {
+            let mut pv = vec![0.0; v.len()];
+            self.mul(v, &mut pv);
+            crate::vecops::dot_slice(v, &pv)
+        }
+
+        /// `y = P x`.
+        fn mul(&self, x: &[f64], y: &mut [f64]) {
+            self.metric.product(x, y);
+        }
+    }
 
     /// The pairs of the model with their weights.
     fn cell_bonds(x: &[f64], z: &[u8], cell: [f64; 3]) -> Vec<(usize, usize, f64)> {
