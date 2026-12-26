@@ -3246,11 +3246,13 @@ pub unsafe extern "C" fn rgmin_solver_set_fire_abc(solver: *mut rgmin_solver_t, 
 }
 
 /// FIRE integrator parameters. Clears the velocity and keeps the
-/// two-step overshoot cap as it was. ABI minor 82. Returns 0, or 1 on a
-/// null session, a session that is not FIRE, or a parameter outside its
-/// range: `dt` and `dt_max` finite and positive with `dt <= dt_max`,
-/// `n_min` at most `isize::MAX`, `f_inc` above 1, `f_dec` and `f_alpha`
-/// in (0, 1), and `alpha` in [0, 1).
+/// two-step overshoot cap as it was. On `RGMIN_FIRE_PRESET_GUENOLE2020`
+/// the time-step floor becomes `0.02 * dt`; a supplied `dt_max` is kept.
+/// ABI minor 82. Returns 0, or 1 on a null session, a session that is
+/// not FIRE, or a parameter outside its range: `dt` and `dt_max` finite
+/// and positive with `dt <= dt_max`, `n_min` at most `isize::MAX`,
+/// `f_inc` above 1, `f_dec` and `f_alpha` in (0, 1), and `alpha` in
+/// [0, 1).
 ///
 /// # Safety
 /// `solver` is null or a live session from [`rgmin_solver_create`].
