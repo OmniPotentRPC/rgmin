@@ -93,7 +93,7 @@ typedef struct rgmin_abi_stamp_t {
 } rgmin_abi_stamp_t;
 
 #define RGMIN_ABI_VERSION_MAJOR 1
-#define RGMIN_ABI_VERSION_MINOR 82
+#define RGMIN_ABI_VERSION_MINOR 83
 /* 37 linesearch, 38 lbfgs_direction, 39 rgmin_lowest_eigenpairs.
  * 40 is the 0.6.0 union with the 0.5.2 C surface.
  * 41 rgmin_manifold_handle_t, 42 rgmin_lowest_eigenpairs_ex,
@@ -175,7 +175,10 @@ typedef struct rgmin_abi_stamp_t {
  * 82 rgmin_solver_set_fire_config. A FIRE session takes dt, dt_max,
  *    n_min, f_inc, f_dec, alpha and f_alpha. alpha may be zero. n_min
  *    above PTRDIFF_MAX is refused. The two-step overshoot cap stays.
- *    No struct changes, so the layout revision stays 8. */
+ *    No struct changes, so the layout revision stays 8.
+ * 83 RGMIN_MDMIN. The time step is istep, the per-atom cap is the
+ *    session atom cap, and a positive maxmove also caps the Euclidean
+ *    step. No struct changes, so the layout revision stays 8. */
 #define RGMIN_ABI_LAYOUT_REVISION 8
 /* Layout revision 8. rgmin_control_t is maxiter, gtol, istep, memory,
  * maxmove, noise_eps, noise_c, require_convergence, noise_eps_f,
@@ -233,7 +236,10 @@ typedef enum rgmin_method_t {
      *  rgmin_minimize_rcg carries the other coefficients. */
     RGMIN_RCG = 30,
     /** GROMACS integrator = l-bfgs. ABI minor 67. */
-    RGMIN_GROMACS_LBFGS = 31
+    RGMIN_GROMACS_LBFGS = 31,
+    /** MDMin. ABI minor 83. The time step is the control istep; the per-atom cap is the session atom cap.
+     *  A positive maxmove also caps the Euclidean length of the step. */
+    RGMIN_MDMIN = 32
 } rgmin_method_t;
 
 /** Parse a method token. Case is ignored; hyphens and spaces match underscores.

@@ -137,6 +137,8 @@ std::string method_name_from_code(int code) {
         return "rcg";
     case RGMIN_GROMACS_LBFGS:
         return "gromacs_lbfgs";
+    case RGMIN_MDMIN:
+        return "mdmin";
     default:
         throw nb::value_error("unknown method");
     }
@@ -626,6 +628,7 @@ NB_MODULE(_core, m) {
         .value("GROMACS_CG", RGMIN_GROMACS_CG)
         .value("RCG", RGMIN_RCG)
         .value("GROMACS_LBFGS", RGMIN_GROMACS_LBFGS)
+        .value("MDMIN", RGMIN_MDMIN)
         .value("PolakRibiere", RGMIN_POLAK_RIBIERE)
         .value("FletcherReeves", RGMIN_FLETCHER_REEVES)
         .value("Bfgs", RGMIN_BFGS)
@@ -653,7 +656,8 @@ NB_MODULE(_core, m) {
         .value("GromacsSteep", RGMIN_GROMACS_STEEP)
         .value("GromacsCg", RGMIN_GROMACS_CG)
         .value("Rcg", RGMIN_RCG)
-        .value("GromacsLbfgs", RGMIN_GROMACS_LBFGS);
+        .value("GromacsLbfgs", RGMIN_GROMACS_LBFGS)
+        .value("MdMin", RGMIN_MDMIN);
 
     nb::enum_<rgmin_stop_t>(m, "Stop", nb::is_arithmetic(),
                             "Why a step or a run ended. Members are UPPER_SNAKE. "

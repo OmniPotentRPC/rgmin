@@ -82,7 +82,7 @@ fn c_header_steps_a_fire_session_with_lammps_alpha0_zero() {
 
 #[test]
 fn c_header_reads_riemannian_cg_through_the_xts_aliases() {
-    assert_eq!(RGMIN_ABI_VERSION_MINOR, 82);
+    assert_eq!(RGMIN_ABI_VERSION_MINOR, 83);
     consumer::compile_and_run("tests/c_xts_rcg.c", "rgmin_c_xts_rcg", &[]);
 }
 

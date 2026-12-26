@@ -1067,14 +1067,15 @@ pub struct Solver {
 /// Methods added after the constraint stepper's match was written.
 enum Overlay {
     None,
-    QuickMin(QuickMinState, QuickMinSession),
-    Ode12r(crate::ode12r::Ode12rState),
-    Diis(DiisState),
-    GromacsSteep(GromacsSteep),
+    QuickMin(Box<QuickMinState>, Box<QuickMinSession>),
+    Ode12r(Box<crate::ode12r::Ode12rState>),
+    MdMin(Box<crate::mdmin::MdMinState>),
+    Diis(Box<DiisState>),
+    GromacsSteep(Box<GromacsSteep>),
     GpMin(Option<Box<GpMin>>),
-    GromacsCg(GromacsCg),
-    Rcg(crate::rcg::RcgMemory),
-    GromacsLbfgs(GromacsLbfgs),
+    GromacsCg(Box<GromacsCg>),
+    Rcg(Box<crate::rcg::RcgMemory>),
+    GromacsLbfgs(Box<GromacsLbfgs>),
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -1319,12 +1320,14 @@ impl Solver {
             inner,
         };
         solver.overlay = match &method {
-            Method::QuickMin => {
-                Overlay::QuickMin(QuickMinState::new(dim, istep), QuickMinSession::new(istep))
-            }
-            Method::Ode12r => Overlay::Ode12r(crate::ode12r::Ode12rState::new(istep)),
-            Method::Diis { memory } => Overlay::Diis(DiisState::new(*memory)),
-            Method::GromacsSteep => Overlay::GromacsSteep(GromacsSteep::new(istep)),
+            Method::QuickMin => Overlay::QuickMin(
+                Box::new(QuickMinState::new(dim, istep)),
+                Box::new(QuickMinSession::new(istep)),
+            ),
+            Method::Ode12r => Overlay::Ode12r(Box::new(crate::ode12r::Ode12rState::new(istep))),
+            Method::MdMin => Overlay::MdMin(Box::new(crate::mdmin::MdMinState::new(dim, istep))),
+            Method::Diis { memory } => Overlay::Diis(Box::new(DiisState::new(*memory))),
+            Method::GromacsSteep => Overlay::GromacsSteep(Box::new(GromacsSteep::new(istep))),
             Method::GpMin => {
                 let state = match GpMin::new(GpMinConfig::default(), dim) {
                     Ok(gp) => Some(Box::new(gp)),
@@ -1332,11 +1335,11 @@ impl Solver {
                 };
                 Overlay::GpMin(state)
             }
-            Method::GromacsCg => Overlay::GromacsCg(GromacsCg::new()),
-            Method::Rcg { beta, transport } => {
-                Overlay::Rcg(crate::rcg::RcgMemory::new(*beta, *transport, istep))
-            }
-            Method::GromacsLbfgs => Overlay::GromacsLbfgs(GromacsLbfgs::new(dim)),
+            Method::GromacsCg => Overlay::GromacsCg(Box::default()),
+            Method::Rcg { beta, transport } => Overlay::Rcg(Box::new(crate::rcg::RcgMemory::new(
+                *beta, *transport, istep,
+            ))),
+            Method::GromacsLbfgs => Overlay::GromacsLbfgs(Box::new(GromacsLbfgs::new(dim))),
             _ => Overlay::None,
         };
         if matches!(method, Method::Rcg { .. }) {
@@ -1349,21 +1352,22 @@ impl Solver {
             );
         }
         solver.apply_default_atom_cap();
+        solver.sync_mdmin_cap();
         solver
     }
 
     /// [`Method::installs_default_atom_cap`] for the arm this session runs.
     fn installs_default_atom_cap(&self) -> bool {
-        if matches!(self.overlay, Overlay::Rcg(_)) {
+        if matches!(&self.overlay, Overlay::Rcg(_)) {
             return false;
         }
         match &self.inner {
             Inner::Bfgs { .. } => Method::Bfgs.installs_default_atom_cap(),
             Inner::Dogleg { .. } => Method::Dogleg.installs_default_atom_cap(),
             Inner::Fire(state) => Method::Fire { kind: state.kind }.installs_default_atom_cap(),
-            Inner::Steepest if matches!(self.overlay, Overlay::GromacsSteep(_)) => false,
-            Inner::Steepest if matches!(self.overlay, Overlay::GromacsLbfgs(_)) => false,
-            Inner::Nlcg { .. } if matches!(self.overlay, Overlay::GromacsCg(_)) => false,
+            Inner::Steepest if matches!(&self.overlay, Overlay::GromacsSteep(_)) => false,
+            Inner::Steepest if matches!(&self.overlay, Overlay::GromacsLbfgs(_)) => false,
+            Inner::Nlcg { .. } if matches!(&self.overlay, Overlay::GromacsCg(_)) => false,
             // The remaining arms install the cap. A method added to the
             // exception list in [`Method::installs_default_atom_cap`]
             // needs an arm here.
@@ -1396,6 +1400,7 @@ impl Solver {
         if self.steps == 0 {
             self.reset_sr_radius();
         }
+        self.sync_mdmin_cap();
     }
 
     /// Family used by [`crate::select_precon`] when the caller asks for auto.
@@ -1405,10 +1410,10 @@ impl Solver {
     /// as `H0` when the geometry asks for a matrix.
     #[must_use]
     pub fn optimizer_family(&self) -> crate::OptimizerFamily {
-        if matches!(self.overlay, Overlay::Ode12r(_)) || matches!(self.inner, Inner::Fire(_)) {
+        if matches!(&self.overlay, Overlay::Ode12r(_)) || matches!(self.inner, Inner::Fire(_)) {
             crate::OptimizerFamily::Fire
         } else if matches!(self.inner, Inner::Nlcg { .. })
-            || matches!(self.overlay, Overlay::Rcg(_))
+            || matches!(&self.overlay, Overlay::Rcg(_))
         {
             crate::OptimizerFamily::Cg
         } else {
@@ -1756,6 +1761,18 @@ impl Solver {
         self.precon.as_ref().and_then(Slot::scale)
     }
 
+    /// Whether the installed Exp metric still applies at `positions`.
+    ///
+    /// False when no exponential metric is installed, or when the
+    /// preconditioner's rebuild rule wants a new assembly and a new `μ`.
+    #[must_use]
+    pub fn exp_holds(&self, positions: ArrayView1<f64>) -> bool {
+        match &self.precon {
+            Some(Slot::Exp(state)) => state.hold(positions),
+            _ => false,
+        }
+    }
+
     fn refresh_exp<O>(&mut self, obj: &O, x: &Array1<f64>, grad: &Array1<f64>) -> Result<()>
     where
         O: DifferentiableObjective<f64> + ?Sized,
@@ -1978,7 +1995,7 @@ impl Solver {
             || self.level_set.is_some()
             || self.constraints.is_some()
             || equalities
-            || !matches!(self.overlay, Overlay::None)
+            || !matches!(&self.overlay, Overlay::None)
             || self.has_coordinate_box()
         {
             return refuse(
@@ -2163,6 +2180,42 @@ impl Solver {
         }
         if self.steps == 0 {
             self.reset_sr_radius();
+        }
+        self.sync_mdmin_cap();
+    }
+
+    /// Copy the session per-atom cap onto an MDMin stepper. `None` leaves
+    /// that displacement unscaled.
+    fn sync_mdmin_cap(&mut self) {
+        if let Overlay::MdMin(state) = &mut self.overlay {
+            state.maxstep = self.atom_maxmove;
+        }
+    }
+
+    /// ASE 3.29 ODE12r: `rtol` and the extrapolate-3 step length. The
+    /// opening step is then taken from the force infinity norm. A
+    /// non-positive or non-finite `rtol` is refused, and so is a session
+    /// that is not ODE12r.
+    pub fn configure_ode12r_ase(&mut self, rtol: f64) -> Result<()> {
+        if !(rtol.is_finite() && rtol > 0.0) {
+            return Err(Error::Ode12r {
+                what: "rtol must be finite and positive",
+            });
+        }
+        match &mut self.overlay {
+            Overlay::Ode12r(state) => {
+                let applied = state.configure_ase(rtol);
+                if applied {
+                    Ok(())
+                } else {
+                    Err(Error::Ode12r {
+                        what: "rtol must be finite and positive",
+                    })
+                }
+            }
+            _ => Err(Error::Ode12r {
+                what: "ASE settings apply to an ODE12r session",
+            }),
         }
     }
 
@@ -3366,9 +3419,9 @@ impl Solver {
     /// Every other method reads the horizontal gradient, as it did.
     fn tangent_grad(&mut self, x: &Array1<f64>, raw: &Array1<f64>) -> Result<Array1<f64>> {
         let horizontal = self.horizontal_grad(x, raw);
-        let Overlay::Rcg(_) = self.overlay else {
+        if !matches!(&self.overlay, Overlay::Rcg(_)) {
             return Ok(horizontal);
-        };
+        }
         let Some(set) = self.constraints.clone() else {
             return Ok(horizontal);
         };
@@ -3395,7 +3448,7 @@ impl Solver {
     /// A start with no such point in the box is [`Error::OffManifold`], and
     /// `x` is left as it was.
     fn enter_start(&self, bounds: &eindir_core::Bounds<f64>, x: &mut Array1<f64>) -> Result<()> {
-        let rcg = matches!(self.overlay, Overlay::Rcg(_));
+        let rcg = matches!(&self.overlay, Overlay::Rcg(_));
         let off = || Error::OffManifold {
             kind: self.manifold.as_str(),
         };
@@ -3418,9 +3471,9 @@ impl Solver {
     /// for a point that keeps every bond. The other methods enter the set
     /// in their constraint stepper. On an error `x` is left as it was.
     fn rcg_enter_bonds(&self, x: &mut Array1<f64>) -> Result<()> {
-        let Overlay::Rcg(_) = self.overlay else {
+        if !matches!(&self.overlay, Overlay::Rcg(_)) {
             return Ok(());
-        };
+        }
         let Some(set) = self.constraints.as_deref() else {
             return Ok(());
         };
@@ -4305,7 +4358,7 @@ impl Solver {
         self.check_ase_search()?;
         // Riemannian CG retracts through the bond set itself. The
         // constraint stepper's match does not know that overlay.
-        if self.constraints.is_some() && !matches!(self.overlay, Overlay::Rcg(_)) {
+        if self.constraints.is_some() && !matches!(&self.overlay, Overlay::Rcg(_)) {
             return self.constrained_step(x, |s, x| s.step_constrained(obj, x));
         }
         if matches!(self.inner, Inner::NewtonCg { .. } | Inner::NewtonPcg { .. }) {
@@ -5986,7 +6039,7 @@ impl Solver {
         x: &mut Array1<f64>,
         value: f64,
         grad: Array1<f64>,
-        state: &mut GromacsLbfgs,
+        state: &mut Box<GromacsLbfgs>,
     ) -> Result<Report>
     where
         O: DifferentiableObjective<f64> + ?Sized,
@@ -5994,18 +6047,20 @@ impl Solver {
         // Stationarity reads the overlay. Put the state back for that
         // read, then take it out again so the rest of the step can
         // mutate it without aliasing `self`.
-        let norm_of =
-            |solver: &mut Self, state: &mut GromacsLbfgs, at: &Array1<f64>, g: &Array1<f64>| {
-                let held = std::mem::replace(state, GromacsLbfgs::new(solver.dim));
-                solver.overlay = Overlay::GromacsLbfgs(held);
-                let norm = solver.stationarity_norm(at, g);
-                if let Overlay::GromacsLbfgs(held) =
-                    std::mem::replace(&mut solver.overlay, Overlay::None)
-                {
-                    *state = held;
-                }
-                norm
-            };
+        let norm_of = |solver: &mut Self,
+                       state: &mut Box<GromacsLbfgs>,
+                       at: &Array1<f64>,
+                       g: &Array1<f64>| {
+            let held = std::mem::replace(state, Box::new(GromacsLbfgs::new(solver.dim)));
+            solver.overlay = Overlay::GromacsLbfgs(held);
+            let norm = solver.stationarity_norm(at, g);
+            if let Overlay::GromacsLbfgs(held) =
+                std::mem::replace(&mut solver.overlay, Overlay::None)
+            {
+                *state = held;
+            }
+            norm
+        };
 
         // The horizontal gradient is already zero on a frozen coordinate,
         // and `project_vec` clears one that a rigid mode would write back.
@@ -6049,8 +6104,10 @@ impl Solver {
             self.remember(x, value, &grad);
             // `finish` also reads the overlay for nothing but the stored
             // norm, which was measured with the overlay in place.
-            self.overlay =
-                Overlay::GromacsLbfgs(std::mem::replace(state, GromacsLbfgs::new(self.dim)));
+            self.overlay = Overlay::GromacsLbfgs(std::mem::replace(
+                state,
+                Box::new(GromacsLbfgs::new(self.dim)),
+            ));
             let report = self.finish(value, x, &grad, norm, Status::MachinePrecision);
             if let Overlay::GromacsLbfgs(held) = std::mem::replace(&mut self.overlay, Overlay::None)
             {
@@ -6134,7 +6191,7 @@ impl Solver {
                     self.remember(x, value, &grad);
                     self.overlay = Overlay::GromacsLbfgs(std::mem::replace(
                         state,
-                        GromacsLbfgs::new(self.dim),
+                        Box::new(GromacsLbfgs::new(self.dim)),
                     ));
                     let report = self.finish(value, x, &grad, norm, Status::MachinePrecision);
                     if let Overlay::GromacsLbfgs(held) =
@@ -6148,8 +6205,10 @@ impl Solver {
                 self.steps += 1;
                 let norm = norm_of(self, state, x, &grad);
                 self.remember(x, value, &grad);
-                self.overlay =
-                    Overlay::GromacsLbfgs(std::mem::replace(state, GromacsLbfgs::new(self.dim)));
+                self.overlay = Overlay::GromacsLbfgs(std::mem::replace(
+                    state,
+                    Box::new(GromacsLbfgs::new(self.dim)),
+                ));
                 let report = self.finish(value, x, &grad, norm, Status::Iterating);
                 if let Overlay::GromacsLbfgs(held) =
                     std::mem::replace(&mut self.overlay, Overlay::None)
@@ -6175,7 +6234,10 @@ impl Solver {
             .control
             .classify(grad_norm, self.free_len(obj.bounds()));
         self.remember(x, accepted.value, &accepted.gradient);
-        self.overlay = Overlay::GromacsLbfgs(std::mem::replace(state, GromacsLbfgs::new(self.dim)));
+        self.overlay = Overlay::GromacsLbfgs(std::mem::replace(
+            state,
+            Box::new(GromacsLbfgs::new(self.dim)),
+        ));
         let report = self.finish(accepted.value, x, &accepted.gradient, grad_norm, status);
         if let Overlay::GromacsLbfgs(held) = std::mem::replace(&mut self.overlay, Overlay::None) {
             *state = held;
@@ -6263,8 +6325,9 @@ impl Solver {
             }
         }
 
-        let Overlay::GromacsCg(mut cg_state) = self.overlay else {
-            unreachable!("GROMACS cg overlay");
+        let mut cg_state = match &self.overlay {
+            Overlay::GromacsCg(state) => **state,
+            _ => unreachable!("GROMACS cg overlay"),
         };
         self.refresh_exp(obj, x, &grad)?;
         let z_now = preconditioned(&self.precon, self.frozen.as_deref(), &grad)?;
@@ -6366,7 +6429,7 @@ impl Solver {
         };
         let opening_rounds_away = opening_trial == *x;
         if opening_rounds_away && cg_state.is_steepest_direction() {
-            self.overlay = Overlay::GromacsCg(cg_state);
+            self.overlay = Overlay::GromacsCg(Box::new(cg_state));
             let norm = self.stationarity_norm(x, &grad);
             self.remember(x, value, &grad);
             return Ok(self.finish(value, x, &grad, norm, Status::MachinePrecision));
@@ -6480,7 +6543,7 @@ impl Solver {
             }
         }
         if !t.moved {
-            self.overlay = Overlay::GromacsCg(cg_state);
+            self.overlay = Overlay::GromacsCg(Box::new(cg_state));
             if !probe
                 .saw_finite_trial
                 .load(std::sync::atomic::Ordering::Relaxed)
@@ -6565,7 +6628,7 @@ impl Solver {
                 *prev_gd = gd_unit;
             }
         }
-        self.overlay = Overlay::GromacsCg(cg_state);
+        self.overlay = Overlay::GromacsCg(Box::new(cg_state));
         self.remember(x, new_value, &new_grad);
         let grad_norm = self.stationarity_norm(x, &new_grad);
         let mut status = self
@@ -6692,7 +6755,7 @@ impl Solver {
         self.check_manifold(x.len())?;
         self.note_bounds(obj.bounds());
         let cached = self.same_last_x(x);
-        let rcg = matches!(self.overlay, Overlay::Rcg(_));
+        let rcg = matches!(&self.overlay, Overlay::Rcg(_));
         let externally_moved = !cached && self.last_pos.is_some();
         if !cached {
             if x.iter().any(|v| !v.is_finite()) {
@@ -6762,16 +6825,16 @@ impl Solver {
         if let Some(status) = self.control.halt(gnorm, self.free_len(obj.bounds())) {
             return Ok(self.finish(value, x, &grad, gnorm, status));
         }
-        if matches!(self.overlay, Overlay::GromacsSteep(_)) {
+        if matches!(&self.overlay, Overlay::GromacsSteep(_)) {
             return self.gromacs_steep_step(obj, x, value, grad);
         }
-        if matches!(self.overlay, Overlay::GpMin(_)) {
+        if matches!(&self.overlay, Overlay::GpMin(_)) {
             return self.gpmin_step(obj, x, value, grad);
         }
-        if matches!(self.overlay, Overlay::GromacsCg(_)) {
+        if matches!(&self.overlay, Overlay::GromacsCg(_)) {
             return self.gromacs_cg_step(obj, x, value, grad);
         }
-        if matches!(self.overlay, Overlay::GromacsLbfgs(_)) {
+        if matches!(&self.overlay, Overlay::GromacsLbfgs(_)) {
             return self.gromacs_lbfgs_step(obj, x, value, grad);
         }
         self.refresh_exp(obj, x, &grad)?;
@@ -7017,7 +7080,7 @@ impl Solver {
         // gradient is not yet horizontal. A flat manifold keeps the
         // ambient difference and does not pay for a transport.
         let mut bb_from: Option<(Array1<f64>, Array1<f64>)> = None;
-        if !matches!(self.overlay, Overlay::None) {
+        if !matches!(&self.overlay, Overlay::None) {
             self.overlay_apply(
                 obj,
                 x,
@@ -7801,7 +7864,7 @@ impl Solver {
                     | Inner::Adam { .. }
                     | Inner::Fire(_)
             );
-        let already_retracted = matches!(self.overlay, Overlay::None)
+        let already_retracted = matches!(&self.overlay, Overlay::None)
             && (matches!(&self.inner, Inner::Bb { .. })
                 || on_set
                 || curved_trial
@@ -7819,7 +7882,7 @@ impl Solver {
         // Riemannian CG already retracted along its own curve. A second
         // retraction of the chord would leave that curve. The level-set
         // retraction below still runs.
-        let rcg_retracted = matches!(self.overlay, Overlay::Rcg(_));
+        let rcg_retracted = matches!(&self.overlay, Overlay::Rcg(_));
         let y = if already_retracted || rcg_retracted || self.manifold.retract_is_translation() {
             None
         } else {
@@ -8131,6 +8194,7 @@ impl Solver {
                 session.forget_last();
             }
             Overlay::Ode12r(state) => state.reset(),
+            Overlay::MdMin(state) => state.reset(),
             Overlay::Diis(state) => state.clear(),
             Overlay::GromacsSteep(state) => state.reset(self.control.istep),
             Overlay::GpMin(Some(state)) => {
@@ -8153,7 +8217,7 @@ impl Solver {
     ///
     /// Other methods return `None`.
     pub fn gromacs_step_size(&self) -> Option<f64> {
-        match self.overlay {
+        match &self.overlay {
             Overlay::GromacsSteep(state) => Some(state.step_size()),
             _ => None,
         }
@@ -8163,7 +8227,7 @@ impl Solver {
     ///
     /// Other methods return `None`.
     pub fn gromacs_steep_config(&self) -> Option<GromacsSteepConfig> {
-        match self.overlay {
+        match &self.overlay {
             Overlay::GromacsSteep(state) => Some(state.config()),
             _ => None,
         }
@@ -9230,7 +9294,7 @@ impl Solver {
                     }
                     let saved_state = state.clone();
                     let saved_session = session.clone();
-                    let dx = quickmin_session_step(state, session, x, &force);
+                    let dx = quickmin_session_step(state.as_mut(), session.as_mut(), x, &force);
                     let mut trial = &*x + &dx;
                     if crate::quickmin::eon_reference(&session.options) {
                         if let Some(cap) = self.atom_maxmove {
@@ -9294,7 +9358,11 @@ impl Solver {
                         crate::box_objective::project_tangent(obj.bounds(), x, &mut force);
                         crate::box_objective::project_tangent(obj.bounds(), x, &mut steepest);
                     }
-                    let h = state.open();
+                    let h = if state.scheme == crate::ode12r::Ode12rScheme::AseMin {
+                        state.open_from_force(crate::ode12r::inf_norm(&steepest))
+                    } else {
+                        state.open()
+                    };
                     let dx = steepest.mapv(|v| h * v);
                     let proposed = &*x + &dx;
                     let mut trial = proposed.clone();
@@ -9342,6 +9410,29 @@ impl Solver {
                         *x = trial;
                         value = trial_value;
                         grad = trial_grad;
+                    }
+                }
+                Overlay::MdMin(state) => {
+                    #[allow(unused_mut)]
+                    let mut force = grad.mapv(|g| -g);
+                    #[cfg(feature = "highs")]
+                    if boxed {
+                        crate::box_objective::project_tangent(obj.bounds(), x, &mut force);
+                        crate::box_objective::project_tangent(obj.bounds(), x, &mut state.vel);
+                    }
+                    let dx = crate::mdmin::mdmin_displacement(state.as_mut(), &force);
+                    let mut trial = &*x + &dx;
+                    if let Some(cap) = self.control.maxmove_cap() {
+                        crate::step::scale_step(x, &mut trial, cap);
+                    }
+                    trial = obj.bounds().clip(trial.view());
+                    *x = trial;
+                    let ev = obj.value_and_gradient(x.view());
+                    value = ev.0;
+                    grad = ev.1;
+                    #[cfg(feature = "highs")]
+                    if boxed {
+                        crate::box_objective::project_tangent(obj.bounds(), x, &mut state.vel);
                     }
                 }
                 Overlay::Diis(state) => {
@@ -9441,7 +9532,7 @@ impl Solver {
                         crate::rcg::rcg_step(
                             &bonded,
                             &bonded,
-                            state,
+                            state.as_mut(),
                             x,
                             value,
                             &egrad,
@@ -9455,7 +9546,7 @@ impl Solver {
                         crate::rcg::rcg_step(
                             &field,
                             &crate::rcg::Infallible,
-                            state,
+                            state.as_mut(),
                             x,
                             value,
                             &egrad,
@@ -9666,6 +9757,7 @@ impl Inner {
             // variant the constraint stepper matches.
             Method::QuickMin
             | Method::Ode12r
+            | Method::MdMin
             | Method::Diis { .. }
             | Method::Rcg { .. }
             | Method::GromacsSteep
@@ -9719,6 +9811,16 @@ impl Solver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlay_keeps_method_state_out_of_the_step_stack_frame() {
+        assert!(
+            std::mem::size_of::<Overlay>() <= 3 * std::mem::size_of::<usize>(),
+            "overlay grew to {} bytes",
+            std::mem::size_of::<Overlay>()
+        );
+    }
+
     use crate::fire::FireKind;
     use crate::oracle::Oracle;
     use crate::qn::bfgs_accepts_pair;
@@ -10412,8 +10514,8 @@ mod tests {
     }
 
     fn gromacs_cg_state(solver: &Solver) -> GromacsCg {
-        match solver.overlay {
-            Overlay::GromacsCg(state) => state,
+        match &solver.overlay {
+            Overlay::GromacsCg(state) => **state,
             _ => unreachable!("GROMACS cg session"),
         }
     }

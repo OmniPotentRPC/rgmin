@@ -89,7 +89,7 @@ python3 docs/figures/architecture/draw_hourglass.py
 - =rgmin_solver_create= / =rgmin_solver_step= / =rgmin_solver_free= ::
   The session half of the waist.
   Callbacks are arguments of each step, not stored on the handle.
-  =include/rgmin.h= sets =abi_major= 1, =abi_minor= 82 and
+  =include/rgmin.h= sets =abi_major= 1, =abi_minor= 83 and
   =layout_revision= 8.
   Minor 49 adds =StopReason= on the report, the opt-in unmet-stop
   error, and the backward-error polish. A zero iteration budget
@@ -185,6 +185,9 @@ python3 docs/figures/architecture/draw_hourglass.py
   above =PTRDIFF_MAX= and an =alpha= outside [0, 1), and it keeps the
   two-step overshoot cap. No struct changes, so the layout revision
   stays 8.
+  Minor 83 adds =RGMIN_MDMIN=. The time step is =istep=, the per-atom cap
+  is the session atom cap, and a positive =maxmove= also caps the
+  Euclidean step. No struct changes, so the layout revision stays 8.
   =rgmin_abi_compatible= checks the major version and the layout revision only.
 - =DistanceConstraints= :: Holonomic atom-pair distances for a session.
   SHAKE, LINCS and SETTLE return each trial to the set.

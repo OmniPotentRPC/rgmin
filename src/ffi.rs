@@ -119,7 +119,7 @@ pub struct rgmin_abi_stamp_t {
 }
 
 pub const RGMIN_ABI_VERSION_MAJOR: u16 = 1;
-pub const RGMIN_ABI_VERSION_MINOR: u16 = 82;
+pub const RGMIN_ABI_VERSION_MINOR: u16 = 83;
 pub const RGMIN_ABI_LAYOUT_REVISION: u16 = 8;
 
 /// Method tag. Keep this a closed C enum; Rust [`Method`] is the source.
@@ -200,6 +200,11 @@ pub enum rgmin_method_t {
     RGMIN_RCG = 30,
     /// GROMACS `integrator = l-bfgs`. ABI minor 67.
     RGMIN_GROMACS_LBFGS = 31,
+    /// MDMin: velocity Verlet with the velocity reset onto the force.
+    /// ABI minor 83. The time step is the control istep. The per-atom cap
+    /// is the session atom cap, and a positive maxmove also caps the
+    /// Euclidean length.
+    RGMIN_MDMIN = 32,
 }
 
 /// Closed leaf conjugacy. Integers match dest [`Conjugacy`] declaration
@@ -766,6 +771,7 @@ fn method_from_c(m: rgmin_method_t, memory: usize) -> Method {
         rgmin_method_t::RGMIN_GROMACS_CG => Method::GromacsCg,
         rgmin_method_t::RGMIN_RCG => Method::rcg(),
         rgmin_method_t::RGMIN_GROMACS_LBFGS => Method::GromacsLbfgs,
+        rgmin_method_t::RGMIN_MDMIN => Method::MdMin,
     }
 }
 
@@ -815,6 +821,7 @@ fn method_to_c(method: &Method) -> Result<rgmin_method_t, ()> {
         Method::NewtonCg => rgmin_method_t::RGMIN_NEWTON_CG,
         Method::NewtonPcg => rgmin_method_t::RGMIN_NEWTON_PCG,
         Method::Rcg { .. } => rgmin_method_t::RGMIN_RCG,
+        Method::MdMin => rgmin_method_t::RGMIN_MDMIN,
     };
     Ok(tag)
 }

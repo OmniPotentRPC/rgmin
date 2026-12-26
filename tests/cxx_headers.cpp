@@ -1327,12 +1327,16 @@ int main() {
                   "GromacsLbfgs keeps the C enumerator");
     static_assert(XTS_GROMACS_LBFGS == RGMIN_GROMACS_LBFGS,
                   "xts.h aliases the GROMACS L-BFGS selector");
+    static_assert(static_cast<int>(rgmin::Method::MdMin) == RGMIN_MDMIN,
+                  "MdMin keeps the C enumerator");
+    static_assert(XTS_MDMIN == RGMIN_MDMIN, "xts.h aliases the MDMin selector");
     if (rgmin::method_from_name("eon-cg") != rgmin::Method::EonCg ||
         rgmin::method_from_name("polak-ribiere-plus") != rgmin::Method::PolakRibierePlus ||
         rgmin::method_from_name("gromacs-steep") != rgmin::Method::GromacsSteep ||
         rgmin::method_from_name("gromacs-cg") != rgmin::Method::GromacsCg ||
         rgmin::method_from_name("rcg") != rgmin::Method::Rcg ||
-        rgmin::method_from_name("gromacs-lbfgs") != rgmin::Method::GromacsLbfgs) {
+        rgmin::method_from_name("gromacs-lbfgs") != rgmin::Method::GromacsLbfgs ||
+        rgmin::method_from_name("mdmin") != rgmin::Method::MdMin) {
         std::fprintf(stderr, "method_from_name missed a public method\n");
         return 6;
     }

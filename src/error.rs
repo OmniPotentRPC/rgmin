@@ -278,6 +278,12 @@ pub enum Error {
         /// What was refused.
         what: &'static str,
     },
+    /// ODE12r was asked for something its session does not hold.
+    #[error("ode12r: {what}")]
+    Ode12r {
+        /// What the call refused.
+        what: &'static str,
+    },
     /// A GROMACS conjugate-gradient parameter was refused, or asked of another method.
     #[error("GROMACS cg: {what}")]
     GromacsCg {
