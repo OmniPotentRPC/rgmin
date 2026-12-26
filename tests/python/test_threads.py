@@ -177,8 +177,6 @@ def test_session_controls_raise_in_use_while_a_step_runs() -> None:
     for name, error in errors:
         assert isinstance(error, RuntimeError), name
         assert "Solver is in use by another thread" in str(error), name
-    # The claim is gone once the step returns. A FIRE rule on an L-BFGS
-    # session is then refused for its method, not for the claim.
     solver.forget()
     with pytest.raises(ValueError):
         solver.set_fire_abc(True)
