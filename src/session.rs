@@ -6908,56 +6908,45 @@ impl Solver {
                     z_epoch,
                     prev_alpha,
                     prev_gd,
-                } if cg_probe.is_some() => {
-                    let probe = cg_probe.expect("probe arm");
-                    let ambient_x = if probe_egrad.len() == x.len() {
-                        Some(&probe_egrad)
-                    } else {
-                        None
-                    };
-                    self.unmoved_fixed = nlcg_with_probe(
-                        obj,
-                        x,
-                        &mut value,
-                        &mut grad,
-                        ambient_x,
-                        &self.precon,
-                        self.frozen.as_deref(),
-                        self.metric_epoch,
-                        self.accept,
-                        self.istep,
-                        probe,
-                        self.atom_maxmove,
-                        self.control.maxmove_cap(),
-                        &self.control,
-                        &mut self.e_hist,
-                        &self.manifold,
-                        level_set_on,
-                        conjugacy,
-                        *restart,
-                        dir,
-                        g_old,
-                        z_old,
-                        d_old,
-                        initialized,
-                        z_epoch,
-                        prev_alpha,
-                        prev_gd,
-                        &mut self.nlcg_descent_fallbacks,
-                    )?;
-                }
-                Inner::Nlcg {
-                    conjugacy,
-                    restart,
-                    dir,
-                    g_old,
-                    z_old,
-                    d_old,
-                    initialized,
-                    z_epoch,
-                    prev_alpha,
-                    prev_gd,
-                } => {
+                } => 'nlcg: {
+                    if let Some(probe) = cg_probe {
+                        let ambient_x = if probe_egrad.len() == x.len() {
+                            Some(&probe_egrad)
+                        } else {
+                            None
+                        };
+                        self.unmoved_fixed = nlcg_with_probe(
+                            obj,
+                            x,
+                            &mut value,
+                            &mut grad,
+                            ambient_x,
+                            &self.precon,
+                            self.frozen.as_deref(),
+                            self.metric_epoch,
+                            self.accept,
+                            self.istep,
+                            probe,
+                            self.atom_maxmove,
+                            self.control.maxmove_cap(),
+                            &self.control,
+                            &mut self.e_hist,
+                            &self.manifold,
+                            level_set_on,
+                            conjugacy,
+                            *restart,
+                            dir,
+                            g_old,
+                            z_old,
+                            d_old,
+                            initialized,
+                            z_epoch,
+                            prev_alpha,
+                            prev_gd,
+                            &mut self.nlcg_descent_fallbacks,
+                        )?;
+                        break 'nlcg;
+                    }
                     let snap_dir = dir.clone();
                     let snap_g = g_old.clone();
                     let snap_z = z_old.clone();

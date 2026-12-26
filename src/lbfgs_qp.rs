@@ -219,9 +219,9 @@ fn bind_callback(
     model
         .try_set_option("output_flag", true)
         .map_err(|_| Error::Highs("cannot enable callback output".into()))?;
-    *owner = Some(Box::new(binding));
+    let boxed = owner.insert(Box::new(binding));
     let ptr = model.as_mut_ptr();
-    let context = owner.as_mut().unwrap().as_mut() as *mut HighsCallback;
+    let context = boxed.as_mut() as *mut HighsCallback;
     let status = unsafe { Highs_setCallback(ptr, Some(highs_callback), context.cast()) };
     if status != STATUS_OK {
         return Err(Error::Highs(format!("set callback: status {status}")));
