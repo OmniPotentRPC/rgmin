@@ -31,7 +31,8 @@ use rgsafemath_core::Sum2;
 
 use super::geom::require_atoms;
 use super::{
-    Csr, Metric, N_PAR_LINDH_APPLY, N_PAR_LINDH_SOLVE, max_atom_displacement, needs_rebuild,
+    Csr, DEFAULT_PRECON_RTOL, Exec, Metric, N_PAR_LINDH_APPLY, N_PAR_LINDH_SOLVE,
+    max_atom_displacement, needs_rebuild,
 };
 use crate::control::StopNorm;
 use crate::error::{Error, Result};
@@ -225,7 +226,11 @@ fn assemble_images(
             params,
         )?;
         radius = radius.min(built.rebuild_radius);
-        let csr = &built.metric.csr;
+        let Some(csr) = built.metric.general_csr() else {
+            return Err(Error::Precon {
+                what: "descriptor metric is not a general CSR",
+            });
+        };
         gates = (csr.apply_gate, csr.solve_gate);
         for row in 0..csr.n {
             for k in csr.row_ptr[row]..csr.row_ptr[row + 1] {
@@ -242,10 +247,14 @@ fn assemble_images(
         col_idx,
         val,
         diag,
+        inv_block3: None,
         apply_gate: gates.0,
         solve_gate: gates.1,
     };
-    Ok((Metric::from_csr(csr), radius))
+    Ok((
+        Metric::from_general_csr(csr, DEFAULT_PRECON_RTOL, true, Exec::default()),
+        radius,
+    ))
 }
 
 /// Estimate initial curvature scale \(\mu_0\) along the horizontal preconditioned
@@ -393,6 +402,7 @@ impl DescriptorPrecon {
             col_idx,
             val,
             diag,
+            inv_block3: None,
             apply_gate: N_PAR_LINDH_APPLY,
             solve_gate: N_PAR_LINDH_SOLVE,
         };
@@ -407,7 +417,7 @@ impl DescriptorPrecon {
             hp.rho * hp.mean_sv2
         };
         Ok(Self {
-            metric: Metric::from_csr(csr),
+            metric: Metric::from_general_csr(csr, DEFAULT_PRECON_RTOL, true, Exec::default()),
             lambda_eff,
             rho: hp.rho,
             rebuild_radius,
@@ -522,6 +532,14 @@ impl DescriptorState {
 
     pub(crate) fn metric(&self) -> Option<&Metric> {
         self.metric.as_ref()
+    }
+
+    pub(crate) fn set_threads(&mut self, threads: Option<usize>) -> Result<()> {
+        let exec = Exec::new(threads)?;
+        if let Some(metric) = &mut self.metric {
+            metric.set_exec(exec);
+        }
+        Ok(())
     }
 
     pub(crate) fn mu(&self) -> Option<f64> {
