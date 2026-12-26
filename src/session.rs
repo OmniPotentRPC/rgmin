@@ -188,6 +188,7 @@ fn fire_default_displacement(
         dx
     }
 }
+
 /// Remove rigid motion at the anchor stored on `ws`.
 #[allow(clippy::too_many_arguments)]
 fn eckart(
