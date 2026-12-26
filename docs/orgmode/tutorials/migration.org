@@ -22,7 +22,7 @@ The nanobind classes in ~rgmin.ase~ are the drop-in for ~ase.optimize~. ASE 3.29
 | ~rgmin.ase~ | ASE class | ~maxstep~ | Difference |
 |---+---+---+---|
 | ~LBFGS~ | ~LBFGS~ | per atom, capped eOn step | ~eon_cap=False~ selects ASE length control. ~use_line_search=True~ is strong Wolfe, not ASE ~LineSearch~. ~damping~ multiplies the cap. |
-| ~BFGS~ | ~BFGS~ | per atom | ~alpha~ scales the energy so the first step is ~-g / alpha~. A pair with negligible curvature is skipped. ~maxstep > 1~ warns. |
+| ~BFGS~ | ~BFGS~ | per atom | ~alpha~ scales the energy so the search opens at ~-g / alpha~. The default Wolfe search can lengthen that step; ~linesearch="backtracking"~ does not. A pair with negligible curvature is skipped. ~maxstep > 1~ warns. |
 | ~FIRE~ | ~FIRE~ | Euclidean length of the step | The session receives ~Nmin + 1~. After a downhill reset the time step is kept. ~maxmove~ warns and means ~maxstep~. |
 | ~FIRE2~ | ~FIRE2~ | Euclidean, or each component with ~use_abc~ | The time step floor is ~0.02 * dt~; leave ~dtmin~ unset. The position callback is accepted and not called. |
 | ~QuickMin~ | ~MDMin~ | per atom | ~dt~ is the Euler step. There is no ASE velocity file to read. |

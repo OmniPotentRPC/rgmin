@@ -1169,11 +1169,15 @@ class FIRE2(Optimizer):
         return opts
 
     def _apply_session(self, solver: rgmin.Solver) -> None:
+        # The preset floors the time step at 0.02 times the session's
+        # time step when it runs, and set_fire_config keeps that floor.
+        config = (self.dt, self.dtmax, self.Nmin, self.finc, self.fdec, self.astart, self.fa)
+        solver.set_fire_config(*config)
         solver.set_fire_preset("guenole2020")
         if self._euclidean_cap():
             solver.set_atom_maxmove(0.0)
             solver.set_maxmove(self.maxstep)
-        solver.set_fire_config(self.dt, self.dtmax, self.Nmin, self.finc, self.fdec, self.astart, self.fa)
+        solver.set_fire_config(*config)
         solver.set_fire_abc(self.use_abc)
 
 
@@ -1221,8 +1225,11 @@ class BFGS(Optimizer):
     """Dense BFGS with the ASE ``BFGS`` constructor.
 
     ``alpha`` is ASE's initial Hessian ``alpha * I``. The session runs
-    inverse BFGS on ``E / alpha`` from the identity, so the first step
-    is ``-g / alpha``. ``maxstep`` is the per-atom cap. A value above
+    inverse BFGS on ``E / alpha`` from the identity, so the search opens
+    at ``-g / alpha``. The default strong Wolfe search can lengthen that
+    step when the scaled curvature is weak, which ASE does not do;
+    ``linesearch="backtracking"`` only shortens it. ``maxstep`` is the
+    per-atom cap. A value above
     1 Å warns, as ASE does. A pair with negligible curvature in the
     scaled energy is skipped, where ASE updates the Hessian anyway.
 
@@ -1946,7 +1953,7 @@ class _AseWolfe(Optimizer):
         )
         return value, gradient
 
-    def step(self) -> None:
+    def step(self, forces: Any = None) -> None:  # pyright: ignore[reportIncompatibleMethodOverride]
         start = _Geometry(self.optimizable).positions().copy()
         self._step_evals = []
         self._begin_step_counts(start)
