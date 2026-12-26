@@ -317,6 +317,7 @@ mod capi {
             grad_fn: Some(eindir_grad),
             user_data: std::ptr::null_mut(),
             free_fn: None,
+            descriptor: std::ptr::null(),
         };
         let st = unsafe {
             let xt = rgmin_tensor_borrow_cpu_f64(x.as_mut_ptr(), N);
