@@ -18,29 +18,30 @@
 //! [`assemble_model`] builds the matrix for this module and for
 //! [`crate::lindh`]. It takes any number of lattice vectors. A pair is a
 //! bond for every image of its second atom that is close enough. A bend or
-//! a torsion is a chain of such bonds, and it counts when at least one of
-//! its atoms is free. Straight angles bend in two planes, and a torsion
-//! fades where one of its legs lies on the axis, see [`super::geom`].
+//! a torsion is a chain of such bonds. It counts when at least one of its
+//! atoms is free and the product of its weights, which is its stiffness,
+//! reaches the threshold of a single bond. Straight angles bend in two
+//! planes, and a torsion fades where one of its legs lies on the axis, see
+//! [`super::geom`].
 //!
 //! The torsions about one bond are added together. The blocks of its two
 //! atoms come from sums over the two sides, and a torsion costs one block
-//! instead of ten.
+//! instead of ten. The threshold therefore judges each end of a torsion once,
+//! together with the bond and the strongest end on the other side.
 //!
 //! [`Lindh::assemble`] returns the model in eV and Å at scale 1, with
-//! `c_stab` on the diagonal. The session multiplies it by `μ`.
-//! [`LindhParams::mu`] `None` estimates `μ` with the same sine-probe
-//! Rayleigh quotient as [`super::Exp`]. `P` is symmetric positive definite
-//! for `c_stab > 0` and `μ > 0`. The solve is the conjugate gradient
-//! iteration shared with [`super::Exp`], preconditioned by the inverses of
-//! the 3 by 3 diagonal blocks. The session holds `P` until the largest
-//! atomic move exceeds half the nearest-neighbour distance. The terms are
-//! added in the order of the atom numbers, so the matrix does not depend on
-//! the thread count.
+//! `c_stab` on the diagonal. The session multiplies it by `μ`, which it
+//! takes from the caller, from its last step or from a probe
+//! ([`LindhParams::mu`]). `P` is symmetric positive definite for
+//! `c_stab > 0` and `μ > 0`. The solve is the conjugate gradient iteration
+//! shared with [`super::Exp`], preconditioned by the inverses of the 3 by 3
+//! diagonal blocks. The terms are added in the order of the atom numbers, so
+//! the matrix does not depend on the thread count.
 
 use ndarray::{Array1, ArrayView1};
 
 use super::blocks::{
-    Block, Blocks, Pattern, Upper, add_scaled, add_to, negative, outer, transposed,
+    Block, Blocks, Partners, Pattern, Upper, add_scaled, add_to, negative, outer, transposed,
 };
 use super::geom::{
     Lattice, TorsionEnd, bend, pairs_in_range, pos_of, require_atoms, scale3, torsion_end,
@@ -54,7 +55,8 @@ pub(crate) const BOHR: f64 = 0.529177210903;
 /// eV.
 pub(crate) const HARTREE: f64 = 27.211386245988;
 const BOHR2: f64 = BOHR * BOHR;
-/// Least weight of a bond, an angle leg and a torsion leg without a cutoff.
+/// Least weight of a bond, and least product of the weights of the bonds in an
+/// angle and in a torsion, without a cutoff.
 const RHO_MIN: f64 = 1e-3;
 
 /// `α`, bohr⁻², by element row.
@@ -123,13 +125,26 @@ pub(crate) struct Model {
     /// Least weight of each bond in an angle and in a torsion. Not below
     /// `bond`.
     pub leg: f64,
-    /// Every pair below this distance, Å, is a bond and a leg whatever its
-    /// weight.
+    /// Least product of the weights of the bonds in an angle and in a torsion.
+    pub chain: f64,
+    /// Every pair below this distance, Å, is a bond, and every chain of such
+    /// pairs has its angle and its torsion, whatever the weights.
     pub r_cut: Option<f64>,
     pub bends: bool,
     pub torsions: bool,
     /// Added to the diagonal, energy/Å².
     pub c_stab: f64,
+}
+
+impl Model {
+    /// [`Self::chain`] with the exception that a cutoff makes.
+    fn least(&self) -> f64 {
+        if self.r_cut.is_some() {
+            0.0
+        } else {
+            self.chain
+        }
+    }
 }
 
 /// A pair of atoms that attract each other.
@@ -142,7 +157,7 @@ pub(crate) struct Bond {
     pub r: f64,
     /// Unit vector from `i` to the image of `j`.
     pub e: [f64; 3],
-    /// Whether the bond takes part in angles and torsions.
+    /// Whether the bond may take part in an angle or a torsion.
     strong: bool,
 }
 
@@ -153,9 +168,11 @@ pub(crate) fn bonds(sites: &[Site], lattice: &Lattice, model: &Model) -> Result<
     let every = model.r_cut.is_some();
     let chains = model.bends || model.torsions;
     let mut bonds = Vec::new();
+    let mut strongest = 0.0_f64;
     for pair in pairs_in_range(&pos, cutoff, lattice)? {
         let rho = weight(sites[pair.i].row, sites[pair.j].row, pair.r);
         if every || rho >= model.bond {
+            strongest = strongest.max(rho);
             bonds.push(Bond {
                 i: pair.i,
                 j: pair.j,
@@ -165,6 +182,15 @@ pub(crate) fn bonds(sites: &[Site], lattice: &Lattice, model: &Model) -> Result<
                 strong: chains && (every || rho >= model.leg),
             });
         }
+    }
+    // What the other bonds of a chain can add at most.
+    let others = if model.torsions {
+        strongest.max(strongest * strongest)
+    } else {
+        strongest
+    };
+    for bond in &mut bonds {
+        bond.strong &= bond.rho * others >= model.least();
     }
     Ok(bonds)
 }
@@ -233,44 +259,66 @@ impl Legs {
     }
 }
 
-/// The blocks that the terms reach: bonded atoms, and atoms that `steps`
-/// legs connect, also through frozen ones.
-fn pattern(bonds: &[Bond], legs: &Legs, free: usize, steps: usize) -> Pattern {
-    let mut pattern = Pattern::new();
-    // The last free atom whose walk came by, so nothing has to be cleared.
-    let mut seen_from = vec![usize::MAX; legs.sites()];
-    let mut above = Vec::new();
-    let mut front = Vec::new();
-    let mut ahead = Vec::new();
-    let mut rest = bonds;
-    for s in 0..free {
-        seen_from[s] = s;
-        front.push(s);
-        for _ in 0..steps {
-            for v in front.drain(..) {
-                for leg in legs.at(v) {
-                    if seen_from[leg.site] != s {
-                        seen_from[leg.site] = s;
-                        ahead.push(leg.site);
-                        if leg.site > s && leg.site < free {
-                            above.push(leg.site);
-                        }
+/// The legs at both ends of the strong bond `number` that end one of its
+/// torsions. A leg does when the product with the bond and the strongest leg at
+/// the other end is at least `least`.
+fn torsion_legs<'a>(
+    bond: &Bond,
+    number: usize,
+    legs: &'a Legs,
+    least: f64,
+) -> [impl Iterator<Item = &'a Leg> + Clone; 2] {
+    let ends = [(bond.i, 2 * number), (bond.j, 2 * number + 1)];
+    let others = |side: usize| {
+        let (vertex, own) = ends[side];
+        legs.at(vertex).iter().filter(move |leg| leg.end != own)
+    };
+    std::array::from_fn(|side| {
+        let strongest = others(1 - side).fold(0.0_f64, |most, leg| most.max(leg.rho));
+        let across = bond.rho * strongest;
+        others(side).filter(move |leg| leg.rho * across >= least)
+    })
+}
+
+/// The blocks that the terms reach.
+fn pattern(bonds: &[Bond], legs: &Legs, free: usize, model: &Model) -> Pattern {
+    let least = model.least();
+    let mut partners = Partners::new(free);
+    let mut note = |s: usize, t: usize| {
+        if s != t && s.max(t) < free {
+            partners.note(s, t);
+        }
+    };
+    for bond in bonds {
+        note(bond.i, bond.j);
+    }
+    if model.bends {
+        for v in 0..legs.sites() {
+            let at = legs.at(v);
+            for (a, one) in at.iter().enumerate() {
+                for two in &at[a + 1..] {
+                    if one.rho * two.rho >= least {
+                        note(one.site, two.site);
                     }
                 }
             }
-            std::mem::swap(&mut front, &mut ahead);
         }
-        front.clear();
-        let bonded = rest.partition_point(|bond| bond.i == s);
-        for bond in &rest[..bonded] {
-            if bond.j > s && bond.j < free {
-                above.push(bond.j);
+    }
+    if model.torsions {
+        for (number, bond) in bonds.iter().enumerate().filter(|(_, bond)| bond.strong) {
+            let [left, right] = torsion_legs(bond, number, legs, least);
+            for one in left {
+                note(one.site, bond.j);
+                for two in right.clone() {
+                    note(one.site, two.site);
+                }
+            }
+            for two in right {
+                note(two.site, bond.i);
             }
         }
-        rest = &rest[bonded..];
-        pattern.push(&mut above);
     }
-    pattern
+    partners.pattern()
 }
 
 fn add_stretches(upper: &mut Upper, bonds: &[Bond], constant: f64) {
@@ -285,12 +333,12 @@ fn add_stretches(upper: &mut Upper, bonds: &[Bond], constant: f64) {
     }
 }
 
-/// Every pair of legs at every vertex.
+/// Every pair of legs at every vertex whose product is at least `least`.
 ///
 /// The derivative at the vertex is the opposite of the sum over the two ends.
 /// The blocks of the vertex are therefore sums over its legs, and they are
 /// added once for each leg.
-fn add_bends(upper: &mut Upper, legs: &Legs, free: usize, constant: f64) {
+fn add_bends(upper: &mut Upper, legs: &Legs, free: usize, constant: f64, least: f64) {
     /// What the bends of one vertex add for one leg.
     #[derive(Clone, Default)]
     struct End {
@@ -316,7 +364,11 @@ fn add_bends(upper: &mut Upper, legs: &Legs, free: usize, constant: f64) {
         ends.resize(at.len(), End::default());
         for a in 0..first {
             for b in a + 1..at.len() {
-                let k = constant * at[a].rho * at[b].rho;
+                let product = at[a].rho * at[b].rho;
+                if product < least {
+                    continue;
+                }
+                let k = constant * product;
                 let mut between = Block::default();
                 for plane in bend(at[a].e, at[a].r, at[b].e, at[b].r) {
                     if plane.weight > 0.0 {
@@ -357,13 +409,13 @@ struct Side {
 
 impl Side {
     /// `axis` leads from the vertex of `legs` to the other centre at the
-    /// distance `d`. `bond` is the leg that is the bond itself.
-    fn fill(&mut self, legs: &[Leg], bond: usize, axis: [f64; 3], d: f64) {
+    /// distance `d`.
+    fn fill<'a>(&mut self, legs: impl Iterator<Item = &'a Leg>, axis: [f64; 3], d: f64) {
         self.ends.clear();
         self.weight = 0.0;
         self.near = [0.0; 3];
         self.far = [0.0; 3];
-        for leg in legs.iter().filter(|leg| leg.end != bond) {
+        for leg in legs {
             if let Some(mut end) = torsion_end(leg.e, leg.r, axis, d) {
                 end.weight *= leg.rho;
                 self.weight += end.weight;
@@ -377,7 +429,7 @@ impl Side {
     }
 }
 
-/// Every torsion about every strong bond.
+/// The torsions about every strong bond between the legs of [`torsion_legs`].
 ///
 /// The derivative of a torsion is the sum `D_i + D_l` over its two ends, and
 /// its weight is a product over them. With `S = Σ w D` and `W = Σ w` on each
@@ -385,13 +437,21 @@ impl Side {
 /// `W_R Σ w D_i D_i^T + W_L Σ w D_l D_l^T + S_L S_R^T + S_R S_L^T`.
 /// The ends of a three-membered ring are one atom, and their derivatives
 /// cancel there.
-fn add_torsions(upper: &mut Upper, bonds: &[Bond], legs: &Legs, free: usize, constant: f64) {
+fn add_torsions(
+    upper: &mut Upper,
+    bonds: &[Bond],
+    legs: &Legs,
+    free: usize,
+    constant: f64,
+    least: f64,
+) {
     let mut left = Side::default();
     let mut right = Side::default();
     for (number, bond) in bonds.iter().enumerate().filter(|(_, bond)| bond.strong) {
         let back = scale3(bond.e, -1.0);
-        left.fill(legs.at(bond.i), 2 * number, bond.e, bond.r);
-        right.fill(legs.at(bond.j), 2 * number + 1, back, bond.r);
+        let [at_i, at_j] = torsion_legs(bond, number, legs, least);
+        left.fill(at_i, bond.e, bond.r);
+        right.fill(at_j, back, bond.r);
         let (Some(first_i), Some(first_l)) = (left.ends.first(), right.ends.first()) else {
             continue;
         };
@@ -457,20 +517,15 @@ pub(crate) fn assemble_model(
         }
     }
     let legs = Legs::new(&bonds, sites.len());
-    let steps = if model.torsions {
-        3
-    } else if model.bends {
-        2
-    } else {
-        0
-    };
-    let mut upper = Upper::new(pattern(&bonds, &legs, free, steps));
+    let least = model.least();
+    let mut upper = Upper::new(pattern(&bonds, &legs, free, model));
     add_stretches(&mut upper, &bonds, model.energy * K_STRETCH / BOHR2);
     if model.bends {
-        add_bends(&mut upper, &legs, free, model.energy * K_BEND);
+        add_bends(&mut upper, &legs, free, model.energy * K_BEND, least);
     }
     if model.torsions {
-        add_torsions(&mut upper, &bonds, &legs, free, model.energy * K_TORSION);
+        let constant = model.energy * K_TORSION;
+        add_torsions(&mut upper, &bonds, &legs, free, constant, least);
     }
     Ok((
         upper.finish(model.c_stab)?,
@@ -587,6 +642,7 @@ impl LindhParams {
             energy: HARTREE,
             bond: RHO_MIN,
             leg: RHO_MIN,
+            chain: RHO_MIN,
             r_cut: self.r_cut,
             bends: self.angles,
             torsions: self.dihedrals,
@@ -919,10 +975,11 @@ mod tests {
         for v in 0..n {
             for a in 0..n {
                 for b in a + 1..n {
-                    let k = model.energy * K_BEND * rho(a, v) * rho(v, b);
-                    if !model.bends || k == 0.0 {
+                    let product = rho(a, v) * rho(v, b);
+                    if !model.bends || product == 0.0 || product < model.chain {
                         continue;
                     }
+                    let k = model.energy * K_BEND * product;
                     let (ga, gv, gb) = angle_grad(at(a), at(v), at(b), None).expect("angle");
                     add(k, &[(a, ga), (v, gv), (b, gb)]);
                     let straight = 1.0 - (sine(a, v, b) / least).powi(2);
@@ -944,13 +1001,20 @@ mod tests {
             let ramp = ((sine(a, v, b) - least) / (full - least)).clamp(0.0, 1.0);
             ramp * ramp * (3.0 - 2.0 * ramp)
         };
+        // The product with the strongest end at the other centre `k` of a bond.
+        let best = |i: usize, j: usize, k: usize| {
+            let ends = (0..n).filter(|l| *l != j && *l != k);
+            let strongest = ends.map(|l| rho(k, l)).fold(0.0, f64::max);
+            rho(i, j) * rho(j, k) * strongest
+        };
         for j in 0..n {
             for k in j + 1..n {
                 for i in (0..n).filter(|i| *i != j && *i != k) {
                     for l in (0..n).filter(|l| ![i, j, k].contains(l)) {
                         let share = rho(i, j) * rho(j, k) * rho(k, l);
                         let share = share * fade(i, j, k) * fade(l, k, j);
-                        if model.torsions && share > 0.0 {
+                        let counts = best(i, j, k).min(best(l, k, j)) >= model.chain;
+                        if model.torsions && counts && share > 0.0 {
                             let g = dihedral_grad(at(i), at(j), at(k), at(l), None);
                             let g = g.expect("torsion");
                             let rows = [(i, g[0]), (j, g[1]), (k, g[2]), (l, g[3])];
@@ -968,27 +1032,55 @@ mod tests {
         let sites = cluster();
         let open = Lattice::orthorhombic(None).expect("open");
         for (bends, torsions) in [(false, false), (true, false), (false, true), (true, true)] {
-            let model = Model {
-                energy: HARTREE,
-                bond: RHO_MIN,
-                leg: RHO_MIN,
-                r_cut: None,
-                bends,
-                torsions,
-                c_stab: 0.0,
-            };
-            let expect = term_by_term(&sites, &model);
-            for free in [sites.len(), 3] {
-                let (blocks, _) = assemble_model(&sites, free, &open, &model).expect("model");
-                let found = blocks.to_dense();
-                assert_eq!(found.dim(), (3 * free, 3 * free));
-                for ((r, c), value) in found.indexed_iter() {
-                    let off = (value - expect[(r, c)]).abs();
-                    assert!(off < 1e-11, "{bends} {torsions} {r} {c}: {off}");
-                    assert_eq!(*value, found[(c, r)]);
+            for chain in [0.0, RHO_MIN, 0.05, 0.5] {
+                let model = Model {
+                    energy: HARTREE,
+                    bond: RHO_MIN,
+                    leg: RHO_MIN,
+                    chain,
+                    r_cut: None,
+                    bends,
+                    torsions,
+                    c_stab: 0.0,
+                };
+                let expect = term_by_term(&sites, &model);
+                for free in [sites.len(), 3] {
+                    let (blocks, _) = assemble_model(&sites, free, &open, &model).expect("model");
+                    let found = blocks.to_dense();
+                    assert_eq!(found.dim(), (3 * free, 3 * free));
+                    for ((r, c), value) in found.indexed_iter() {
+                        let off = (value - expect[(r, c)]).abs();
+                        assert!(off < 1e-11, "{bends} {torsions} {chain} {r} {c}: {off}");
+                        assert_eq!(*value, found[(c, r)]);
+                    }
                 }
             }
         }
+    }
+
+    #[test]
+    fn weak_chains_leave_no_blocks() {
+        // The two hydrogen atoms are far from each other, and each is bonded to
+        // one end of a long C-C pair.
+        let atoms = [
+            (1, [-0.9, 0.7, 0.0]),
+            (6, [0.0, 0.0, 0.0]),
+            (6, [2.6, 0.0, 0.0]),
+            (1, [3.5, 0.7, 0.3]),
+        ];
+        let site = |(z, pos)| Site {
+            row: row_of(z),
+            pos,
+        };
+        let sites: Vec<Site> = atoms.map(site).into();
+        let open = Lattice::orthorhombic(None).expect("open");
+        let blocks_with = |chain: f64| {
+            let mut model = LindhParams::default().model(0.0).expect("model");
+            (model.chain, model.torsions) = (chain, true);
+            let (blocks, _) = assemble_model(&sites, 4, &open, &model).expect("model");
+            blocks.stored_nonzeros() / 9
+        };
+        assert_eq!([0.0, 1.0].map(blocks_with), [16, 10]);
     }
 
     #[test]

@@ -145,6 +145,7 @@ fn model(c_stab: f64) -> Model {
         energy: 1.0,
         bond: STRETCH_RHO,
         leg: BEND_RHO,
+        chain: 0.0,
         r_cut: None,
         bends: true,
         torsions: false,
