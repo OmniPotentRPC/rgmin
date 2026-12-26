@@ -209,6 +209,9 @@ fn a_forgotten_evaluation_changes_no_step() {
     assert_eq!(walk(true), walk(false));
 }
 
+/// Installs a metric.
+type Install<'a> = &'a dyn Fn(&mut Solver);
+
 /// A host wraps an atom into the cell between two steps. The step the session
 /// has made stays the one that sets the scale.
 #[test]
@@ -236,7 +239,7 @@ fn a_wrapped_atom_changes_neither_the_walk_nor_the_scale() {
         let installed = solver.set_exp(start.view(), &pairs, &params);
         installed.expect("metric");
     };
-    let walk = |wrap: bool, install: &dyn Fn(&mut Solver)| {
+    let walk = |wrap: bool, install: Install| {
         let objective = Oracle::unbounded(COORDINATES, water(1.0));
         let mut solver = lbfgs(1.0);
         install(&mut solver);
@@ -255,7 +258,7 @@ fn a_wrapped_atom_changes_neither_the_walk_nor_the_scale() {
         x.mapv_inplace(|v| v - CELL * (v / CELL).round());
         (x, Array1::from(scales))
     };
-    let metrics: [(&str, &dyn Fn(&mut Solver)); 2] = [("Lindh", &lindh), ("Exp", &exponential)];
+    let metrics: [(&str, Install); 2] = [("Lindh", &lindh), ("Exp", &exponential)];
     for (name, install) in metrics {
         let ((x, scales), (wrapped, other)) = (walk(false, install), walk(true, install));
         let moved = largest(&(&wrapped - &x));
