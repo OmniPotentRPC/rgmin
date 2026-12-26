@@ -2010,8 +2010,8 @@ fn note_block(partners: &mut [Vec<usize>], atoms: &[(Option<usize>, [f64; 3])], 
 ///
 /// Serial (`threads = 1`) is the default outside an installed multi-thread
 /// Rayon pool, and `Some(1)` forces serial execution inside one. When
-/// `threads >= 2` is passed explicitly, multi-threaded kernels engage at
-/// [`EXPLICIT_PAR_MIN_ATOMS`].
+/// `threads >= 2` is passed explicitly, multi-threaded kernels engage from
+/// 32 atoms.
 ///
 /// Lindh and bonded-metric matvec ambient atom gate.
 pub const N_PAR_LINDH_APPLY: usize = 512;
