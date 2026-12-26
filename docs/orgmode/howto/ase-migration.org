@@ -46,6 +46,11 @@ on its own schedule. ~LBFGS~ on the same filters keeps ASE's iterates.
 A restart file replays the recorded evaluations into a fresh session and
 refuses a file written by another class or with parameters that no longer
 match. The nanobind classes live in ~rgmin.ase~ and are a separate binding.
+~rgmin.ase.LBFGS~ keeps the eOn probe unless ~eon_cap=False~, which
+selects ASE length control and ~H0 = I / alpha~. A cell filter on that
+class keeps strong Wolfe search. ~rgmin.ase.FIRE~ and ~rgmin.ase.FIRE2~
+take ASE's time-step arguments, and a positive ~maxstep~ is a Euclidean
+cap. ~rgmin.ase.BFGS~ scales the objective by ~1/alpha~.
 
 ~rgmin.ase.BFGSLineSearch~ is also exported as ~QuasiNewton~.
 ~rgmin.ase.LBFGSLineSearch~ subclasses ~rgmin.ase.LBFGS~. Both match the
