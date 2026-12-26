@@ -35,7 +35,7 @@ import ase.optimize as ase_optimize
 import rgmin.ase as rgmin_ase
 from ase import Atoms
 from ase.build import add_adsorbate, bulk, fcc100, molecule
-from ase.calculators.calculator import compare_atoms
+from ase.calculators.calculator import Calculator, all_changes, compare_atoms
 from ase.calculators.emt import EMT
 from ase.calculators.qmmm import ForceConstantCalculator
 from ase.constraints import FixAtoms, FixCartesian
@@ -540,11 +540,47 @@ def test_replay_trajectory_is_lbfgs_only(tmp_path: Path) -> None:
         rgmin_ase.FIRE(fresh, logfile=None).replay_trajectory(str(path))
 
 
+class _Spring(Calculator):
+    """Isotropic harmonic well at the origin."""
+
+    implemented_properties = ["energy", "forces"]  # noqa: RUF012 ASE base unannotated
+
+    def __init__(self, k: float) -> None:
+        super().__init__()
+        self.k = k
+
+    def calculate(
+        self,
+        atoms: Atoms | None = None,
+        properties: list[str] | None = None,
+        system_changes: list[str] = all_changes,
+    ) -> None:
+        super().calculate(atoms, properties, system_changes)
+        assert self.atoms is not None
+        r = self.atoms.get_positions()
+        self.results = {"energy": 0.5 * self.k * float((r * r).sum()), "forces": -self.k * r}
+
+
+def _fire2_spring_positions(dt: float, k: float) -> np.ndarray:
+    atoms = Atoms("H", positions=[[0.01, 0.0, 0.0]])
+    atoms.calc = _Spring(k)
+    opt = rgmin_ase.FIRE2(atoms, logfile=None, dt=dt, dtmax=2.0 * dt, Nmin=0, maxstep=1.0)
+    frames = []
+    for _ in range(40):
+        opt.step()
+        frames.append(atoms.get_positions().copy())
+    return np.array(frames)
+
+
 def test_fire2_default_dtmin_follows_the_time_step() -> None:
-    atoms = _au8()
-    opt = rgmin_ase.FIRE2(atoms, logfile=None, dt=0.05)
+    opt = rgmin_ase.FIRE2(_au8(), logfile=None, dt=0.05)
     assert opt.dtmin == pytest.approx(0.02 * 0.05)
-    opt.run(fmax=0.05, steps=3)
+    # Halving dt and dtmax with four times the stiffness is exact in
+    # binary, so the runs agree bit for bit only if the floor scales too.
+    # The stiff well keeps shrinking dt, so the floor decides the run.
+    coarse = _fire2_spring_positions(0.5, 2000.0)
+    fine = _fire2_spring_positions(0.25, 8000.0)
+    np.testing.assert_array_equal(coarse, fine)
 
 
 def test_replay_trajectory_accepts_a_path(tmp_path: Path) -> None:
