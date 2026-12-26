@@ -558,7 +558,7 @@ fn springs_hessian(x: ArrayView1<f64>) -> Array2<f64> {
 /// changes no step.
 #[test]
 fn no_evaluation_of_a_session_method_moves_a_frozen_coordinate() {
-    let start = array![0.0, 0.1, -0.1, 1.3, 0.0, 0.2, 0.2, 1.4, 0.1, 0.4, 0.5, 1.2];
+    let start: Array1<f64> = array![0.0, 0.1, -0.1, 1.3, 0.0, 0.2, 0.2, 1.4, 0.1, 0.4, 0.5, 1.2];
     // One atom and a single coordinate of another one.
     let mask = [0_u8, 0, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0];
     let mut failures = Vec::new();
