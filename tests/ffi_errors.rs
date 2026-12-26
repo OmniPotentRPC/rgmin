@@ -102,6 +102,8 @@ fn control() -> rgmin_control_t {
         noise_c: 0.0,
         require_convergence: 0,
         noise_eps_f: 0.0,
+        observer: None,
+        observer_user: std::ptr::null_mut(),
     }
 }
 
@@ -1015,6 +1017,8 @@ fn search_control(maxiter: usize, gtol: f64) -> rgmin_control_t {
         noise_c: 0.0,
         require_convergence: 0,
         noise_eps_f: 0.0,
+        observer: None,
+        observer_user: std::ptr::null_mut(),
     }
 }
 

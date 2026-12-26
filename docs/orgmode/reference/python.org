@@ -9,8 +9,8 @@ CamelCase spellings are aliases of the same values.
 =Stop= is why a step ended. Its members are =TOLERANCE=,
 =NOISE_FLOOR=, =STEP_TOLERANCE=, =BUDGET=, =LINE_SEARCH=,
 =POLISH_UNMET=, =ENERGY_TOLERANCE=, =EVAL_BUDGET=,
-=MACHINE_PRECISION=, and =LINE_SEARCH_ROUNDING=, again with CamelCase
-aliases.
+=MACHINE_PRECISION=, =LINE_SEARCH_ROUNDING=, and =OBSERVER=, again with
+CamelCase aliases.
 =Report= has =value=, =steps=, =grad_norm=, and =stop=.
 =Report.converged= is true when =stop= is =TOLERANCE=.
 =backward_error_floor(value, x)= is the first-order stationarity
@@ -24,6 +24,12 @@ iteration. =step_hess(f_and_grad, hessian, x)= is the same for Newton,
 RFO, and dogleg.
 =minimize(f_and_grad, x0, method="lbfgs", **options)= returns
 =(report, x)=. =x0= must already be a contiguous float64 vector.
+Passing =callback=callable= makes =minimize= call it after each
+accepted iterate with =x=, =fun=, =nit=, =grad_norm= and
+=step_length=. A =pso= run calls it on every swarm pass, including
+one that leaves the global best where it was. Raising
+=StopIteration= stops with =Stop.OBSERVER=, which
+=require_convergence= does not turn into =NotConverged=.
 An =lbfgs= run that spends its budget with =x= unmoved stops on
 =LINE_SEARCH=, as the C =rgmin_minimize= does, not on =BUDGET=.
 =require_convergence=, =error_on_unmet=, and =backward_polish= are flags

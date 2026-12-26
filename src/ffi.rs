@@ -29,14 +29,15 @@ use crate::qn_irc::{BfgsHessianOutcome, bfgs_hessian_outcome};
 use crate::{
     Accept, ApplyBlockPreconditioner, ApplyHessian, Conjugacy, Control, DirectionalCurvature,
     EigenParams, EigensolverKind, Error, GromacsCgConfig, GromacsLbfgsConfig, GromacsSteepConfig,
-    HessianObjective, HessianOracle, HessianVector, HvpOracle, LbfgsH0, LbfgsPairs, LineSearch,
-    ManifoldKind, Method, NewtonKind, Oracle, Preconditioner, QnStep, Restart, RiemannianManifold,
-    Rlbfgs, ScgOptions, ScgParams, ScgStepTolerance, SearchStep, Solver, SpdMetric,
-    StiefelRetraction, StopNorm, SuppliedSearch, lbfgs_bb2_inverse_scale,
-    lbfgs_exclude_nonpositive_block, lowest_eigenpairs, lowest_eigenpairs_precond,
-    lowest_eigenpairs_projected, lowest_mode, lowest_mode_precond_with, minimize_method,
-    minimize_method_hess, minimize_method_hvp, minimize_newton_cg, minimize_newton_cg_precond,
-    minimize_rlbfgs, minimize_scg_exact_with_options, minimize_scg_with_options,
+    HessianObjective, HessianOracle, HessianVector, HvpOracle, IterationObserver, IterationView,
+    LbfgsH0, LbfgsPairs, LineSearch, ManifoldKind, Method, NewtonKind, ObserverSignal, Oracle,
+    Preconditioner, QnStep, Restart, RiemannianManifold, Rlbfgs, ScgOptions, ScgParams,
+    ScgStepTolerance, SearchStep, Solver, SpdMetric, StiefelRetraction, StopNorm, SuppliedSearch,
+    lbfgs_bb2_inverse_scale, lbfgs_exclude_nonpositive_block, lowest_eigenpairs,
+    lowest_eigenpairs_precond, lowest_eigenpairs_projected, lowest_mode, lowest_mode_precond_with,
+    minimize_method_hess_observed, minimize_method_hvp_observed, minimize_method_observed,
+    minimize_newton_cg_observed, minimize_newton_cg_precond_observed, minimize_rlbfgs_observed,
+    minimize_scg_exact_with_options_observed, minimize_scg_with_options_observed,
 };
 
 /// Status codes. 0 is success, matching metatensor / eindir.
@@ -118,8 +119,8 @@ pub struct rgmin_abi_stamp_t {
 }
 
 pub const RGMIN_ABI_VERSION_MAJOR: u16 = 1;
-pub const RGMIN_ABI_VERSION_MINOR: u16 = 80;
-pub const RGMIN_ABI_LAYOUT_REVISION: u16 = 7;
+pub const RGMIN_ABI_VERSION_MINOR: u16 = 81;
+pub const RGMIN_ABI_LAYOUT_REVISION: u16 = 8;
 
 /// Method tag. Keep this a closed C enum; Rust [`Method`] is the source.
 #[repr(C)]
@@ -269,6 +270,8 @@ pub enum rgmin_stop_t {
     RGMIN_STOP_MACHINE_PRECISION = 8,
     /// Wolfe zoom stopped when rounding blocked further progress. ABI minor 57.
     RGMIN_STOP_LINE_SEARCH_ROUNDING = 9,
+    /// A host observer requested an early stop. ABI minor 81.
+    RGMIN_STOP_OBSERVER = 10,
 }
 
 /// Iteration controls. `memory` is used only by L-BFGS (0 means 10).
@@ -311,6 +314,12 @@ pub struct rgmin_control_t {
     /// Read only by an entry that is told a size of at least this
     /// struct. ABI minor 68, layout revision 7.
     pub noise_eps_f: f64,
+    /// Per-iteration observer. `None` leaves the hook off. Read only when
+    /// the caller states a size of at least this struct. ABI minor 81,
+    /// layout revision 8.
+    pub observer: Option<rgmin_observer_fn>,
+    /// Passed through to `observer`.
+    pub observer_user: *mut c_void,
 }
 
 /// [`rgmin_control_t`] as a layout revision 5 caller compiled it, the
@@ -345,13 +354,44 @@ pub const RGMIN_CONTROL_REVISION5_SIZE: usize =
 /// of `noise_eps_f`. The report of that revision is this build's.
 pub const RGMIN_CONTROL_REVISION6_SIZE: usize = std::mem::offset_of!(rgmin_control_t, noise_eps_f);
 
+/// [`rgmin_control_t`] as a layout revision 7 caller compiled it, the
+/// fields through `noise_eps_f`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct rgmin_control_revision7_t {
+    /// Maximum iterations.
+    pub maxiter: usize,
+    /// Stop when `||g||_2 < gtol`.
+    pub gtol: f64,
+    /// Initial line-search step.
+    pub istep: f64,
+    /// L-BFGS correction pairs.
+    pub memory: usize,
+    /// Euclidean cap.
+    pub maxmove: f64,
+    /// Gradient-projection noise.
+    pub noise_eps: f64,
+    /// Floor factor.
+    pub noise_c: f64,
+    /// Nonzero asks for [`rgmin_status_t::RGMIN_NOT_CONVERGED`].
+    pub require_convergence: i32,
+    /// Noise of the objective value.
+    pub noise_eps_f: f64,
+}
+
+/// `sizeof(rgmin_control_t)` for a layout revision 7 caller, the offset
+/// of `observer`. ABI minor 81.
+pub const RGMIN_CONTROL_REVISION7_SIZE: usize = std::mem::offset_of!(rgmin_control_t, observer);
+
 /// The bytes of [`rgmin_report_t`] a layout revision 5 caller owns
 /// fields in: everything before `converged`.
 pub const RGMIN_REPORT_REVISION5_SIZE: usize = std::mem::offset_of!(rgmin_report_t, converged);
 
 const _: () = assert!(RGMIN_CONTROL_REVISION5_SIZE == size_of::<rgmin_control_revision5_t>());
+const _: () = assert!(RGMIN_CONTROL_REVISION7_SIZE == size_of::<rgmin_control_revision7_t>());
 const _: () = assert!(RGMIN_CONTROL_REVISION5_SIZE < RGMIN_CONTROL_REVISION6_SIZE);
-const _: () = assert!(RGMIN_CONTROL_REVISION6_SIZE < size_of::<rgmin_control_t>());
+const _: () = assert!(RGMIN_CONTROL_REVISION6_SIZE < RGMIN_CONTROL_REVISION7_SIZE);
+const _: () = assert!(RGMIN_CONTROL_REVISION7_SIZE < size_of::<rgmin_control_t>());
 const _: () = assert!(
     RGMIN_REPORT_REVISION5_SIZE
         == std::mem::offset_of!(rgmin_report_t, stop) + size_of::<rgmin_stop_t>()
@@ -410,6 +450,35 @@ pub type rgmin_curv_fn = unsafe extern "C" fn(
     d: *const DLManagedTensorVersioned,
     curv_out: *mut f64,
 ) -> rgmin_status_t;
+
+/// Observer action from [`rgmin_observer_fn`].
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum rgmin_observer_action_t {
+    /// Continue minimization.
+    RGMIN_OBSERVER_CONTINUE = 0,
+    /// Stop minimization with [`rgmin_stop_t::RGMIN_STOP_OBSERVER`].
+    RGMIN_OBSERVER_STOP = 1,
+}
+
+/// Per-iteration observer callback.
+///
+/// `x` points at `n` doubles that are valid only during the callback.
+/// `grad_norm` is the stationarity measure the minimizer already reports,
+/// and `step_length` is the Euclidean length of the accepted coordinate
+/// change. Particle swarm passes a non-finite `grad_norm`. A null pointer
+/// leaves the hook off and is not called. The one-shot, Hessian,
+/// Hessian-vector, eindir, SCG and Riemannian L-BFGS entries read it when
+/// `ctrl_size` covers the observer fields.
+pub type rgmin_observer_fn = unsafe extern "C" fn(
+    user: *mut c_void,
+    iteration: usize,
+    x: *const f64,
+    n: usize,
+    value: f64,
+    grad_norm: f64,
+    step_length: f64,
+) -> rgmin_observer_action_t;
 
 /// Møller SCG damping / tolerances. Null at the C entry selects
 /// [`ScgParams::default`] plus [`Conjugacy::PolakRibiere`].
@@ -1366,12 +1435,14 @@ pub unsafe extern "C" fn rgmin_minimize_opts_sized(
         let n = init.len();
         let obj = c_oracle(eval, grad, user, n);
         let control = control_with_flags(&c, error_on_unmet, backward_polish);
-        let outcome = minimize_method(
+        let mut slot = None;
+        let outcome = minimize_method_observed(
             &obj,
             Array1::from(init),
             &control,
             method_from_c(method, c.memory),
             LineSearch::default(),
+            take_observer(&c, n, &mut slot),
         );
         finish_one_shot(x, out, outcome, layout)
     })) {
@@ -1715,7 +1786,15 @@ pub unsafe extern "C" fn rgmin_minimize_rlbfgs_sized(
         let obj = c_oracle(eval, grad, user, n);
         let control = control_from_c(&c);
         let kind = kind_from_token(manifold);
-        let outcome = minimize_rlbfgs(&kind, &obj, Array1::from(init), &control, &rlbfgs);
+        let mut slot = None;
+        let outcome = minimize_rlbfgs_observed(
+            &kind,
+            &obj,
+            Array1::from(init),
+            &control,
+            &rlbfgs,
+            take_observer(&c, n, &mut slot),
+        );
         finish_one_shot(x, out, outcome, layout)
     })) {
         Ok(status) => status,
@@ -1870,12 +1949,14 @@ pub unsafe extern "C" fn rgmin_minimize_hess_opts_sized(
         let obj = c_oracle_hess(eval, grad, hess, user, n);
         let control = control_with_flags(&c, error_on_unmet, backward_polish);
         let rust_method = method_from_c(method, c.memory);
-        let outcome = minimize_method_hess(
+        let mut slot = None;
+        let outcome = minimize_method_hess_observed(
             &obj,
             Array1::from(init),
             &control,
             rust_method,
             LineSearch::default(),
+            take_observer(&c, n, &mut slot),
         );
         finish_one_shot(x, out, outcome, layout)
     })) {
@@ -2008,12 +2089,14 @@ pub unsafe extern "C" fn rgmin_minimize_hvp_opts_sized(
         let n = init.len();
         let obj = c_oracle_hvp(eval, grad, hvp, user, n);
         let control = control_with_flags(&c, error_on_unmet, backward_polish);
-        let outcome = minimize_method_hvp(
+        let mut slot = None;
+        let outcome = minimize_method_hvp_observed(
             &obj,
             Array1::from(init),
             &control,
             method_from_c(method, c.memory),
             LineSearch::default(),
+            take_observer(&c, n, &mut slot),
         );
         finish_one_shot(x, out, outcome, layout)
     })) {
@@ -2237,9 +2320,24 @@ pub unsafe extern "C" fn rgmin_minimize_hvp_precond_sized(
                     scratch: Scratch::new(),
                     failure: &failure,
                 };
-                minimize_newton_cg_precond(&obj, Array1::from(init), &control, &pc)
+                let mut slot = None;
+                minimize_newton_cg_precond_observed(
+                    &obj,
+                    Array1::from(init),
+                    &control,
+                    &pc,
+                    take_observer(&c, n, &mut slot),
+                )
             }
-            None => minimize_newton_cg(&obj, Array1::from(init), &control),
+            None => {
+                let mut slot = None;
+                minimize_newton_cg_observed(
+                    &obj,
+                    Array1::from(init),
+                    &control,
+                    take_observer(&c, n, &mut slot),
+                )
+            }
         };
         if let Some((status, which)) = failure.get() {
             set_last_error(&format!(
@@ -2401,12 +2499,14 @@ unsafe fn minimize_eindir_named(
             (value, gradient)
         });
         let control = control_with_flags(&c, error_on_unmet, backward_polish);
-        let outcome = minimize_method(
+        let mut slot = None;
+        let outcome = minimize_method_observed(
             &obj,
             Array1::from(init),
             &control,
             method_from_c(method, c.memory),
             LineSearch::default(),
+            take_observer(&c, dim, &mut slot),
         );
         let oracle_failed = matches!(outcome, Err(Error::Oracle { .. }));
         let status = finish_one_shot(x, out, outcome, layout);
@@ -5748,10 +5848,11 @@ enum CLayout {
 /// [`RGMIN_CONTROL_REVISION5_SIZE`] reads only the revision 5 fields, so
 /// `require_convergence` keeps its default 0.
 /// [`RGMIN_CONTROL_REVISION6_SIZE`] reads through `require_convergence`,
-/// so `noise_eps_f` keeps its default 0; the report of that revision is
-/// this build's. A size of at least `size_of::<rgmin_control_t>()` reads
-/// every field, and bytes past them stay unread. Any other size is
-/// refused.
+/// so `noise_eps_f` keeps its default 0.
+/// [`RGMIN_CONTROL_REVISION7_SIZE`] reads through `noise_eps_f`, so
+/// `observer` stays null. The report of those revisions is this build's.
+/// A size of at least `size_of::<rgmin_control_t>()` reads every field,
+/// and bytes past them stay unread. Any other size is refused.
 ///
 /// # Safety
 /// `ctrl` is non-null and readable for `ctrl_size` bytes.
@@ -5763,6 +5864,8 @@ unsafe fn load_control(
     let full = std::mem::size_of::<rgmin_control_t>();
     let (n, layout) = if ctrl_size >= full {
         (full, CLayout::Current)
+    } else if ctrl_size == RGMIN_CONTROL_REVISION7_SIZE {
+        (RGMIN_CONTROL_REVISION7_SIZE, CLayout::Current)
     } else if ctrl_size == RGMIN_CONTROL_REVISION6_SIZE {
         (RGMIN_CONTROL_REVISION6_SIZE, CLayout::Current)
     } else if ctrl_size == RGMIN_CONTROL_REVISION5_SIZE {
@@ -5771,7 +5874,8 @@ unsafe fn load_control(
         set_last_error(&format!(
             "{name}: ctrl_size {ctrl_size} is not the layout revision 5 size \
              {RGMIN_CONTROL_REVISION5_SIZE}, the layout revision 6 size \
-             {RGMIN_CONTROL_REVISION6_SIZE}, or at least sizeof(rgmin_control_t) {full}"
+             {RGMIN_CONTROL_REVISION6_SIZE}, the layout revision 7 size \
+             {RGMIN_CONTROL_REVISION7_SIZE}, or at least sizeof(rgmin_control_t) {full}"
         ));
         return Err(rgmin_status_t::RGMIN_INVALID_PARAMETER);
     };
@@ -5837,6 +5941,50 @@ fn control_with_flags(c: &rgmin_control_t, error_on_unmet: i32, backward_polish:
     }
 }
 
+struct CObserver {
+    callback: rgmin_observer_fn,
+    user: *mut c_void,
+    dim: usize,
+}
+
+impl IterationObserver for CObserver {
+    fn observe(&mut self, iteration: IterationView<'_>) -> ObserverSignal {
+        let action = unsafe {
+            (self.callback)(
+                self.user,
+                iteration.iteration,
+                iteration.x.as_ptr(),
+                self.dim,
+                iteration.value,
+                iteration.grad_norm,
+                iteration.step_length,
+            )
+        };
+        if action == rgmin_observer_action_t::RGMIN_OBSERVER_STOP {
+            ObserverSignal::Stop
+        } else {
+            ObserverSignal::Continue
+        }
+    }
+}
+
+fn observer_from_c(c: &rgmin_control_t, dim: usize) -> Option<CObserver> {
+    c.observer.map(|callback| CObserver {
+        callback,
+        user: c.observer_user,
+        dim,
+    })
+}
+
+fn take_observer<'a>(
+    c: &rgmin_control_t,
+    dim: usize,
+    slot: &'a mut Option<CObserver>,
+) -> Option<&'a mut dyn IterationObserver> {
+    *slot = observer_from_c(c, dim);
+    slot.as_mut().map(|obs| obs as &mut dyn IterationObserver)
+}
+
 /// The C stop of a finished run. [`crate::StopReason::Iterating`] is a
 /// step still in progress, not a stop, so it has none.
 fn finished_stop(reason: crate::StopReason) -> Option<rgmin_stop_t> {
@@ -5852,6 +6000,7 @@ fn finished_stop(reason: crate::StopReason) -> Option<rgmin_stop_t> {
         StopReason::PolishUnmet => Some(rgmin_stop_t::RGMIN_STOP_POLISH_UNMET),
         StopReason::EnergyTolerance => Some(rgmin_stop_t::RGMIN_STOP_ENERGY_TOLERANCE),
         StopReason::EvalBudget => Some(rgmin_stop_t::RGMIN_STOP_EVAL_BUDGET),
+        StopReason::ObserverRequested => Some(rgmin_stop_t::RGMIN_STOP_OBSERVER),
         StopReason::Iterating => None,
     }
 }
@@ -7620,8 +7769,10 @@ pub unsafe extern "C" fn rgmin_minimize_scg_with_options_sized(
             user: user as usize,
             scratch: Scratch::new(),
         };
+        let mut slot = None;
+        let observer = take_observer(&c, n, &mut slot);
         let report = if obj.curv.is_some() {
-            minimize_scg_exact_with_options(
+            minimize_scg_exact_with_options_observed(
                 &obj,
                 Array1::from(init),
                 &control,
@@ -7629,9 +7780,10 @@ pub unsafe extern "C" fn rgmin_minimize_scg_with_options_sized(
                 conjugacy,
                 restart,
                 &options,
+                observer,
             )
         } else {
-            minimize_scg_with_options(
+            minimize_scg_with_options_observed(
                 &obj.inner,
                 Array1::from(init),
                 &control,
@@ -7639,6 +7791,7 @@ pub unsafe extern "C" fn rgmin_minimize_scg_with_options_sized(
                 conjugacy,
                 restart,
                 &options,
+                observer,
             )
         };
         finish_one_shot(x, out, report, layout)
@@ -9698,6 +9851,8 @@ impl Default for rgmin_control_t {
             noise_c: floor.unwrap_or_else(|| crate::NoiseFloor::new(0.0)).c,
             require_convergence: 0,
             noise_eps_f: floor.and_then(|f| f.eps_f).unwrap_or(0.0),
+            observer: None,
+            observer_user: std::ptr::null_mut(),
         }
     }
 }
@@ -9817,7 +9972,8 @@ pub extern "C" fn rgmin_control_default() -> rgmin_control_revision5_t {
 /// `sizeof(rgmin_control_t)` as `struct_size`.
 /// [`RGMIN_CONTROL_REVISION5_SIZE`] writes the revision 5 fields and
 /// [`RGMIN_CONTROL_REVISION6_SIZE`] the fields through
-/// `require_convergence`. A size of at least this build's struct writes
+/// `require_convergence`, and [`RGMIN_CONTROL_REVISION7_SIZE`] the fields
+/// through `noise_eps_f`. A size of at least this build's struct writes
 /// every field and leaves the bytes past them alone. A null `c` or any
 /// other size writes nothing and returns
 /// [`rgmin_status_t::RGMIN_INVALID_PARAMETER`]. ABI minor 55.
@@ -9836,6 +9992,8 @@ pub unsafe extern "C" fn rgmin_control_init(
     let full = size_of::<rgmin_control_t>();
     let n = if struct_size >= full {
         full
+    } else if struct_size == RGMIN_CONTROL_REVISION7_SIZE {
+        RGMIN_CONTROL_REVISION7_SIZE
     } else if struct_size == RGMIN_CONTROL_REVISION6_SIZE {
         RGMIN_CONTROL_REVISION6_SIZE
     } else if struct_size == RGMIN_CONTROL_REVISION5_SIZE {
@@ -9844,7 +10002,8 @@ pub unsafe extern "C" fn rgmin_control_init(
         set_last_error(&format!(
             "rgmin_control_init: struct_size {struct_size} is not the layout revision 5 size \
              {RGMIN_CONTROL_REVISION5_SIZE}, the layout revision 6 size \
-             {RGMIN_CONTROL_REVISION6_SIZE}, or at least sizeof(rgmin_control_t) {full}"
+             {RGMIN_CONTROL_REVISION6_SIZE}, the layout revision 7 size \
+             {RGMIN_CONTROL_REVISION7_SIZE}, or at least sizeof(rgmin_control_t) {full}"
         ));
         return rgmin_status_t::RGMIN_INVALID_PARAMETER;
     };
@@ -10429,7 +10588,11 @@ mod default_tests {
             noise_c,
             require_convergence,
             noise_eps_f,
+            observer,
+            observer_user,
         } = full_control_default();
+        assert!(observer.is_none());
+        assert!(observer_user.is_null());
         assert_eq!(require_convergence, 0);
         assert_eq!(
             noise_eps_f.to_bits(),
@@ -10528,6 +10691,8 @@ mod default_tests {
             noise_c: MARK,
             require_convergence: 7,
             noise_eps_f: MARK,
+            observer: None,
+            observer_user: std::ptr::null_mut(),
         };
         let status = unsafe { rgmin_control_init(&mut c, RGMIN_CONTROL_REVISION6_SIZE) };
         assert_eq!(status, rgmin_status_t::RGMIN_SUCCESS);
@@ -10705,7 +10870,7 @@ mod stop_mapping_tests {
     use super::*;
     use crate::{Report, StopReason};
 
-    const FINISHED: [(StopReason, rgmin_stop_t); 10] = [
+    const FINISHED: [(StopReason, rgmin_stop_t); 11] = [
         (StopReason::Converged, rgmin_stop_t::RGMIN_STOP_TOLERANCE),
         (StopReason::NoiseFloor, rgmin_stop_t::RGMIN_STOP_NOISE_FLOOR),
         (
@@ -10733,6 +10898,10 @@ mod stop_mapping_tests {
         (
             StopReason::MachinePrecision,
             rgmin_stop_t::RGMIN_STOP_MACHINE_PRECISION,
+        ),
+        (
+            StopReason::ObserverRequested,
+            rgmin_stop_t::RGMIN_STOP_OBSERVER,
         ),
     ];
 
@@ -10766,6 +10935,7 @@ mod stop_mapping_tests {
         assert_eq!(rgmin_stop_t::RGMIN_STOP_EVAL_BUDGET as i32, 7);
         assert_eq!(rgmin_stop_t::RGMIN_STOP_MACHINE_PRECISION as i32, 8);
         assert_eq!(rgmin_stop_t::RGMIN_STOP_LINE_SEARCH_ROUNDING as i32, 9);
+        assert_eq!(rgmin_stop_t::RGMIN_STOP_OBSERVER as i32, 10);
     }
 
     #[test]

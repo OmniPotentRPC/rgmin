@@ -84,6 +84,15 @@ an entry told that size reads the fields through ~require_convergence~,
 writes the whole report, and leaves ~noise_eps_f~ at its default 0.
 ~rgmin_control_init~ fills any of the three layouts.
 
+Layout revision 8, at ~abi_minor~ 81, adds ~observer~ and
+~observer_user~ after ~noise_eps_f~. ~RGMIN_CONTROL_REVISION7_SIZE~ is
+the revision 7 struct: an entry told that size reads the fields through
+~noise_eps_f~, writes the whole report, and leaves ~observer~ null.
+~RGMIN_STOP_OBSERVER~ is the stop a host observer requests. The
+one-shot, Hessian, Hessian-vector, eindir, SCG and Riemannian L-BFGS
+entries call a non-null ~observer~. ~rgmin_solver_create~ does not.
+~rgmin_control_init~ also fills this layout.
+
 ~noise_eps_f~ is the noise of the objective value, and a value that is
 not positive leaves the test off. With ~c~ the factor ~noise_c~, a line
 search that finds no trial whose decrease clears ~c * noise_eps_f~

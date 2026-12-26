@@ -3,7 +3,9 @@
 //! reads and writes no byte past either struct, and `require_convergence`
 //! takes its default 0 for that caller. A caller compiled against layout
 //! revision 6 passes 64 bytes, has `require_convergence` read and
-//! `converged` written, and `noise_eps_f` takes its default 0.
+//! `converged` written, and `noise_eps_f` takes its default 0. A caller
+//! compiled against layout revision 7 passes 72 bytes, has `noise_eps_f`
+//! read, and leaves `observer` null.
 //!
 //! Each struct sits flush against a page mapped with no access, so a
 //! read or write past it faults, and a canary tail shows a byte that
@@ -19,9 +21,10 @@ use std::os::raw::c_void;
 use dlpk::sys::DLManagedTensorVersioned;
 use eindir_core::ffi::{eindir_core_abi_stamp, eindir_objective_t, eindir_status_t};
 use rgmin::ffi::{
-    RGMIN_CONTROL_REVISION5_SIZE, RGMIN_CONTROL_REVISION6_SIZE, RGMIN_REPORT_REVISION5_SIZE,
-    rgmin_control_default, rgmin_control_init, rgmin_control_revision5_t, rgmin_control_t,
-    rgmin_last_error, rgmin_manifold_t, rgmin_method_t, rgmin_minimize, rgmin_minimize_eindir,
+    RGMIN_CONTROL_REVISION5_SIZE, RGMIN_CONTROL_REVISION6_SIZE, RGMIN_CONTROL_REVISION7_SIZE,
+    RGMIN_REPORT_REVISION5_SIZE, rgmin_control_default, rgmin_control_init,
+    rgmin_control_revision5_t, rgmin_control_revision7_t, rgmin_control_t, rgmin_last_error,
+    rgmin_manifold_t, rgmin_method_t, rgmin_minimize, rgmin_minimize_eindir,
     rgmin_minimize_eindir_sized, rgmin_minimize_hess, rgmin_minimize_hess_opts,
     rgmin_minimize_hess_opts_sized, rgmin_minimize_hvp, rgmin_minimize_hvp_opts,
     rgmin_minimize_hvp_opts_sized, rgmin_minimize_opts, rgmin_minimize_opts_sized,
@@ -220,6 +223,21 @@ fn revision6(strict: bool) -> Revision6 {
     Revision6 {
         prefix: revision5(),
         require_convergence: i32::from(strict),
+    }
+}
+
+fn revision7(strict: bool) -> rgmin_control_revision7_t {
+    let full = full(strict);
+    rgmin_control_revision7_t {
+        maxiter: full.maxiter,
+        gtol: full.gtol,
+        istep: full.istep,
+        memory: full.memory,
+        maxmove: full.maxmove,
+        noise_eps: full.noise_eps,
+        noise_c: full.noise_c,
+        require_convergence: full.require_convergence,
+        noise_eps_f: full.noise_eps_f,
     }
 }
 
@@ -432,6 +450,18 @@ fn revision_5_sizes_are_the_released_layout() {
     );
     assert_eq!(size_of::<Revision6>(), RGMIN_CONTROL_REVISION6_SIZE);
     assert_eq!(
+        RGMIN_CONTROL_REVISION7_SIZE,
+        offset_of!(rgmin_control_t, observer)
+    );
+    assert_eq!(
+        size_of::<rgmin_control_revision7_t>(),
+        RGMIN_CONTROL_REVISION7_SIZE
+    );
+    assert_eq!(
+        FULL,
+        RGMIN_CONTROL_REVISION7_SIZE + 2 * size_of::<*mut c_void>()
+    );
+    assert_eq!(
         offset_of!(Revision6, require_convergence),
         offset_of!(rgmin_control_t, require_convergence)
     );
@@ -439,7 +469,8 @@ fn revision_5_sizes_are_the_released_layout() {
     {
         assert_eq!(RGMIN_CONTROL_REVISION5_SIZE, 56);
         assert_eq!(RGMIN_CONTROL_REVISION6_SIZE, 64);
-        assert_eq!(FULL, 72);
+        assert_eq!(RGMIN_CONTROL_REVISION7_SIZE, 72);
+        assert_eq!(FULL, 88);
         assert_eq!(RGMIN_REPORT_REVISION5_SIZE, 28);
         assert_eq!(REPORT_BYTES, 32);
     }
@@ -544,6 +575,28 @@ fn a_declared_revision_6_size_reads_require_convergence_and_no_byte_past_it() {
 }
 
 #[test]
+fn a_declared_revision_7_size_reads_noise_eps_f_and_no_byte_past_it() {
+    for entry in ENTRIES {
+        for strict in [false, true] {
+            let mut guard = Guarded::new();
+            let ctrl = place(&mut guard, revision7(strict));
+            let mut out_guard = Guarded::new();
+            let out = report(&mut out_guard);
+            let status = call_sized(entry, ctrl, RGMIN_CONTROL_REVISION7_SIZE, out);
+            let want = if strict {
+                rgmin_status_t::RGMIN_NOT_CONVERGED
+            } else {
+                rgmin_status_t::RGMIN_SUCCESS
+            };
+            assert_eq!(status, want, "{entry:?} strict {strict}");
+            let written = unsafe { std::ptr::read(out) };
+            assert_eq!(written.converged, 0, "{entry:?} strict {strict}");
+            assert_eq!(written.steps, 1, "{entry:?} strict {strict}");
+        }
+    }
+}
+
+#[test]
 fn a_larger_declared_size_reads_the_known_fields_and_ignores_the_rest() {
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -573,6 +626,8 @@ fn any_other_declared_size_is_refused_before_a_read() {
         RGMIN_CONTROL_REVISION5_SIZE + 1,
         RGMIN_CONTROL_REVISION6_SIZE - 1,
         RGMIN_CONTROL_REVISION6_SIZE + 1,
+        RGMIN_CONTROL_REVISION7_SIZE - 1,
+        RGMIN_CONTROL_REVISION7_SIZE + 1,
         FULL - 1,
     ] {
         for entry in ENTRIES {
@@ -726,6 +781,16 @@ fn control_init_writes_only_the_declared_layout() {
     assert_eq!(got.prefix.maxiter, want.maxiter);
     assert_eq!(got.prefix.noise_c.to_bits(), want.noise_c.to_bits());
     assert_eq!(got.require_convergence, 0);
+
+    let mut guard = Guarded::new();
+    let p = guard.tail(RGMIN_CONTROL_REVISION7_SIZE);
+    unsafe { p.write_bytes(SENTINEL, RGMIN_CONTROL_REVISION7_SIZE) };
+    let st = unsafe { rgmin_control_init(p.cast(), RGMIN_CONTROL_REVISION7_SIZE) };
+    assert_eq!(st, rgmin_status_t::RGMIN_SUCCESS);
+    let got = unsafe { p.cast::<rgmin_control_revision7_t>().read() };
+    assert_eq!(got.maxiter, want.maxiter);
+    assert_eq!(got.require_convergence, 0);
+    assert_eq!(got.noise_eps_f.to_bits(), 0.0_f64.to_bits());
 
     for size in [
         0,

@@ -47,6 +47,8 @@ def test_new_stops_have_stop_members() -> None:
     assert rgmin.Stop.EVAL_BUDGET == rgmin.Stop.EvalBudget
     assert int(rgmin.Stop.ENERGY_TOLERANCE) == 6
     assert int(rgmin.Stop.EVAL_BUDGET) == 7
+    assert rgmin.Stop.OBSERVER == rgmin.Stop.Observer
+    assert int(rgmin.Stop.OBSERVER) == 10
 
 
 @pytest.mark.parametrize("method", ["lbfgs", "cg", "sd", "bfgs", "fire", "bb", "quickmin"])

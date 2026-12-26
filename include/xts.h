@@ -26,6 +26,7 @@
 #define XTS_STOP_ENERGY_TOLERANCE RGMIN_STOP_ENERGY_TOLERANCE
 #define XTS_STOP_EVAL_BUDGET RGMIN_STOP_EVAL_BUDGET
 #define XTS_STOP_MACHINE_PRECISION RGMIN_STOP_MACHINE_PRECISION
+#define XTS_STOP_OBSERVER RGMIN_STOP_OBSERVER
 
 #define XTS_ABI_VERSION_MAJOR RGMIN_ABI_VERSION_MAJOR
 #define XTS_ABI_VERSION_MINOR RGMIN_ABI_VERSION_MINOR
@@ -37,6 +38,8 @@ typedef rgmin_method_t xts_method_t;
 typedef rgmin_conjugacy_t xts_conjugacy_t;
 typedef rgmin_control_t xts_control_t;
 typedef rgmin_report_t xts_report_t;
+typedef rgmin_observer_action_t xts_observer_action_t;
+typedef rgmin_observer_fn xts_observer_fn;
 typedef rgmin_eval_fn xts_eval_fn;
 typedef rgmin_grad_fn xts_grad_fn;
 typedef rgmin_hess_fn xts_hess_fn;

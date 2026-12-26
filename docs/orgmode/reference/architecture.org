@@ -89,8 +89,8 @@ python3 docs/figures/architecture/draw_hourglass.py
 - =rgmin_solver_create= / =rgmin_solver_step= / =rgmin_solver_free= ::
   The session half of the waist.
   Callbacks are arguments of each step, not stored on the handle.
-  =include/rgmin.h= sets =abi_major= 1, =abi_minor= 80 and
-  =layout_revision= 7.
+  =include/rgmin.h= sets =abi_major= 1, =abi_minor= 81 and
+  =layout_revision= 8.
   Minor 49 adds =StopReason= on the report, the opt-in unmet-stop
   error, and the backward-error polish. A zero iteration budget
   follows the same unmet-stop policy. Minor 50 adds the energy and
@@ -177,6 +177,10 @@ python3 docs/figures/architecture/draw_hourglass.py
   revision stays 7.
   Minor 80 adds =rgmin_solver_set_cell_block=. No struct changes, so
   the layout revision stays 7.
+  Minor 81 adds optional =observer= and =observer_user= on
+  =rgmin_control_t=, =RGMIN_STOP_OBSERVER=, and
+  =RGMIN_CONTROL_REVISION7_SIZE=. The struct grows, so the layout
+  revision becomes 8.
   =rgmin_abi_compatible= checks the major version and the layout revision only.
 - =DistanceConstraints= :: Holonomic atom-pair distances for a session.
   SHAKE, LINCS and SETTLE return each trial to the set.

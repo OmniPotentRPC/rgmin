@@ -93,7 +93,7 @@ typedef struct rgmin_abi_stamp_t {
 } rgmin_abi_stamp_t;
 
 #define RGMIN_ABI_VERSION_MAJOR 1
-#define RGMIN_ABI_VERSION_MINOR 80
+#define RGMIN_ABI_VERSION_MINOR 81
 /* 37 linesearch, 38 lbfgs_direction, 39 rgmin_lowest_eigenpairs.
  * 40 is the 0.6.0 union with the 0.5.2 C surface.
  * 41 rgmin_manifold_handle_t, 42 rgmin_lowest_eigenpairs_ex,
@@ -168,10 +168,14 @@ typedef struct rgmin_abi_stamp_t {
  *    clears to unit mass. A null session returns RGMIN_INVALID_PARAMETER.
  *    No struct changes, so the layout revision stays 7.
  * 80 rgmin_solver_set_cell_block. No struct changes, so the layout
- *    revision stays 7. */
-#define RGMIN_ABI_LAYOUT_REVISION 7
-/* Layout revision 7. rgmin_control_t is maxiter, gtol, istep, memory,
- * maxmove, noise_eps, noise_c, require_convergence, noise_eps_f.
+ *    revision stays 7.
+ * 81 optional observer and observer_user on rgmin_control_t,
+ *    RGMIN_STOP_OBSERVER, and RGMIN_CONTROL_REVISION7_SIZE.
+ *    The struct grows, so the layout revision becomes 8. */
+#define RGMIN_ABI_LAYOUT_REVISION 8
+/* Layout revision 8. rgmin_control_t is maxiter, gtol, istep, memory,
+ * maxmove, noise_eps, noise_c, require_convergence, noise_eps_f,
+ * observer, observer_user. Revision 7 ended at noise_eps_f.
  * Revision 6 ended at require_convergence. maxmove > 0 is the
  * Euclidean cap; 0 keeps the defaults, including the default per-atom
  * cap; a negative value leaves every step cap off.
@@ -275,7 +279,9 @@ typedef enum rgmin_stop_t {
      *  represent another coordinate change. ABI minor 52. */
     RGMIN_STOP_MACHINE_PRECISION = 8,
     /** Wolfe zoom stopped when rounding blocked progress. ABI minor 57. */
-    RGMIN_STOP_LINE_SEARCH_ROUNDING = 9
+    RGMIN_STOP_LINE_SEARCH_ROUNDING = 9,
+    /** A host observer requested an early stop. ABI minor 81. */
+    RGMIN_STOP_OBSERVER = 10
 } rgmin_stop_t;
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert(sizeof(rgmin_stop_t) == sizeof(int32_t),
@@ -290,6 +296,30 @@ _Static_assert(sizeof(rgmin_stop_t) == sizeof(int32_t),
  *  unpreconditioned CG session then takes min(1, 1/||g||) at its first
  *  step as the step scale, until rgmin_solver_forget or
  *  rgmin_solver_rebase. */
+
+/** Decision returned by \ref rgmin_observer_fn. ABI minor 81. */
+typedef enum rgmin_observer_action_t {
+    RGMIN_OBSERVER_CONTINUE = 0,
+    RGMIN_OBSERVER_STOP = 1
+} rgmin_observer_action_t;
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(sizeof(rgmin_observer_action_t) == sizeof(int32_t),
+               "rgmin_observer_action_t is i32-wide; do not build this header with -fshort-enums");
+#endif
+
+/** Called once per accepted iteration. \a x points at \a n doubles that
+ *  are valid only during the callback. \a grad_norm is the stationarity
+ *  measure the minimizer already reports, and \a step_length is the
+ *  Euclidean length of the accepted coordinate change. Particle swarm
+ *  passes a non-finite \a grad_norm. Return \c RGMIN_OBSERVER_STOP to
+ *  end the run with \c RGMIN_STOP_OBSERVER. A null function pointer
+ *  leaves the hook off. The one-shot, Hessian, Hessian-vector, eindir,
+ *  SCG and Riemannian L-BFGS entries read it when \c ctrl_size covers
+ *  these fields. \c rgmin_solver_create does not. ABI minor 81. */
+typedef rgmin_observer_action_t (*rgmin_observer_fn)(void *user, size_t iteration,
+                                                     const double *x, size_t n, double value,
+                                                     double grad_norm, double step_length);
+
 typedef struct rgmin_control_t {
     size_t maxiter;
     double gtol;
@@ -316,6 +346,11 @@ typedef struct rgmin_control_t {
      *  value is the rounding noise of a value computed in double
      *  precision. ABI minor 68, layout revision 7. */
     double noise_eps_f;
+    /** Per-iteration observer. Null leaves the hook off. ABI minor 81,
+     *  layout revision 8. */
+    rgmin_observer_fn observer;
+    /** Passed through to \c observer. */
+    void *observer_user;
 } rgmin_control_t;
 /** \c sizeof(rgmin_control_t) for a layout revision 5 caller: the
  *  fields through \c noise_c. ABI minor 55. */
@@ -323,14 +358,18 @@ typedef struct rgmin_control_t {
 /** \c sizeof(rgmin_control_t) for a layout revision 6 caller: the
  *  fields through \c require_convergence. ABI minor 68. */
 #define RGMIN_CONTROL_REVISION6_SIZE offsetof(rgmin_control_t, noise_eps_f)
+/** \c sizeof(rgmin_control_t) for a layout revision 7 caller: the
+ *  fields through \c noise_eps_f. ABI minor 81. */
+#define RGMIN_CONTROL_REVISION7_SIZE offsetof(rgmin_control_t, observer)
 /** Fill \a c with the Rust \c Control::default for a caller that
  *  compiled \a struct_size as \c sizeof(rgmin_control_t).
  *  \c RGMIN_CONTROL_REVISION5_SIZE writes the fields through
- *  \c noise_c and \c RGMIN_CONTROL_REVISION6_SIZE the fields through
- *  \c require_convergence. A size of at least this header's struct
- *  writes every field and leaves the bytes past them alone. A null
- *  \a c or any other size writes nothing and returns
- *  \c RGMIN_INVALID_PARAMETER. ABI minor 55. */
+ *  \c noise_c, \c RGMIN_CONTROL_REVISION6_SIZE the fields through
+ *  \c require_convergence, and \c RGMIN_CONTROL_REVISION7_SIZE the
+ *  fields through \c noise_eps_f. A size of at least this header's
+ *  struct writes every field, including a null \c observer, and leaves
+ *  the bytes past them alone. A null \a c or any other size writes
+ *  nothing and returns \c RGMIN_INVALID_PARAMETER. ABI minor 55. */
 rgmin_status_t rgmin_control_init(rgmin_control_t *c, size_t struct_size);
 /** Overlay one framed Cap'n Proto `OptimizerPatch` on
  *  \ref rgmin_control_default and write that record to \a out.
@@ -347,8 +386,8 @@ rgmin_status_t rgmin_control_from_capnp(const uint8_t *bytes, size_t len,
                                         rgmin_control_t *out);
 /** Rust \c Control::default: maxiter 100, gtol 1e-5, istep 1, memory 0
  *  (10 L-BFGS pairs, 6 for DIIS), maxmove 0 (the default caps),
- *  noise_eps 0 (no floor), noise_c 3, require_convergence 0, and
- *  noise_eps_f 0 (no value test). ABI minor 46.
+ *  noise_eps 0 (no floor), noise_c 3, require_convergence 0,
+ *  noise_eps_f 0 (no value test), and a null observer. ABI minor 46.
  *
  *  Each entry that takes a \c rgmin_control_t is an inline function
  *  here that passes \c sizeof(rgmin_control_t) to its \c _sized
@@ -412,8 +451,9 @@ void rgmin_tensor_free(DLManagedTensorVersioned *tensor);
  *  \c sizeof(rgmin_control_t) as \a ctrl_size.
  *  \c RGMIN_CONTROL_REVISION5_SIZE reads the revision 5 fields and
  *  writes \a out up to \c stop. \c RGMIN_CONTROL_REVISION6_SIZE reads
- *  through \c require_convergence and writes \c converged. A size of
- *  at least this header's struct also reads \c noise_eps_f. Any other
+ *  through \c require_convergence and writes \c converged.
+ *  \c RGMIN_CONTROL_REVISION7_SIZE also reads \c noise_eps_f. A size of
+ *  at least this header's struct also reads \c observer. Any other
  *  size returns \c RGMIN_INVALID_PARAMETER. ABI minor 55. */
 rgmin_status_t rgmin_minimize_opts_sized(rgmin_eval_fn eval, rgmin_grad_fn grad, void *user,
                             DLManagedTensorVersioned *x, const rgmin_control_t *ctrl,

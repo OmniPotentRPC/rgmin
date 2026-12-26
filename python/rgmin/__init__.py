@@ -149,7 +149,12 @@ def minimize(
     method: str | Any = "lbfgs",
     **options: Any,
 ) -> tuple[Any, np.ndarray]:
-    """Minimize ``f_and_grad`` in place and return ``(report, x)``."""
+    """Minimize ``f_and_grad`` in place and return ``(report, x)``.
+
+    ``callback``, when given, is called after each accepted iterate with
+    ``x``, ``fun``, ``nit``, ``grad_norm`` and ``step_length``. Raising
+    ``StopIteration`` from it stops with ``Stop.OBSERVER``.
+    """
     native = getattr(_core, "minimize", None)
     if native is None:
         raise AttributeError("this rgmin build has no minimize")
