@@ -15,10 +15,10 @@ simd = ["rgmin/simd"]
 [dependencies]
 rgmin = { path = "../.." }
 # rgpot-core 3.8.0 still requires eindir-core ^0.6.0. That copy exports the
-# same eindir_* names as 0.8.1, so this bench does not link until rgpot
-# publishes an 0.8.1 build. The pin matches rgmin.
+# same eindir_* names as 0.8, so this bench does not link until rgpot
+# publishes a build on eindir-core 0.8. The requirement matches rgmin.
 rgpot-core = "3.8.0"
-eindir-core = { version = "=0.8.1", features = ["capi"] }
+eindir-core = { version = "0.8.1", features = ["capi"] }
 dlpk = "0.1.5"
 ndarray = "0.17"
 
