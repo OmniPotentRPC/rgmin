@@ -1,0 +1,1 @@
+`Solver::set_fire_config` and `rgmin_solver_set_fire_config` now reject a non-finite or non-positive `dt` or `dt_max`, a `dt` above `dt_max`, an `f_inc` that is not finite and greater than 1, an `f_dec` or `f_alpha` outside (0, 1), and an `alpha` outside [0, 1). Zero `alpha` is accepted. The pyo3 session binding raises `ValueError` for the same inputs.

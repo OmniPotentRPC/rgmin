@@ -74,9 +74,15 @@ fn c_header_links_the_sr1_hessian_probe() {
     consumer::compile_and_run("tests/c_sr1_probe.c", "rgmin_c_sr1_probe", &[]);
 }
 
+/// ABI minor 82. LAMMPS `alpha0` 0 starts a FIRE and a FIRE 2.0 session.
+#[test]
+fn c_header_steps_a_fire_session_with_lammps_alpha0_zero() {
+    consumer::compile_and_run("tests/c_fire_alpha0.c", "rgmin_c_fire_alpha0", &[]);
+}
+
 #[test]
 fn c_header_reads_riemannian_cg_through_the_xts_aliases() {
-    assert_eq!(RGMIN_ABI_VERSION_MINOR, 81);
+    assert_eq!(RGMIN_ABI_VERSION_MINOR, 82);
     consumer::compile_and_run("tests/c_xts_rcg.c", "rgmin_c_xts_rcg", &[]);
 }
 

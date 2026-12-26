@@ -93,7 +93,7 @@ typedef struct rgmin_abi_stamp_t {
 } rgmin_abi_stamp_t;
 
 #define RGMIN_ABI_VERSION_MAJOR 1
-#define RGMIN_ABI_VERSION_MINOR 81
+#define RGMIN_ABI_VERSION_MINOR 82
 /* 37 linesearch, 38 lbfgs_direction, 39 rgmin_lowest_eigenpairs.
  * 40 is the 0.6.0 union with the 0.5.2 C surface.
  * 41 rgmin_manifold_handle_t, 42 rgmin_lowest_eigenpairs_ex,
@@ -171,7 +171,11 @@ typedef struct rgmin_abi_stamp_t {
  *    revision stays 7.
  * 81 optional observer and observer_user on rgmin_control_t,
  *    RGMIN_STOP_OBSERVER, and RGMIN_CONTROL_REVISION7_SIZE.
- *    The struct grows, so the layout revision becomes 8. */
+ *    The struct grows, so the layout revision becomes 8.
+ * 82 rgmin_solver_set_fire_config. A FIRE session takes dt, dt_max,
+ *    n_min, f_inc, f_dec, alpha and f_alpha. alpha may be zero. n_min
+ *    above PTRDIFF_MAX is refused. The two-step overshoot cap stays.
+ *    No struct changes, so the layout revision stays 8. */
 #define RGMIN_ABI_LAYOUT_REVISION 8
 /* Layout revision 8. rgmin_control_t is maxiter, gtol, istep, memory,
  * maxmove, noise_eps, noise_c, require_convergence, noise_eps_f,
@@ -610,7 +614,8 @@ void rgmin_solver_forget_evaluation(rgmin_solver_t *solver);
 
 /** Euclidean step cap for the next \ref rgmin_solver_step (saddle \c max_move).
  *  Positive and finite: the cap. Zero or NaN: the defaults. Negative or
- *  infinite: every step cap off, the default per-atom cap included. */
+ *  infinite: every step cap off, the default per-atom cap included and
+ *  one set by \ref rgmin_solver_set_atom_maxmove. */
 void rgmin_solver_set_maxmove(rgmin_solver_t *solver, double maxmove);
 /** How an L-BFGS session uses a caller Hessian (eOn \c lbfgs_step). */
 typedef enum rgmin_qn_step_t {
@@ -894,6 +899,16 @@ int32_t rgmin_solver_set_fire_preset(rgmin_solver_t *solver, rgmin_fire_preset_t
  *  \c maxmove, bounds each displacement component. Returns 0, or 1 on
  *  a null session or a session that is not RGMIN_FIRE2. ABI minor 30. */
 int32_t rgmin_solver_set_fire_abc(rgmin_solver_t *solver, int32_t on);
+/** FIRE integrator parameters. Clears the velocity and keeps the
+ *  two-step overshoot cap. \c dt and \c dt_max are finite and positive
+ *  with \c dt <= \c dt_max. \c f_inc is finite and greater than 1.
+ *  \c f_dec and \c f_alpha are in (0, 1). \c alpha is in [0, 1), so
+ *  zero is accepted. \c n_min must not exceed PTRDIFF_MAX. Returns 0,
+ *  or 1 on a null session, a session that is not FIRE, or a value
+ *  outside those ranges. ABI minor 82. */
+int32_t rgmin_solver_set_fire_config(rgmin_solver_t *solver, double dt, double dt_max,
+                                     size_t n_min, double f_inc, double f_dec, double alpha,
+                                     double f_alpha);
 /** Opt into capping `dt_max` after one downhill step followed by an
  *  uphill one on FIRE 2.0. Returns 0, or 1 on a null session or a
  *  session that is not RGMIN_FIRE2. ABI minor 48. */

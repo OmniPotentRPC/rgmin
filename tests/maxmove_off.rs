@@ -3,8 +3,8 @@
 //!
 //! Zero, -0 and NaN also keep the default per-atom cap. A negative or
 //! infinite value is the caller's request for no cap at all, so the
-//! default per-atom cap is off as well; the reference for those runs
-//! clears it with `set_atom_maxmove(0.0)`.
+//! default per-atom cap is off as well, and so is one set earlier; the
+//! reference for those runs clears it with `set_atom_maxmove(0.0)`.
 
 use eindir_core::{Bounds, DifferentiableObjective, Gradient, Objective};
 use ndarray::{Array1, Array2, ArrayView1, array};
@@ -388,6 +388,51 @@ fn set_atom_maxmove_takes_only_a_positive_finite_cap() {
             assert_eq!(got, free, "{method:?} set_atom_maxmove({cap})");
         }
     }
+}
+
+/// The off sentinel is the request for no cap at all, so it also clears
+/// a per-atom cap the caller set before it, not only the default one.
+#[test]
+fn an_off_maxmove_clears_a_per_atom_cap_set_before_it() {
+    let x0 = start();
+    let none = |s: &mut Solver| s.set_atom_maxmove(0.0);
+    let held = |s: &mut Solver| s.set_atom_maxmove(0.05);
+    let run = |setup: Setup| {
+        trajectory(
+            &Method::Steepest,
+            Oracle::Gradient,
+            control(None),
+            &x0,
+            setup,
+            false,
+        )
+    };
+    assert_ne!(
+        run(&held),
+        run(&none),
+        "a 0.05 per-atom cap must change the steepest descent run"
+    );
+    for (method, oracle) in methods() {
+        let free = trajectory(&method, oracle, control(None), &x0, &none, false);
+        for cap in ALL_OFF {
+            let set = |s: &mut Solver| {
+                s.set_atom_maxmove(0.05);
+                s.set_maxmove(cap);
+            };
+            let got = trajectory(&method, oracle, control(None), &x0, &set, false);
+            assert_eq!(
+                got, free,
+                "{method:?} set_atom_maxmove(0.05), set_maxmove({cap})"
+            );
+        }
+    }
+    let mut stored = Solver::new(Method::lbfgs(), control(None), DIM);
+    stored.set_atom_maxmove(0.05);
+    stored.set_maxmove(-1.0);
+    assert!(matches!(
+        stored.lbfgs_step(),
+        LbfgsStep::Capped { max_atom, .. } if max_atom == rgmin::EON_MAX_MOVE
+    ));
 }
 
 #[test]

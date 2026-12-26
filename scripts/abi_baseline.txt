@@ -7,6 +7,8 @@
 # ABI minor 75 adds rgmin_sr1_hessian_update.
 # ABI minor 76 adds rgmin_lbfgs_bb2_inverse_scale and rgmin_lbfgs_exclude_nonpositive_block.
 # ABI minor 78 adds rgmin_solver_set_exp_mu_floor.
+# ABI minor 80 adds rgmin_solver_set_cell_block.
+# ABI minor 82 adds rgmin_solver_set_fire_config.
 rgmin_abi_compatible
 rgmin_abi_stamp
 rgmin_backward_error_floor
@@ -146,6 +148,7 @@ rgmin_solver_set_extra_updates
 rgmin_solver_set_factor_shape
 rgmin_solver_set_fire_abc
 rgmin_solver_set_fire_cap_two_step_overshoot
+rgmin_solver_set_fire_config
 rgmin_solver_set_fire_preset
 rgmin_solver_set_fire_variant
 rgmin_solver_set_fixed_h0

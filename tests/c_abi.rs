@@ -1337,12 +1337,12 @@ fn lowest_eigenpair_elpa_is_unavailable() {
 /// `rgmin_lowest_eigenpairs`. Minors 40 and 41 are the 0.6.0 release and
 /// the manifold API. ABI minor 80 adds `rgmin_solver_set_cell_block`.
 /// ABI minor 81 adds the per-iteration observer, `RGMIN_STOP_OBSERVER`,
-/// and layout revision 8.
+/// and layout revision 8. ABI minor 82 adds `rgmin_solver_set_fire_config`.
 #[test]
 fn abi_stamp_identifies_this_optimizer_layout() {
     let stamp = rgmin_abi_stamp();
     assert_eq!(stamp.abi_major, 1);
-    assert_eq!(stamp.abi_minor, 81);
+    assert_eq!(stamp.abi_minor, 82);
     assert_eq!(stamp.layout_revision, 8);
     assert_eq!(rgmin_stop_t::RGMIN_STOP_LINE_SEARCH_ROUNDING as i32, 9);
     assert_eq!(rgmin_stop_t::RGMIN_STOP_OBSERVER as i32, 10);
@@ -1981,6 +1981,99 @@ fn c_abi_stop_norm_and_report_gradient() {
             assert_ne!(x, start);
             assert_eq!(out.steps, 1);
             assert_eq!(out.grad_norm, g.iter().map(|v| v * v).sum::<f64>().sqrt());
+        }
+        unsafe { rgmin_solver_free(session) };
+    }
+}
+
+#[test]
+fn c_abi_fire_config() {
+    use rgmin::ffi::rgmin_solver_set_fire_config;
+    let ctrl = rgmin_control_t {
+        maxiter: 10,
+        gtol: 1e-12,
+        istep: 0.1,
+        memory: 4,
+        maxmove: 0.0,
+        noise_eps: 0.0,
+        noise_c: 0.0,
+        require_convergence: 0,
+        noise_eps_f: 0.0,
+        observer: None,
+        observer_user: std::ptr::null_mut(),
+    };
+    let null = std::ptr::null_mut();
+    assert_eq!(
+        unsafe { rgmin_solver_set_fire_config(null, 0.1, 1.0, 5, 1.1, 0.5, 0.1, 0.99) },
+        1
+    );
+
+    let lbfgs = unsafe { rgmin_solver_create(rgmin_method_t::RGMIN_LBFGS, &ctrl, 2) };
+    assert_eq!(
+        unsafe { rgmin_solver_set_fire_config(lbfgs, 0.1, 1.0, 5, 1.1, 0.5, 0.1, 0.99) },
+        1
+    );
+    unsafe { rgmin_solver_free(lbfgs) };
+
+    for method in [rgmin_method_t::RGMIN_FIRE, rgmin_method_t::RGMIN_FIRE2] {
+        let session = unsafe { rgmin_solver_create(method, &ctrl, 2) };
+        assert_eq!(
+            unsafe { rgmin_solver_set_fire_config(session, 0.1, 1.0, 5, 1.1, 0.5, 0.1, 0.99) },
+            0
+        );
+        let nan = f64::NAN;
+        let refused = [
+            (nan, 1.0, 1.1, 0.5, 0.1, 0.99, "dt and dt_max"),
+            (0.0, 1.0, 1.1, 0.5, 0.1, 0.99, "dt and dt_max"),
+            (0.1, -1.0, 1.1, 0.5, 0.1, 0.99, "dt and dt_max"),
+            (0.1, 1.0, 1.0, 0.5, 0.1, 0.99, "f_inc"),
+            (0.1, 1.0, 1.1, 1.0, 0.1, 0.99, "f_dec"),
+            (0.1, 1.0, 1.1, 0.0, 0.1, 0.99, "f_dec"),
+            (2.0, 1.0, 1.1, 0.5, 0.1, 0.99, "dt must not exceed dt_max"),
+            (0.1, 1.0, 1.1, 0.5, -0.1, 0.99, "alpha"),
+            (0.1, 1.0, 1.1, 0.5, 1.0, 0.99, "alpha"),
+            (0.1, 1.0, 1.1, 0.5, nan, 0.99, "alpha"),
+            (0.1, 1.0, 1.1, 0.5, 0.1, 1.0, "f_alpha"),
+            (0.1, 1.0, 1.1, 0.5, 0.1, 0.0, "f_alpha"),
+        ];
+        for (dt, dt_max, f_inc, f_dec, alpha, f_alpha, name) in refused {
+            let status = unsafe {
+                rgmin_solver_set_fire_config(session, dt, dt_max, 5, f_inc, f_dec, alpha, f_alpha)
+            };
+            assert_eq!(
+                status, 1,
+                "{name}: {dt} {dt_max} {f_inc} {f_dec} {alpha} {f_alpha}"
+            );
+            let message = last_error_text();
+            assert!(message.contains(name), "{name}: {message}");
+        }
+        assert_eq!(
+            unsafe { rgmin_solver_set_fire_config(session, 0.1, 1.0, 5, 1.1, 0.5, 0.0, 0.99) },
+            0,
+            "alpha 0"
+        );
+        assert_eq!(
+            unsafe {
+                rgmin_solver_set_fire_config(
+                    session,
+                    0.1,
+                    1.0,
+                    isize::MAX as usize,
+                    1.1,
+                    0.5,
+                    0.1,
+                    0.99,
+                )
+            },
+            0
+        );
+        for bad_n in [(-1_i64) as usize, isize::MAX as usize + 1] {
+            let status = unsafe {
+                rgmin_solver_set_fire_config(session, 0.1, 1.0, bad_n, 1.1, 0.5, 0.1, 0.99)
+            };
+            assert_eq!(status, 1, "n_min={bad_n}");
+            let message = last_error_text();
+            assert!(message.contains("n_min"), "n_min={bad_n}: {message}");
         }
         unsafe { rgmin_solver_free(session) };
     }
