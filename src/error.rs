@@ -463,6 +463,18 @@ pub enum Error {
     /// Bunch-Kaufman `LDL^T` factorization or inertia bound refused its input.
     #[error("LDL^T inertia: {0}")]
     LdlInertia(#[from] crate::newton::LdlError),
+    /// A mass metric or its tangent projector was refused.
+    #[error("mass metric: {what}")]
+    MassMetric {
+        /// What was refused.
+        what: &'static str,
+    },
+    /// A constrained dynamics step cannot safely continue.
+    #[error("dynamics: {what}")]
+    Dynamics {
+        /// What exhausted or invalidated the integration step.
+        what: &'static str,
+    },
 }
 
 /// Result alias for this crate.

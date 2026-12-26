@@ -69,6 +69,8 @@ pub mod conf;
 pub mod continuation;
 mod control;
 mod diis;
+/// Constrained BAOAB and RATTLE on an embedded manifold.
+pub mod dynamics;
 mod eon_cg;
 mod error;
 /// C ABI, gated behind the `capi` feature.
@@ -223,6 +225,9 @@ pub use continuation::{
 };
 pub use control::{Control, NoiseFloor, StopNorm};
 pub use dlaf_kind::DlaFutureParams;
+pub use dynamics::{
+    DynamicsError, DynamicsReport, LangevinConfig, NveConfig, PhasePoint, PlanarWall, baoab, rattle,
+};
 pub use eigenexa_kind::{EigenExaAlgo, EigenExaParams};
 pub use elpa_kind::{ElpaParams, ElpaSpectrum, ElpaStage, elpa_config, elpa_spectrum};
 pub use eon_cg::{EonCg, EonCgReport, minimize_eon_cg};
@@ -293,10 +298,11 @@ pub use lowest_mode::{
 #[cfg(feature = "descriptor")]
 pub use manifold::DescriptorManifold;
 pub use manifold::{
-    CenteredMatrix, ComplexCircle, Constant, EuclideanComplex, Grassmann, Hyperbolic, Manifold,
-    ManifoldFactor, ManifoldKind, Multinomial, MultinomialDoublyStochastic, MultinomialSymmetric,
-    Oblique, PoincareBall, Positive, RiemannianManifold, SkewSymmetric, Spd, SpdMetric,
-    SphereComplex, StiefelNp, StiefelRetraction, Symmetric, Unitary,
+    AffineHyperplane, CenteredMatrix, ComplexCircle, Constant, ConstraintReaction,
+    EuclideanComplex, Grassmann, Hyperbolic, Manifold, ManifoldFactor, ManifoldKind, MassMetric,
+    Multinomial, MultinomialDoublyStochastic, MultinomialSymmetric, Oblique, PoincareBall,
+    Positive, RiemannianManifold, SkewSymmetric, Spd, SpdMetric, SphereComplex, StiefelNp,
+    StiefelRetraction, Symmetric, Unitary, constraint_reaction, tangent_dimension,
 };
 pub use method::Method;
 pub use minimize::{

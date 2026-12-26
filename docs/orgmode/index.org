@@ -106,6 +106,7 @@ crate's ~Solver~; they do not grow a second optimizer.
    howto/fire
    howto/strong-scaling
    howto/constraints
+   howto/constrained-dynamics
    howto/level-set
    howto/noise
    howto/stopping
@@ -147,6 +148,7 @@ crate's ~Solver~; they do not grow a second optimizer.
    explanation/simd
    explanation/precon
    explanation/product-manifold
+   explanation/constrained-dynamics
    explanation/laplace-quad
    explanation/branches
 
@@ -157,6 +159,7 @@ crate's ~Solver~; they do not grow a second optimizer.
    reference/architecture
    reference/api
    reference/constraints
+   reference/constrained-dynamics
    reference/python
    reference/lammps-min-style
    reference/gromacs-steep
