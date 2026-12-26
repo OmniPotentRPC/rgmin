@@ -1,6 +1,6 @@
 # rgmin
 
-> Rust local minimization (L-BFGS, BFGS, nonlinear conjugate gradients, Newton, FIRE) that takes one step per call while the host owns the loop, with a C ABI and Python bindings.
+> Rust local minimization (L-BFGS, BFGS, nonlinear conjugate gradients, Newton, FIRE) that takes one step per call while the host owns the loop, with a C ABI and Fortran and Python bindings.
 
 - Documentation: https://rgmin.rgoswami.me/
 - Repository: https://github.com/OmniPotentRPC/rgmin
@@ -12,6 +12,7 @@
 - [Minimize a quadratic in Python](https://rgmin.rgoswami.me/tutorials/python.html)
 - [Check the stopping condition](https://rgmin.rgoswami.me/howto/stopping.html)
 - [C interface](https://rgmin.rgoswami.me/howto/c-abi.html)
+- [Fortran bindings](https://rgmin.rgoswami.me/howto/fortran.html)
 - [Python options and reports](https://rgmin.rgoswami.me/reference/python.html)
 
 ## Docs (org sources)

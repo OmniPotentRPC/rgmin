@@ -95,6 +95,15 @@ The `periodic-product` feature builds GMP, MPFR and MPC from source through `rug
 Install `m4`, `make`, `diffutils` and a C compiler.
 Build with `--features periodic-product`. The `capi` feature excludes this module, including under `--all-features`.
 
+## Fortran
+
+The Fortran 2008 modules `rgmin` and `rgmin_ffi` bind the C ABI.
+`rgmin_capnp` binds `rgmin_control_from_capnp`.
+Cargo builds the C ABI library with `--features capi`.
+Meson then builds the Fortran modules with `-Dfortran=enabled -Drgmin_features=capi`.
+The [Fortran guide](docs/orgmode/howto/fortran.org)
+covers the build, the handles and the callbacks.
+
 ## Python and ASE
 
 Install the nanobind package from PyPI. Choose the second command for the ASE optimizer.
