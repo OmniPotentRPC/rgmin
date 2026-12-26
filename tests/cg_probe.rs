@@ -620,8 +620,9 @@ fn positive_curvature_is_still_clipped_by_the_atom_cap() {
 
 fn well_with(atom: f64, maxmove: f64, istep: f64) -> Array1<f64> {
     let mut solver = Solver::new(Method::polak_ribiere(), control().with_istep(istep), 3);
-    solver.set_atom_maxmove(atom);
+    // A negative Euclidean cap clears a per-atom cap requested before it.
     solver.set_maxmove(maxmove);
+    solver.set_atom_maxmove(atom);
     assert!(solver.set_cg_probe(0.01));
     let mut x = array![0.1, 0.0, 0.0];
     solver.step(&Oracle::unbounded(3, well), &mut x).unwrap();
