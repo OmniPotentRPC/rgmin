@@ -1,0 +1,3 @@
+`rgmin.ase` follows the ASE 3.29 optimizer contract for evaluation-log restart and the `FIRE` and `FIRE2` constructor keywords. `LBFGS` keeps rgmin's capped eOn step by default and offers ASE length control with `eon_cap=False`. `Newton`, `RFO`, and `Dogleg` require an explicit Hessian instead of synthesizing one with finite differences.
+ABI minor 82 adds `rgmin_solver_set_fire_config`. The Python `Solver` binds it with `set_fixed_h0`, `push_pair`, `forget`, and the step-cap and FIRE setters, and each claims the session as `step` does.
+`tests/python/test_ase_upstream.py` runs ASE's optimizer tests over every `rgmin.ase` class.

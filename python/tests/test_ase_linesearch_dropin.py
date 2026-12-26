@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import inspect
 import io
+import json
 import re
 import shutil
 from pathlib import Path
@@ -224,10 +225,13 @@ def test_lbfgs_line_search_forces_the_flag() -> None:
     assert opt.alpha == 70.0
 
 
-def test_other_ase_classes_still_refuse_restart(tmp_path: Path) -> None:
-    atoms = Atoms("Cu", positions=[[0.0, 0.0, 0.0]])
-    with pytest.raises(NotImplementedError):
-        LBFGS(atoms, restart=str(tmp_path / "refused.json"), logfile=None)
+@pytest.mark.skipif(not _have_solver(), reason="nanobind Solver is not in this build")
+def test_other_ase_classes_write_the_replay_log(tmp_path: Path) -> None:
+    restart = tmp_path / "replay.json"
+    atoms = _cu_cluster()
+    atoms.calc = EMT()
+    LBFGS(atoms, restart=str(restart), logfile=None).run(fmax=0.05, steps=2)
+    assert json.loads(restart.read_text(encoding="utf-8"))["format"] == "rgmin-replay-1"
 
 
 @pytest.mark.skipif(not _have_solver(), reason="nanobind Solver is not in this build")
