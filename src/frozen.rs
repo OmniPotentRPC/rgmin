@@ -1,13 +1,16 @@
 //! One rule for a frozen coordinate.
 //!
-//! A nonzero mask byte is not a degree of freedom. The Euclidean force on
-//! that coordinate is cleared before a manifold map, a preconditioner or a
-//! Hessian step, so a force or a negative curvature there cannot move it.
-//! The bits the step started from are copied back afterwards: a retraction
-//! and rounding both write the coordinate, and the stop must still see the
-//! caller's value.
+//! A nonzero mask byte is not a degree of freedom. [`Hold`] keeps the values
+//! of these coordinates through a step. Whatever point a method tries, the
+//! objective is asked about it with the kept values and its force there is
+//! zero, so a value and a gradient belong to a point the step can end at.
+//! [`FrozenMask`] clears the same coordinates in what a method forms itself,
+//! before a manifold map, a preconditioner or a Hessian step, so a negative
+//! curvature there moves nothing either. The kept bits are copied back at the
+//! end: a retraction and rounding both write the coordinate, and the stop must
+//! still see the caller's value.
 
-use ndarray::{Array1, Array2};
+use ndarray::{Array1, Array2, ArrayView1, CowArray, Ix1};
 
 /// Nonzero bytes of a session mask. An empty mask, a mask of another
 /// length, and a mask of only zero bytes are no mask.
@@ -57,28 +60,6 @@ impl<'a> FrozenMask<'a> {
         }
     }
 
-    /// Copy the frozen slots of `origin` onto `v`.
-    ///
-    /// A shorter vector is left alone: a brief report stores no coordinates.
-    pub(crate) fn restore(&self, origin: &Array1<f64>, v: &mut Array1<f64>) {
-        if v.len() != origin.len() || origin.len() != self.bytes.len() {
-            return;
-        }
-        for k in 0..v.len() {
-            if self.bytes[k] != 0 {
-                v[k] = origin[k];
-            }
-        }
-    }
-
-    /// Whether `v` has the values of `origin` in every frozen slot.
-    pub(crate) fn agrees(&self, origin: &Array1<f64>, v: &Array1<f64>) -> bool {
-        self.bytes
-            .iter()
-            .zip(origin.iter().zip(v))
-            .all(|(byte, (a, b))| *byte == 0 || a == b)
-    }
-
     /// Drop frozen rows and columns and set those diagonal entries to one.
     ///
     /// The free block is unchanged. A negative eigenvalue on a frozen
@@ -98,6 +79,83 @@ impl<'a> FrozenMask<'a> {
                 hess[(j, k)] = 0.0;
             }
             hess[(k, k)] = 1.0;
+        }
+    }
+}
+
+/// The frozen coordinates of a step with the values they keep.
+#[derive(Clone, Debug)]
+pub(crate) struct Hold {
+    /// Length of the vectors the mask belongs to.
+    len: usize,
+    kept: Vec<(usize, f64)>,
+}
+
+impl Hold {
+    /// `None` when `mask` freezes no coordinate of `start`.
+    pub(crate) fn new(mask: Option<&[u8]>, start: &Array1<f64>) -> Option<Self> {
+        let mask = FrozenMask::new(mask, start.len())?;
+        Some(Self {
+            len: start.len(),
+            kept: mask.slots().map(|k| (k, start[k])).collect(),
+        })
+    }
+
+    /// `x` with the kept values, copied only when it has other bits there.
+    pub(crate) fn point<'x>(&self, x: ArrayView1<'x, f64>) -> CowArray<'x, f64, Ix1> {
+        let mut x = CowArray::from(x);
+        if x.len() == self.len {
+            for &(k, value) in &self.kept {
+                if x[k].to_bits() != value.to_bits() {
+                    x[k] = value;
+                }
+            }
+        }
+        x
+    }
+
+    /// Write the kept values into `x`. A vector of another length is left
+    /// alone: a brief report stores no coordinates.
+    pub(crate) fn restore(&self, x: &mut Array1<f64>) {
+        if x.len() == self.len {
+            for &(k, value) in &self.kept {
+                x[k] = value;
+            }
+        }
+    }
+
+    /// Whether `x` has the kept values.
+    pub(crate) fn agrees(&self, x: &Array1<f64>) -> bool {
+        x.len() == self.len && self.kept.iter().all(|&(k, value)| x[k] == value)
+    }
+
+    /// Zero the frozen coordinates of a force.
+    pub(crate) fn clear(&self, force: &mut Array1<f64>) {
+        if force.len() == self.len {
+            for &(k, _) in &self.kept {
+                force[k] = 0.0;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ndarray::array;
+
+    #[test]
+    fn a_point_is_copied_only_when_a_kept_value_has_other_bits() {
+        let start = array![1.0, -0.0, 3.0];
+        let hold = Hold::new(Some(&[0, 1, 1]), &start).unwrap();
+        let kept = array![5.0, -0.0, 3.0];
+        assert!(hold.point(kept.view()).is_view());
+        let bits = |x: ArrayView1<f64>| x.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+        for tried in [array![5.0, 0.0, 3.0], array![5.0, -0.0, 4.0]] {
+            assert_eq!(bits(hold.point(tried.view()).view()), bits(kept.view()));
+        }
+        for none in [&[0_u8, 0, 0][..], &[1, 1], &[]] {
+            assert!(Hold::new(Some(none), &start).is_none());
         }
     }
 }

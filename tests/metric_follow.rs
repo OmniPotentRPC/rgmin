@@ -218,7 +218,9 @@ fn a_wrapped_atom_changes_neither_the_walk_nor_the_scale() {
     let walk = |wrap: bool| {
         let objective = Oracle::unbounded(COORDINATES, water(1.0));
         let mut solver = lbfgs(1.0);
-        let params = LindhParams::default().with_lengths([CELL; 3]);
+        let params = LindhParams::default()
+            .with_lengths([CELL; 3])
+            .with_rtol(1e-12);
         install_lindh(&mut solver, &start, &params);
         let mut x = start.clone();
         let mut scales = Vec::new();

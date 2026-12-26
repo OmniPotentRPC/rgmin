@@ -13,7 +13,7 @@ use crate::error::{Error, Result};
 use crate::fire::{
     FireKind, FirePreparation, fire_after_v1, fire_displacement_into, fire_prepare_v2,
 };
-use crate::frozen::FrozenMask;
+use crate::frozen::Hold;
 use crate::lbfgs::{EON_FINITE_DIFFERENCE, EON_INVERSE_CURVATURE, EonSeed};
 use crate::report::{Report, Status};
 
@@ -129,13 +129,15 @@ impl Solver {
         F: FnMut(ArrayView1<f64>, &mut Array1<f64>) -> f64,
     {
         let _cells = crate::cell::enter(self.cell_layout());
-        let frozen = self.frozen.clone();
+        let start = x.clone();
+        let hold = Hold::new(self.frozen.as_deref(), &start);
         let mut fill = |x: ArrayView1<f64>, g: &mut Array1<f64>| {
             let _out = crate::cell::enter(None);
-            let value = fill(x, g);
-            if let Some(mask) = FrozenMask::new(frozen.as_deref(), g.len()) {
-                mask.clear(g);
-            }
+            let Some(hold) = &hold else {
+                return fill(x, g);
+            };
+            let value = fill(hold.point(x).view(), g);
+            hold.clear(g);
             value
         };
         let fire = self.fire_is_flat();
@@ -159,6 +161,7 @@ impl Solver {
         self.evals = base + calls.get();
         let mut report = result?;
         report.evals = self.evals;
+        self.pin_frozen(&start, x, &mut report);
         self.control.maybe_not_converged(report)
     }
 
