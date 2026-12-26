@@ -21,8 +21,10 @@
 //! Pair assembly is a cell list. Occupied bins are visited in
 //! lexicographic order and the pairs are sorted by atom index. A
 //! matrix-vector product writes each row from that row's own compensated
-//! sum. Every dot product in the solve reduces fixed chunks of 1024 along
-//! one deterministic chunk-aligned binary tree with zero heap allocations.
+//! sum. Every dot product in the solve takes one compensated inner
+//! product per fixed chunk of 1024 and adds the chunk values with
+//! `two_sum` along one deterministic chunk-aligned binary tree, with zero
+//! heap allocations.
 //!
 //! Packwood, Kermode, Mones, Bernstein, Woolley, Gould, Ortner, and
 //! Csányi, *A universal preconditioner for simulating condensed phase
@@ -138,6 +140,7 @@ pub enum PreconSpec<'a> {
     },
 }
 
+use crate::vecops::Dot2;
 use std::mem::size_of_val;
 use std::sync::{Arc, Mutex};
 
@@ -1354,7 +1357,7 @@ where
     }
     let num = num.value();
     let pv = p1.apply(v.view());
-    let den = v.dot(&pv);
+    let den = v.dot2(&pv);
     // Reject cancellation at machine precision relative to the dot-product terms.
     let den_scale = v.iter().zip(&pv).map(|(a, b)| (a * b).abs()).sum::<f64>();
     if !(den.is_finite()
@@ -1421,7 +1424,7 @@ where
     }
     let num = num.value();
     let pv = metric.apply(v.view());
-    let den = v.dot(&pv);
+    let den = v.dot2(&pv);
     // Reject cancellation at machine precision relative to the dot-product terms.
     let den_scale = v.iter().zip(&pv).map(|(a, b)| (a * b).abs()).sum::<f64>();
     if !(den.is_finite()
@@ -2408,47 +2411,31 @@ impl SparseOp {
 }
 
 #[inline]
-fn dot_leaf(a: &[f64], b: &[f64]) -> f64 {
-    let n = a.len().min(b.len());
-    let blocks = n / 8;
-    let mut s0 = 0.0;
-    let mut s1 = 0.0;
-    let mut s2 = 0.0;
-    let mut s3 = 0.0;
-    let mut s4 = 0.0;
-    let mut s5 = 0.0;
-    let mut s6 = 0.0;
-    let mut s7 = 0.0;
-    for k in 0..blocks {
-        let base = 8 * k;
-        s0 += a[base] * b[base];
-        s1 += a[base + 1] * b[base + 1];
-        s2 += a[base + 2] * b[base + 2];
-        s3 += a[base + 3] * b[base + 3];
-        s4 += a[base + 4] * b[base + 4];
-        s5 += a[base + 5] * b[base + 5];
-        s6 += a[base + 6] * b[base + 6];
-        s7 += a[base + 7] * b[base + 7];
-    }
-    let mut acc = ((s0 + s4) + (s1 + s5)) + ((s2 + s6) + (s3 + s7));
-    for i in (8 * blocks)..n {
-        acc += a[i] * b[i];
-    }
-    acc
+fn dot_leaf(a: &[f64], b: &[f64]) -> (f64, f64) {
+    (crate::vecops::dot_slice(a, b), 0.0)
 }
 
-fn dot_tree_serial(a: &[f64], b: &[f64]) -> f64 {
+#[inline]
+fn dot_join(left: (f64, f64), right: (f64, f64)) -> (f64, f64) {
+    let (hi, err) = rgsafemath_core::two_sum(left.0, right.0);
+    (hi, err + (left.1 + right.1))
+}
+
+fn dot_tree_serial(a: &[f64], b: &[f64]) -> (f64, f64) {
     let len = a.len();
     if len <= DOT_CHUNK {
         return dot_leaf(a, b);
     }
     let nchunks = len.div_ceil(DOT_CHUNK);
     let mid = (nchunks / 2) * DOT_CHUNK;
-    dot_tree_serial(&a[..mid], &b[..mid]) + dot_tree_serial(&a[mid..], &b[mid..])
+    dot_join(
+        dot_tree_serial(&a[..mid], &b[..mid]),
+        dot_tree_serial(&a[mid..], &b[mid..]),
+    )
 }
 
 #[cfg(feature = "par")]
-fn dot_tree_rayon(a: &[f64], b: &[f64]) -> f64 {
+fn dot_tree_rayon(a: &[f64], b: &[f64]) -> (f64, f64) {
     let len = a.len();
     if len <= DOT_CHUNK {
         return dot_leaf(a, b);
@@ -2462,11 +2449,11 @@ fn dot_tree_rayon(a: &[f64], b: &[f64]) -> f64 {
         || dot_tree_rayon(&a[..mid], &b[..mid]),
         || dot_tree_rayon(&a[mid..], &b[mid..]),
     );
-    left + right
+    dot_join(left, right)
 }
 
 #[cfg(not(feature = "par"))]
-fn dot_tree_scoped(a: &[f64], b: &[f64], budget: usize) -> f64 {
+fn dot_tree_scoped(a: &[f64], b: &[f64], budget: usize) -> (f64, f64) {
     let len = a.len();
     if len <= DOT_CHUNK {
         return dot_leaf(a, b);
@@ -2485,16 +2472,16 @@ fn dot_tree_scoped(a: &[f64], b: &[f64], budget: usize) -> f64 {
             Ok(v) => v,
             Err(payload) => std::panic::resume_unwind(payload),
         };
-        left + right
+        dot_join(left, right)
     })
 }
 
 /// Allocation-free deterministic dot product used by preconditioner PCG.
 ///
-/// Leaves of length `1024` are reduced with an eight-lane accumulator tree
-/// and combined along a fixed chunk-aligned binary split, so serial and
-/// multi-threaded `par` builds produce identical bits with zero heap
-/// allocations. Mismatched or empty slices return `0.0`.
+/// Each leaf of length `1024` is one compensated inner product. The
+/// leaves are added with `two_sum` along a fixed chunk-aligned binary
+/// split, so serial and multi-threaded `par` builds produce identical bits
+/// with zero heap allocations. Mismatched or empty slices return `0.0`.
 #[must_use]
 pub fn dot(a: &[f64], b: &[f64]) -> f64 {
     let exec = Exec::default();
@@ -2508,17 +2495,19 @@ fn dot_exec(exec: &Exec, a: &[f64], b: &[f64], gate: usize) -> f64 {
     let nchunks = a.len().div_ceil(DOT_CHUNK);
     let atoms = a.len() / 3;
     let workers = exec.workers(atoms, gate);
-    if workers <= 1 || nchunks < 2 {
-        return dot_tree_serial(a, b);
-    }
-    #[cfg(feature = "par")]
-    {
-        exec.install(|| dot_tree_rayon(a, b))
-    }
-    #[cfg(not(feature = "par"))]
-    {
-        dot_tree_scoped(a, b, workers)
-    }
+    let (hi, lo) = if workers <= 1 || nchunks < 2 {
+        dot_tree_serial(a, b)
+    } else {
+        #[cfg(feature = "par")]
+        {
+            exec.install(|| dot_tree_rayon(a, b))
+        }
+        #[cfg(not(feature = "par"))]
+        {
+            dot_tree_scoped(a, b, workers)
+        }
+    };
+    hi + lo
 }
 
 fn nrm2_exec(exec: &Exec, a: &[f64], gate: usize) -> f64 {
@@ -3042,7 +3031,7 @@ mod tests {
             "iters {iters} should take more than one step and at most n"
         );
         assert_eq!(
-            hash, 0x5a0817662fadb4e5,
+            hash, 0x9063658891db9030,
             "committed hash drifted: iters {iters} hash {hash:#x}"
         );
     }

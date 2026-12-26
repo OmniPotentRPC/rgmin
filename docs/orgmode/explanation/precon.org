@@ -112,9 +112,10 @@ projects the previous solution onto the one-dimensional ~P~-orthogonal
 Rayleigh subspace when that reduces the residual (~warm_start = true~),
 and stops when ~||r||_2 <= rtol ||b||_2~ relative to the force norm
 (~DEFAULT_PRECON_RTOL = 1e-8~; Packwood et al. 2016; Makri, Ortner, and
-Kermode 2019). Every PCG dot product (~precon::dot~) reduces fixed
-1,024-element eight-lane leaves along a chunk-aligned binary split with
-zero heap allocations.
+Kermode 2019). Every PCG dot product (~precon::dot~) takes one
+compensated inner product per fixed 1,024-element leaf and adds the
+leaves with ~two_sum~ along a chunk-aligned binary split, with zero heap
+allocations.
 
 Serial execution (~threads = 1~) is the default outside an installed
 multi-thread Rayon pool. Setting ~with_threads(t)~ on ~ExpParams~,
