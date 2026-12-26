@@ -96,6 +96,35 @@ fn moved_frozen(mask: &[u8], start: &Array1<f64>, now: &Array1<f64>) -> String {
     out
 }
 
+/// Notes the first evaluation at a point with a moved frozen coordinate.
+struct Watch<'a> {
+    mask: &'a [u8],
+    start: &'a Array1<f64>,
+    moved: Mutex<String>,
+}
+
+impl<'a> Watch<'a> {
+    fn new(mask: &'a [u8], start: &'a Array1<f64>) -> Self {
+        Self {
+            mask,
+            start,
+            moved: Mutex::default(),
+        }
+    }
+
+    fn see(&self, x: ArrayView1<f64>) {
+        let mut moved = self.moved.lock().unwrap();
+        if moved.is_empty() {
+            *moved = moved_frozen(self.mask, self.start, &x.to_owned());
+        }
+    }
+
+    /// What was noted since the last call.
+    fn take(&self) -> Option<String> {
+        Some(std::mem::take(&mut *self.moved.lock().unwrap())).filter(|moved| !moved.is_empty())
+    }
+}
+
 /// One session step. Newton, RFO and dogleg read the dense Hessian.
 fn one_step<F, H>(
     solver: &mut Solver,
@@ -456,7 +485,7 @@ fn eigenmode_following_leaves_negative_curvature_on_a_frozen_coordinate() {
 
 /// A weighted product steps in rescaled coordinates `sqrt(w) x`. The way
 /// there and back rounds, and the frozen coordinate still has the bits of
-/// the start.
+/// the start, at every evaluation and in the report.
 #[test]
 fn a_frozen_coordinate_of_a_weighted_product_keeps_its_bits() {
     let mask = [1_u8, 0, 0, 0, 0, 0];
@@ -466,8 +495,18 @@ fn a_frozen_coordinate_of_a_weighted_product_keeps_its_bits() {
         .find(|x| x * root / root != *x)
         .expect("a start that the rescaling rounds");
     let start = array![held, 0.0, 0.0, 1.0, 0.0, 0.0];
-    let objective =
-        HessianOracle::unbounded(6, |x| pair_energy(x, true), |x| pair_hessian(x, true));
+    let watch = Watch::new(&mask, &start);
+    let objective = HessianOracle::unbounded(
+        6,
+        |x: ArrayView1<f64>| {
+            watch.see(x);
+            pair_energy(x, true)
+        },
+        |x: ArrayView1<f64>| {
+            watch.see(x);
+            pair_hessian(x, true)
+        },
+    );
     let mut failures = Vec::new();
     for (name, method) in methods() {
         let outcome = drive(
@@ -488,6 +527,9 @@ fn a_frozen_coordinate_of_a_weighted_product_keeps_its_bits() {
             &mask,
             &objective,
         );
+        if let Some(moved) = watch.take() {
+            failures.push(format!("{name}: evaluated with {moved}"));
+        }
         let report = match &outcome.report {
             Ok(report) => report,
             Err(err) => {
@@ -561,20 +603,19 @@ fn no_evaluation_of_a_session_method_moves_a_frozen_coordinate() {
     let start: Array1<f64> = array![0.0, 0.1, -0.1, 1.3, 0.0, 0.2, 0.2, 1.4, 0.1, 0.4, 0.5, 1.2];
     // One atom and a single coordinate of another one.
     let mask = [0_u8, 0, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0];
+    let watch = Watch::new(&mask, &start);
     let mut failures = Vec::new();
     for (name, method) in methods() {
+        let clock = std::time::Instant::now();
         for (rigid, dense) in [(true, true), (true, false), (false, true), (false, false)] {
             let label = format!("{name} rigid={rigid} dense={dense}");
             let mut walk = |pull: f64| {
-                let moved = Mutex::new(None);
                 let objective = HessianOracle::unbounded(
                     12,
                     |x: ArrayView1<f64>| {
+                        watch.see(x);
                         let (mut value, mut grad) = springs(x);
                         for k in (0..12).filter(|&k| mask[k] != 0) {
-                            if x[k].to_bits() != start[k].to_bits() {
-                                moved.lock().unwrap().get_or_insert((k, x[k] - start[k]));
-                            }
                             value += pull * (x[k] - start[k]);
                             grad[k] += pull;
                         }
@@ -608,8 +649,8 @@ fn no_evaluation_of_a_session_method_moves_a_frozen_coordinate() {
                         }
                     }
                 }
-                if let Some((k, by)) = moved.into_inner().unwrap() {
-                    failures.push(format!("{label} pull={pull}: moved {k} by {by}"));
+                if let Some(moved) = watch.take() {
+                    failures.push(format!("{label} pull={pull}: evaluated with {moved}"));
                 }
                 walk
             };
@@ -619,6 +660,7 @@ fn no_evaluation_of_a_session_method_moves_a_frozen_coordinate() {
                 failures.push(format!("{label}: the force changes step {k}"));
             }
         }
+        println!("CLOCK {name} {:.2}", clock.elapsed().as_secs_f64());
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

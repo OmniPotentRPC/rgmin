@@ -20,7 +20,7 @@ use ndarray::{Array1, Array2, ArrayView1};
 
 use super::Solver;
 use crate::error::{Error, Result};
-use crate::frozen::FrozenMask;
+use crate::frozen::Hold;
 use crate::hvp::HessianVector;
 use crate::manifold::{ManifoldKind, ProductManifold};
 use crate::newton::HessianObjective;
@@ -29,19 +29,20 @@ use crate::report::Report;
 /// `obj` read in the chart `z = d * x`.
 pub(super) struct Charted<'a, O: ?Sized> {
     obj: &'a O,
+    natural: &'a Natural<'a>,
     d: &'a Array1<f64>,
     bounds: Bounds<f64>,
 }
 
 impl<'a, O: Objective<f64> + ?Sized> Charted<'a, O> {
-    fn new(obj: &'a O, d: &'a Array1<f64>) -> Self {
-        let b = obj.bounds();
-        let bounds = Bounds::new(&b.low * d, &b.high * d, b.slack);
-        Self { obj, d, bounds }
-    }
-
-    fn natural(&self, z: ArrayView1<f64>) -> Array1<f64> {
-        &z / self.d
+    fn new(obj: &'a O, natural: &'a Natural<'a>) -> Self {
+        let (b, d) = (obj.bounds(), natural.d);
+        Self {
+            obj,
+            natural,
+            d,
+            bounds: Bounds::new(&b.low * d, &b.high * d, b.slack),
+        }
     }
 }
 
@@ -55,7 +56,7 @@ impl<O: Objective<f64> + ?Sized> Objective<f64> for Charted<'_, O> {
     }
 
     fn eval(&self, z: ArrayView1<f64>) -> f64 {
-        self.obj.eval(self.natural(z).view())
+        self.obj.eval(self.natural.point(z).view())
     }
 }
 
@@ -65,20 +66,20 @@ impl<O: DifferentiableObjective<f64> + ?Sized> Gradient<f64> for Charted<'_, O> 
     }
 
     fn grad(&self, z: ArrayView1<f64>) -> Array1<f64> {
-        Gradient::grad(self.obj, self.natural(z).view()) / self.d
+        Gradient::grad(self.obj, self.natural.point(z).view()) / self.d
     }
 }
 
 impl<O: DifferentiableObjective<f64> + ?Sized> DifferentiableObjective<f64> for Charted<'_, O> {
     fn value_and_gradient(&self, z: ArrayView1<f64>) -> (f64, Array1<f64>) {
-        let (value, grad) = self.obj.value_and_gradient(self.natural(z).view());
+        let (value, grad) = self.obj.value_and_gradient(self.natural.point(z).view());
         (value, grad / self.d)
     }
 }
 
 impl<O: HessianObjective + ?Sized> HessianObjective for Charted<'_, O> {
     fn hessian(&self, z: ArrayView1<f64>) -> Array2<f64> {
-        let mut h = self.obj.hessian(self.natural(z).view());
+        let mut h = self.obj.hessian(self.natural.point(z).view());
         for ((i, j), e) in h.indexed_iter_mut() {
             *e /= self.d[i] * self.d[j];
         }
@@ -90,7 +91,7 @@ impl<O: HessianVector + ?Sized> HessianVector for Charted<'_, O> {
     fn hessian_vector(&self, z: ArrayView1<f64>, v: ArrayView1<f64>) -> Array1<f64> {
         let hv = self
             .obj
-            .hessian_vector(self.natural(z).view(), (&v / self.d).view());
+            .hessian_vector(self.natural.point(z).view(), (&v / self.d).view());
         hv / self.d
     }
 }
@@ -98,17 +99,17 @@ impl<O: HessianVector + ?Sized> HessianVector for Charted<'_, O> {
 /// The way back from the chart for one step.
 struct Natural<'a> {
     d: &'a Array1<f64>,
-    /// The frozen coordinates and the point the caller handed in. The
+    /// The frozen coordinates of the point the caller handed in. The
     /// product and the quotient with `d` round, and a frozen coordinate
     /// keeps the caller's bits.
-    held: Option<(FrozenMask<'a>, &'a Array1<f64>)>,
+    hold: Option<Hold>,
 }
 
 impl Natural<'_> {
-    fn point(&self, z: &Array1<f64>) -> Array1<f64> {
-        let mut x = z / self.d;
-        if let Some((mask, start)) = &self.held {
-            mask.restore(start, &mut x);
+    fn point(&self, z: ArrayView1<f64>) -> Array1<f64> {
+        let mut x = &z / self.d;
+        if let Some(hold) = &self.hold {
+            hold.restore(&mut x);
         }
         x
     }
@@ -118,7 +119,7 @@ impl Natural<'_> {
     /// product-metric length.
     fn report(&self, mut report: Report) -> Report {
         if report.coords.len() == self.d.len() {
-            report.coords = self.point(&report.coords);
+            report.coords = self.point(report.coords.view());
         }
         if let Some(g) = report.grad.as_mut().filter(|g| g.len() == self.d.len()) {
             *g /= self.d;
@@ -163,18 +164,17 @@ impl Solver {
         }
         self.check_manifold(x.len())?;
         self.refuse_in_chart()?;
-        let charted = Charted::new(obj, d);
+        let natural = Natural {
+            d,
+            hold: Hold::new(self.frozen.as_deref(), x),
+        };
+        let charted = Charted::new(obj, &natural);
         let mut z = match &self.chart_seen {
             Some((seen, z)) if seen == x => z.clone(),
             _ => &*x * &**d,
         };
-        let start = x.clone();
         let out = step(self, &charted, &mut z);
-        let natural = Natural {
-            d,
-            held: self.frozen_mask(start.len()).map(|mask| (mask, &start)),
-        };
-        *x = natural.point(&z);
+        *x = natural.point(z.view());
         let out = match out {
             Ok(report) => Ok(natural.report(report)),
             Err(Error::StopUnmet { reason, report }) => Err(Error::StopUnmet {

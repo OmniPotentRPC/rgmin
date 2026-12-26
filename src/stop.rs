@@ -2,18 +2,20 @@
 //! accepted steps ([`Control::etol`]) and the evaluation budget
 //! ([`Control::max_evals`]).
 //!
-//! [`Counted`] sits between a driver and the caller's objective and counts
-//! every call the objective receives. [`StopRules`] holds the energy of the
-//! last accepted point and judges a finished iteration.
+//! [`Counted`] sits between a driver and the caller's objective, counts
+//! every call the objective receives and keeps the frozen coordinates of a
+//! session in it. [`StopRules`] holds the energy of the last accepted point
+//! and judges a finished iteration.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use eindir_core::{Bounds, DifferentiableObjective, FPair, Gradient, Objective};
-use ndarray::{Array1, ArrayView1};
+use ndarray::{Array1, ArrayView1, CowArray, Ix1};
 
 use crate::control::Control;
 use crate::error::{Error, Result};
+use crate::frozen::Hold;
 use crate::hvp::HessianVector;
 use crate::newton::HessianObjective;
 use crate::report::{Report, Status};
@@ -26,6 +28,7 @@ use crate::report::{Report, Status};
 /// because an objective is `Sync`.
 pub(crate) struct Counted<'a, O: ?Sized> {
     inner: &'a O,
+    hold: Option<Hold>,
     evals: AtomicUsize,
     start: Option<Array1<f64>>,
     start_value: OnceLock<f64>,
@@ -35,6 +38,7 @@ impl<'a, O: ?Sized> Counted<'a, O> {
     pub(crate) fn new(inner: &'a O) -> Self {
         Self {
             inner,
+            hold: None,
             evals: AtomicUsize::new(0),
             start: None,
             start_value: OnceLock::new(),
@@ -50,8 +54,30 @@ impl<'a, O: ?Sized> Counted<'a, O> {
         }
     }
 
+    /// Keep the frozen coordinates of `hold` at every point the objective is
+    /// asked about, and return no force on them.
+    pub(crate) fn holding(self, hold: Option<Hold>) -> Self {
+        Self { hold, ..self }
+    }
+
     pub(crate) fn inner(&self) -> &'a O {
         self.inner
+    }
+
+    /// The point the objective is asked about when a method tries `x`.
+    pub(crate) fn asked<'x>(&self, x: ArrayView1<'x, f64>) -> CowArray<'x, f64, Ix1> {
+        match &self.hold {
+            Some(hold) => hold.point(x),
+            None => x.into(),
+        }
+    }
+
+    /// `force` without its frozen coordinates.
+    pub(crate) fn free(&self, mut force: Array1<f64>) -> Array1<f64> {
+        if let Some(hold) = &self.hold {
+            hold.clear(&mut force);
+        }
+        force
     }
 
     pub(crate) fn count(&self) -> usize {
@@ -92,8 +118,9 @@ impl<O: Objective<f64> + ?Sized> Objective<f64> for Counted<'_, O> {
     }
 
     fn eval(&self, x: ArrayView1<f64>) -> f64 {
-        let value = self.inner.eval(x);
-        self.note(x, Some(value));
+        let x = self.asked(x);
+        let value = self.inner.eval(x.view());
+        self.note(x.view(), Some(value));
         value
     }
 
@@ -108,29 +135,31 @@ impl<O: DifferentiableObjective<f64> + ?Sized> Gradient<f64> for Counted<'_, O> 
     }
 
     fn grad(&self, x: ArrayView1<f64>) -> Array1<f64> {
-        let grad = self.inner.grad(x);
-        self.note(x, None);
-        grad
+        let x = self.asked(x);
+        let grad = self.inner.grad(x.view());
+        self.note(x.view(), None);
+        self.free(grad)
     }
 }
 
 impl<O: DifferentiableObjective<f64> + ?Sized> DifferentiableObjective<f64> for Counted<'_, O> {
     fn value_and_gradient(&self, x: ArrayView1<f64>) -> (f64, Array1<f64>) {
-        let out = self.inner.value_and_gradient(x);
-        self.note(x, Some(out.0));
-        out
+        let x = self.asked(x);
+        let (value, grad) = self.inner.value_and_gradient(x.view());
+        self.note(x.view(), Some(value));
+        (value, self.free(grad))
     }
 }
 
 impl<O: HessianObjective + ?Sized> HessianObjective for Counted<'_, O> {
     fn hessian(&self, x: ArrayView1<f64>) -> ndarray::Array2<f64> {
-        self.inner.hessian(x)
+        self.inner.hessian(self.asked(x).view())
     }
 }
 
 impl<O: HessianVector + ?Sized> HessianVector for Counted<'_, O> {
     fn hessian_vector(&self, x: ArrayView1<f64>, v: ArrayView1<f64>) -> Array1<f64> {
-        self.inner.hessian_vector(x, v)
+        self.inner.hessian_vector(self.asked(x).view(), v)
     }
 }
 

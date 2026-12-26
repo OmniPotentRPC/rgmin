@@ -31,6 +31,7 @@ use crate::fire::{
     fire_displacement_into, fire_displacement_metric, fire_move_clipped, fire_prepare_v2,
     fire_rescale_velocity, fire2_displacement_metric, guenole2020,
 };
+use crate::frozen::Hold;
 use crate::gpmin::{GpMin, GpMinConfig};
 use crate::gromacs::{
     GROMACS_LBFGS_LINESEARCH_MAXITER, GROMACS_LBFGS_MINSTEP_CHARACTERISTIC, GROMACS_LBFGS_REAL_EPS,
@@ -2310,9 +2311,10 @@ impl Solver {
     }
 
     /// Length `3N`. A nonzero byte freezes that coordinate. The step
-    /// leaves its bits unchanged, and a stop scores the other
-    /// coordinates only. An installed geometry preconditioner is the
-    /// matrix between the other coordinates. The basis is the rigid
+    /// leaves its bits unchanged, asks the objective only about points
+    /// with that value, and counts the force there as zero. A stop scores
+    /// the other coordinates only. An installed geometry preconditioner is
+    /// the matrix between the other coordinates. The basis is the rigid
     /// combinations that are already zero there. Empty clears the mask.
     pub fn set_frozen(&mut self, frozen: &[u8]) {
         let changed = self.frozen.as_deref().unwrap_or_default() != frozen;
@@ -2353,19 +2355,13 @@ impl Solver {
     /// The caller handed those bits in, and the next step reads them from
     /// the cache, so both copies keep them.
     fn pin_frozen(&mut self, origin: &Array1<f64>, x: &mut Array1<f64>, report: &mut Report) {
-        if self.frozen_mask(origin.len()).is_none() {
-            return;
-        }
-        let Some(bytes) = self.frozen.clone() else {
+        let Some(hold) = Hold::new(self.frozen.as_deref(), origin) else {
             return;
         };
-        let Some(mask) = crate::frozen::FrozenMask::new(Some(&bytes), origin.len()) else {
-            return;
-        };
-        mask.restore(origin, x);
-        mask.restore(origin, &mut report.coords);
+        hold.restore(x);
+        hold.restore(&mut report.coords);
         if let Some(pos) = &mut self.last_pos {
-            mask.restore(origin, pos);
+            hold.restore(pos);
         }
     }
 
@@ -3610,6 +3606,9 @@ impl Solver {
         let mut value = 0.0;
         let mut grad = Array1::zeros(x.len());
         self.retract_level_set_here(obj, x, &mut value, &mut grad)?;
+        if let Some(hold) = Hold::new(self.frozen.as_deref(), &had) {
+            hold.restore(x);
+        }
         if x.iter()
             .zip(had.iter())
             .any(|(a, b)| a.to_bits() != b.to_bits())
@@ -4247,7 +4246,8 @@ impl Solver {
         Ok(())
     }
 
-    /// `obj` behind the evaluation counter. With `etol` set and no energy
+    /// `obj` behind the evaluation counter, which keeps the frozen
+    /// coordinates at their values in `x`. With `etol` set and no energy
     /// recorded yet, the energy at `x` is the cached one when `x` is the
     /// iterate this session last evaluated, since the step will not call
     /// the oracle there. Otherwise the counter keeps the value the step
@@ -4257,14 +4257,15 @@ impl Solver {
         O: ?Sized,
     {
         let wants_start = self.control.etol.is_some() && self.stops.wants_start();
-        if wants_start && self.same_last_x(x) {
+        let counted = if wants_start && self.same_last_x(x) {
             self.stops.seed(Some(self.last_value));
             Counted::new(obj)
         } else if wants_start {
             Counted::watching(obj, x)
         } else {
             Counted::new(obj)
-        }
+        };
+        counted.holding(Hold::new(self.frozen.as_deref(), x))
     }
 
     /// Whether the energy test may read this step. A FIRE integrator that
@@ -7976,15 +7977,14 @@ impl Solver {
         O: DifferentiableObjective<f64> + ?Sized,
     {
         let origin = x.clone();
-        let frozen = self.frozen.clone();
-        let mask = crate::frozen::FrozenMask::new(frozen.as_deref(), origin.len());
+        let hold = Hold::new(self.frozen.as_deref(), &origin);
         // The box of a frozen coordinate has no width. No particle leaves
         // the caller's value there, so every value the swarm compares
         // belongs to a point the session may report.
         let mut held = obj.bounds().clone();
-        if let Some(mask) = &mask {
-            mask.restore(&origin, &mut held.low);
-            mask.restore(&origin, &mut held.high);
+        if let Some(hold) = &hold {
+            hold.restore(&mut held.low);
+            hold.restore(&mut held.high);
         }
         let bounds = &held;
         let (n_particles, _inertia, _c1, _c2) = match &self.inner {
@@ -8003,10 +8003,10 @@ impl Solver {
         };
         // The values a swarm remembers belong to the frozen values it was
         // drawn with. A caller that moves one starts another swarm.
-        if let (Some(mask), Inner::Pso { swarm, .. }) = (&mask, &mut self.inner)
+        if let (Some(hold), Inner::Pso { swarm, .. }) = (&hold, &mut self.inner)
             && swarm
                 .as_ref()
-                .is_some_and(|state| !mask.agrees(&origin, &state.gbest_position))
+                .is_some_and(|state| !hold.agrees(&state.gbest_position))
         {
             *swarm = None;
         }
@@ -8027,8 +8027,8 @@ impl Solver {
             let mut gbest_value = start_val;
             for _ in 1..n_particles {
                 let mut position = obj.bounds().mkpoint(&mut rng);
-                if let Some(mask) = &mask {
-                    mask.restore(&origin, &mut position);
+                if let Some(hold) = &hold {
+                    hold.restore(&mut position);
                 }
                 let value = obj.eval(position.view());
                 let particle = Particle {
@@ -8070,8 +8070,8 @@ impl Solver {
                 &mut state.rng,
             );
             *x = state.gbest_position.clone();
-            if let Some(mask) = &mask {
-                mask.restore(&origin, x);
+            if let Some(hold) = &hold {
+                hold.restore(x);
             }
             let (value, grad) = obj.value_and_gradient(x.view());
             // gbest is the point this step would keep. A non-finite answer

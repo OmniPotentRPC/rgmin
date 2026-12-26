@@ -675,9 +675,10 @@ impl<O: TryHessianVector + ?Sized> StepOracle for crate::stop::Counted<'_, HostO
         self.inner().bounds()
     }
     fn step_value_and_gradient(&self, x: ArrayView1<f64>) -> Result<(f64, Array1<f64>)> {
-        let out = self.inner().step_value_and_gradient(x)?;
-        self.note(x, Some(out.0));
-        Ok(out)
+        let x = self.asked(x);
+        let (value, grad) = self.inner().step_value_and_gradient(x.view())?;
+        self.note(x.view(), Some(value));
+        Ok((value, self.free(grad)))
     }
 }
 
