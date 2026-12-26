@@ -17,8 +17,10 @@ from __future__ import annotations
 import importlib
 import inspect
 import math
+import os
 import threading
 import time
+import warnings
 import weakref
 from collections import deque
 from collections.abc import Callable, Iterator
@@ -45,6 +47,7 @@ _ASE_LBFGS_DAMPING = 1.0
 _ASE_LBFGS_STPMAX = 50.0
 _ASE_LBFGS_MAXSTEP_LIMIT = 1.0
 _ASE_LINESEARCH_RESTART = "rgmin-ase-linesearch-1"
+_PARAMETER_RTOL = float.fromhex("0x1.19799812dea11p-40")
 # Serialises _calc_locks and _id_locks. Finalizers must not block on
 # this lock: a collection can run while the creating thread already
 # holds it. They queue a release instead. The calculator lock is
@@ -455,6 +458,33 @@ class Optimizer(_ASEOptimizer):
         opts = self._config_options()
         config = rgmin.SolverConfig(self._rgmin_method, **opts)
         self._solver = rgmin.Solver(_Geometry(self.optimizable).ndofs(), config)
+        self._apply_session(self._solver)
+
+    def _objective_scale(self) -> float:
+        """Factor applied to the value and gradient the session sees."""
+        return 1.0
+
+    def _apply_session(self, solver: rgmin.Solver) -> None:
+        """Set step rules that are not :class:`~rgmin.SolverConfig` keys."""
+
+    def _before_step(self, solver: rgmin.Solver) -> bool:
+        """Return true after clearing the session memory for this step."""
+        return False
+
+    def _open(self) -> rgmin.Solver:
+        geom = _Geometry(self.optimizable)
+        if self._solver is None or self._solver.dim != geom.ndofs():
+            self.initialize()
+        assert self._solver is not None
+        return self._solver
+
+    def _locked(self, call: Callable[[], Any]) -> Any:
+        """Run ``call`` under the calculator lock, as :meth:`_evaluate` does."""
+        lock = self._calculator_lock()
+        if lock is None:
+            return call()
+        with lock:
+            return call()
 
     def _evaluate(self, x: np.ndarray) -> tuple[float, np.ndarray]:
         geom = _Geometry(self.optimizable)
@@ -465,13 +495,10 @@ class Optimizer(_ASEOptimizer):
                 geom.write(x)
             value = geom.value()
             gradient = np.array(geom.gradient(), dtype=np.float64, copy=True)
-            return value, gradient
+            scale = self._objective_scale()
+            return value * scale, gradient * scale
 
-        lock = self._calculator_lock()
-        if lock is None:
-            return once()
-        with lock:
-            return once()
+        return cast(tuple[float, np.ndarray], self._locked(once))
 
     def _hessian_of(self, x: np.ndarray) -> np.ndarray:
         if self._hessian is None:
@@ -480,11 +507,14 @@ class Optimizer(_ASEOptimizer):
             )
         return np.asarray(self._hessian(x), dtype=np.float64)
 
-    def step(self) -> None:  # pyright: ignore[reportIncompatibleMethodOverride]
+    def step(self, forces: Any = None) -> None:  # pyright: ignore[reportIncompatibleMethodOverride]
+        """One iteration. ``forces`` is ignored; the calculator supplies them."""
+        del forces
         geom = _Geometry(self.optimizable)
         if self._solver is None or self._solver.dim != geom.ndofs():
             self.initialize()
         assert self._solver is not None
+        self._before_step(self._solver)
         if self._rgmin_method in _HESSIAN_METHODS and self._hessian is None:
             raise NotImplementedError(
                 f"{type(self).__name__}.step requires a hessian callable"
@@ -583,6 +613,20 @@ class Optimizer(_ASEOptimizer):
         write(line)
         cast(Any, self.logfile).flush()
 
+    def replay_trajectory(self, traj: Any) -> Any:
+        """Reinitialize L-BFGS memory from an ASE trajectory."""
+        from contextlib import ExitStack
+
+        from ase.io.trajectory import Trajectory
+
+        replay = getattr(self, "_replay_trajectory", None)
+        if not callable(replay):
+            raise TypeError("This optimizer does not provide _replay_trajectory()")
+        with ExitStack() as stack:
+            if isinstance(traj, (str, os.PathLike)):
+                traj = stack.enter_context(cast(Any, Trajectory)(os.fspath(traj), "r"))
+            return replay(traj)
+
     def read(self) -> None:
         raise NotImplementedError(f"{type(self).__name__}.read is not implemented")
 
@@ -667,7 +711,15 @@ class CG(Optimizer):
 
 
 class LBFGS(Optimizer):
-    """Limited-memory BFGS.
+    """Limited-memory BFGS with the ASE ``LBFGS`` constructor.
+
+    The default is the line-search-free eOn step, whose first step
+    probes curvature. ``eon_cap=False`` opts into ASE's fixed
+    ``H0 = I / alpha`` and length control, which keeps ``memory`` pairs
+    when it shortens a step to ``maxstep``. ``alpha`` must be positive
+    and finite. ``damping`` multiplies ``maxstep``. ``use_line_search=True``
+    is rgmin's strong Wolfe search. A non-positive ``maxstep`` restores
+    the eOn cap of 0.2.
 
     ASE cell filters use strong Wolfe search because their final
     coordinates are scaled cell deformations rather than Cartesian
@@ -685,11 +737,33 @@ class LBFGS(Optimizer):
         restart: str | None = None,
         logfile: Any = "-",
         trajectory: Any = None,
-        append_trajectory: bool = False,
         maxstep: float | None = None,
+        memory: int = 100,
+        damping: float = 1.0,
+        alpha: float = 70.0,
+        use_line_search: bool = False,
+        *,
+        append_trajectory: bool = False,
         accept: str | None = None,
+        eon_cap: bool = True,
         **options: Any,
     ) -> None:
+        if maxstep is None:
+            maxstep = float(self.defaults["maxstep"])
+        self.maxstep = float(maxstep)
+        if self.maxstep > 1.0:
+            raise ValueError(
+                "You are using a much too large value for the maximum "
+                f"step size: {self.maxstep:.1f} Angstrom"
+            )
+        self.memory = int(memory)
+        self.damping = float(damping)
+        alpha = float(alpha)
+        if not (math.isfinite(alpha) and alpha > 0.0):
+            raise ValueError(f"alpha must be positive and finite, got {alpha!r}")
+        self.H0_scale = 1.0 / alpha
+        self.use_line_search = bool(use_line_search)
+        self.eon_cap = bool(eon_cap)
         _start(
             self,
             atoms,
@@ -698,14 +772,69 @@ class LBFGS(Optimizer):
             trajectory,
             append_trajectory,
             "lbfgs",
-            maxstep,
+            self.maxstep,
             accept,
             options,
         )
 
+    def _ase_scaled(self) -> bool:
+        if getattr(self, "eon_cap", True) or getattr(self, "use_line_search", False):
+            return False
+        if "linesearch" in self._rgmin_options or "maxmove" in self._rgmin_options:
+            return False
+        if _is_cell_filter(self.atoms):
+            return False
+        return self.maxstep > 0.0
+
+    def _config_options(self) -> dict[str, Any]:
+        opts = super()._config_options()
+        if hasattr(self, "memory"):
+            opts["memory"] = self.memory
+        if getattr(self, "use_line_search", False):
+            opts.setdefault("linesearch", "wolfe")
+        if self._ase_scaled():
+            opts.pop("maxstep", None)
+        return opts
+
+    def _apply_session(self, solver: rgmin.Solver) -> None:
+        if not self._ase_scaled():
+            return
+        cap = self.maxstep * self.damping if self.damping > 0.0 else self.maxstep
+        solver.set_lbfgs_scaled(cap)
+        solver.set_lbfgs_fixed_h0(self.H0_scale)
+
+    def _replay_trajectory(self, traj: Any) -> None:
+        """Push the secant pairs of a trajectory into a fresh memory."""
+        self.initialize()
+        solver = self._open()
+        frames = list(traj)
+        for before, after in zip(frames[:-1], frames[1:], strict=False):
+            s = (
+                np.asarray(after.get_positions()) - np.asarray(before.get_positions())
+            ).reshape(-1)
+            y = (
+                np.asarray(before.get_forces()) - np.asarray(after.get_forces())
+            ).reshape(-1)
+            solver.push_pair(
+                np.ascontiguousarray(s, dtype=np.float64),
+                np.ascontiguousarray(y, dtype=np.float64),
+            )
+
 
 class FIRE(Optimizer):
-    """FIRE inertial relaxation.
+    """FIRE with the ASE ``FIRE`` constructor.
+
+    ``maxstep`` caps the Euclidean length of the whole displacement.
+    ``maxmove`` is ASE's deprecated alias and warns the same way. The
+    session counts the current downhill step before comparing with
+    ``Nmin`` and ASE after, so the session receives ``Nmin + 1``.
+
+    ``downhill_check=True`` compares the energy with the last kept one
+    at the start of each step. After a rise it calls
+    ``position_reset_callback(optimizable, r_last, e, e_last)``, moves
+    back to ``r_last`` and clears the velocity. ``a`` other than
+    ``astart`` warns and is not used. A non-positive ``maxstep`` clears
+    the per-atom cap instead of installing a Euclidean one.
 
     Bitzek, Koskinen, Gaehler, Moseler, and Gumbsch, Phys. Rev. Lett. 97,
     170201 (2006), https://doi.org/10.1103/PhysRevLett.97.170201.
@@ -717,11 +846,49 @@ class FIRE(Optimizer):
         restart: str | None = None,
         logfile: Any = "-",
         trajectory: Any = None,
-        append_trajectory: bool = False,
+        dt: float = 0.1,
         maxstep: float | None = None,
+        maxmove: float | None = None,
+        dtmax: float = 1.0,
+        Nmin: int = 5,
+        finc: float = 1.1,
+        fdec: float = 0.5,
+        astart: float = 0.1,
+        fa: float = 0.99,
+        a: float = 0.1,
+        downhill_check: bool = False,
+        position_reset_callback: Any = None,
+        *,
+        append_trajectory: bool = False,
         accept: str | None = None,
         **options: Any,
     ) -> None:
+        if maxmove is not None:
+            warnings.warn(
+                "Use of `maxmove` is deprecated. Use `maxstep` instead.",
+                FutureWarning,
+                stacklevel=2,
+            )
+            if maxstep is None:
+                maxstep = maxmove
+        self.dt = float(dt)
+        self.dtmax = float(dtmax)
+        self.Nmin = int(Nmin)
+        self.finc = float(finc)
+        self.fdec = float(fdec)
+        self.astart = float(astart)
+        self.fa = float(fa)
+        self.a = float(a)
+        if self.a != self.astart:
+            warnings.warn(
+                f"rgmin FIRE starts the mixing at astart={self.astart}; "
+                f"a={self.a} is not used",
+                stacklevel=2,
+            )
+        self.downhill_check = bool(downhill_check)
+        self.position_reset_callback = position_reset_callback
+        self._e_last: float | None = None
+        self._r_last: np.ndarray | None = None
         _start(
             self,
             atoms,
@@ -735,9 +902,62 @@ class FIRE(Optimizer):
             options,
         )
 
+    def _euclidean_cap(self) -> bool:
+        return self.maxstep > 0.0
+
+    def _config_options(self) -> dict[str, Any]:
+        opts = super()._config_options()
+        if self._euclidean_cap():
+            opts.pop("maxstep", None)
+        if self.downhill_check and "accept" not in opts:
+            opts["accept"] = "energy"
+        return opts
+
+    def _apply_session(self, solver: rgmin.Solver) -> None:
+        if self._euclidean_cap():
+            solver.set_atom_maxmove(0.0)
+            solver.set_maxmove(self.maxstep)
+        solver.set_fire_config(
+            self.dt,
+            self.dtmax,
+            self.Nmin + 1,
+            self.finc,
+            self.fdec,
+            self.astart,
+            self.fa,
+        )
+
+    def _before_step(self, solver: rgmin.Solver) -> bool:
+        if not self.downhill_check:
+            return False
+        geom = _Geometry(self.optimizable)
+        reset = False
+        if self._e_last is not None and self._r_last is not None:
+            energy = float(self._locked(geom.value))
+            if energy > self._e_last:
+                last = self._r_last
+                if self.position_reset_callback is not None:
+                    self.position_reset_callback(
+                        self.optimizable, last, energy, self._e_last
+                    )
+                self._locked(lambda: geom.write(last))
+                solver.forget()
+                reset = True
+        self._e_last = float(self._locked(geom.value))
+        self._r_last = np.array(self._locked(geom.positions), dtype=np.float64, copy=True)
+        return reset
+
 
 class FIRE2(Optimizer):
-    """FIRE 2.0.
+    """FIRE 2.0 with the ASE ``FIRE2`` constructor.
+
+    The session runs Guénolé's semi-implicit Euler integrator.
+    ``maxstep`` caps the Euclidean length of the displacement, or each
+    component of it with ``use_abc=True``. ``position_reset_callback``
+    is accepted and, as in ASE, not called. The time-step floor is
+    ``0.02 * dt``. Leave ``dtmin`` unset; any other value is a
+    ``ValueError``. A non-positive ``maxstep`` clears the per-atom cap
+    instead of installing a Euclidean one.
 
     Guenole, Noehring, Vaid, Houlle, Xie, Prakash, and Bitzek, Comput.
     Mater. Sci. 175, 109584 (2020),
@@ -750,11 +970,38 @@ class FIRE2(Optimizer):
         restart: str | None = None,
         logfile: Any = "-",
         trajectory: Any = None,
-        append_trajectory: bool = False,
+        dt: float = 0.1,
         maxstep: float | None = None,
+        dtmax: float = 1.0,
+        dtmin: float | None = None,
+        Nmin: int = 20,
+        finc: float = 1.1,
+        fdec: float = 0.5,
+        astart: float = 0.25,
+        fa: float = 0.99,
+        position_reset_callback: Any = None,
+        use_abc: bool = False,
+        *,
+        append_trajectory: bool = False,
         accept: str | None = None,
         **options: Any,
     ) -> None:
+        self.dt = float(dt)
+        self.dtmax = float(dtmax)
+        floor = 0.02 * self.dt
+        self.dtmin = floor if dtmin is None else float(dtmin)
+        if not np.isclose(self.dtmin, floor, rtol=_PARAMETER_RTOL, atol=0.0):
+            raise ValueError(
+                "rgmin FIRE2 floors the time step at "
+                f"0.02 * dt = {floor:g}, not dtmin={self.dtmin:g}"
+            )
+        self.Nmin = int(Nmin)
+        self.finc = float(finc)
+        self.fdec = float(fdec)
+        self.astart = float(astart)
+        self.fa = float(fa)
+        self.position_reset_callback = position_reset_callback
+        self.use_abc = bool(use_abc)
         _start(
             self,
             atoms,
@@ -768,9 +1015,31 @@ class FIRE2(Optimizer):
             options,
         )
 
+    def _euclidean_cap(self) -> bool:
+        return self.maxstep > 0.0 and "maxmove" not in self._rgmin_options
+
+    def _config_options(self) -> dict[str, Any]:
+        opts = super()._config_options()
+        if self._euclidean_cap():
+            opts.pop("maxstep", None)
+        return opts
+
+    def _apply_session(self, solver: rgmin.Solver) -> None:
+        solver.set_fire_preset("guenole2020")
+        if self._euclidean_cap():
+            solver.set_atom_maxmove(0.0)
+            solver.set_maxmove(self.maxstep)
+        solver.set_fire_config(
+            self.dt, self.dtmax, self.Nmin, self.finc, self.fdec, self.astart, self.fa
+        )
+        solver.set_fire_abc(self.use_abc)
+
 
 class QuickMin(Optimizer):
     """Quick-min: project the velocity onto the force, then an Euler step.
+
+    ``dt`` is the Euler time step (the session ``istep``). ``maxstep``
+    is the per-atom cap.
 
     https://doi.org/10.1142/9789812839664_0016.
     """
@@ -784,8 +1053,11 @@ class QuickMin(Optimizer):
         append_trajectory: bool = False,
         maxstep: float | None = None,
         accept: str | None = None,
+        dt: float | None = None,
         **options: Any,
     ) -> None:
+        if dt is not None:
+            options["istep"] = float(dt)
         _start(
             self,
             atoms,
@@ -801,11 +1073,18 @@ class QuickMin(Optimizer):
 
 
 class BFGS(Optimizer):
-    """Dense BFGS.
+    """Dense BFGS with the ASE ``BFGS`` constructor.
+
+    ``alpha`` is ASE's initial Hessian ``alpha * I``. The session runs
+    inverse BFGS on ``E / alpha`` from the identity, so the first step
+    is ``-g / alpha``. ``maxstep`` is the per-atom cap. A value above
+    1 Å warns, as ASE does.
 
     Nocedal and Wright, *Numerical Optimization*,
     https://doi.org/10.1007/978-0-387-40065-5.
     """
+
+    defaults = {"maxstep": 0.2, "alpha": 70.0}  # noqa: RUF012 ASE base unannotated
 
     def __init__(
         self,
@@ -815,9 +1094,21 @@ class BFGS(Optimizer):
         trajectory: Any = None,
         append_trajectory: bool = False,
         maxstep: float | None = None,
+        alpha: float | None = None,
+        *,
         accept: str | None = None,
         **options: Any,
     ) -> None:
+        if maxstep is None:
+            maxstep = float(self.defaults["maxstep"])
+        self.maxstep = float(maxstep)
+        if self.maxstep > 1.0:
+            warnings.warn(
+                "You are using a *very* large value for the maximum "
+                f"step size: {self.maxstep:.1f} Å",
+                stacklevel=2,
+            )
+        self.alpha = self.defaults["alpha"] if alpha is None else float(alpha)
         _start(
             self,
             atoms,
@@ -826,10 +1117,18 @@ class BFGS(Optimizer):
             trajectory,
             append_trajectory,
             "bfgs",
-            maxstep,
+            self.maxstep,
             accept,
             options,
         )
+
+    def _objective_scale(self) -> float:
+        return 1.0 / float(self.alpha)
+
+    def _config_options(self) -> dict[str, Any]:
+        opts = super()._config_options()
+        opts["istep"] = 1.0
+        return opts
 
 
 class SD(Optimizer):
