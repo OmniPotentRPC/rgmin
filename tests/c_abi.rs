@@ -4983,7 +4983,7 @@ fn c_abi_the_exponential_metric_measures_the_nearest_images() {
     p.nbr_j = second.as_ptr();
     p.npairs = 3;
     let distances = [(0, 1), (0, 2), (1, 2)].map(|(i, j)| {
-        let square = |k| (WATER_X[3 * i + k] - WATER_X[3 * j + k]).powi(2);
+        let square = |k: usize| (WATER_X[3 * i + k] - WATER_X[3 * j + k]).powi(2);
         (0..3).map(square).sum::<f64>().sqrt()
     });
     let mut measured = p;

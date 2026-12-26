@@ -1687,7 +1687,7 @@ mod tests {
         let neigh = list(&[(0, 0, 2.5), (0, 0, 2.9)]);
         assert_eq!(nearest_neighbour_distance(pos.view(), &neigh), Some(2.5));
         let exp = Exp::assemble(pos.view(), &neigh, &ExpParams::default(), 1.0, 2.5);
-        assert_eq!(exp.unwrap().to_dense(), Array2::eye(3) * 0.1);
+        assert_eq!(exp.unwrap().to_dense(), Array2::<f64>::eye(3) * 0.1);
         let unmeasured = Neighbours { r: vec![], ..neigh };
         let nearest = nearest_neighbour_distance(pos.view(), &unmeasured);
         assert_eq!(nearest, None);
