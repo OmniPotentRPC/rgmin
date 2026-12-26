@@ -70,8 +70,9 @@ use crate::report::{Report, Status, StopReason};
 use crate::rigid::{RigidMode, RigidRequest, RigidWorkspace, project_out_rigid};
 use crate::stationary::{PathSettings, SolverIdentity, StationaryError, StationaryPoint};
 use crate::step::{
-    Taken, apply_caps, cap_alpha, cap_displacement_atom, clip_owned, l2, max_atom_displacement,
-    nlcg_opening_alpha, qn_istep, scale_displacement_to_atom_cap, take_step_with_options,
+    Taken, apply_caps, cap_alpha, cap_displacement_atom, clip_owned, dogleg_to_cap, l2,
+    max_atom_displacement, nlcg_opening_alpha, qn_istep, scale_displacement_to_atom_cap,
+    take_step_with_options,
 };
 use crate::stop::{Counted, StopRules, bounded_step_moved};
 use crate::trust::{
@@ -1588,16 +1589,13 @@ impl Solver {
 
     /// How closely the installed metric follows the points of the session.
     ///
-    /// L-BFGS forms every direction anew from its pairs and the metric.
-    /// Nonlinear conjugate gradients restart in a new matrix, and FIRE mixes
-    /// its velocity in the metric, so their matrix stays.
+    /// L-BFGS forms every direction anew from its pairs and the metric, and its
+    /// first step shows the scale at no extra evaluation. Nonlinear conjugate
+    /// gradients restart in a new matrix, and FIRE mixes its velocity in the
+    /// metric, so their matrix stays.
     fn precon_follow(&self) -> Follow {
         match &self.inner {
-            // A capped first step shows the scale at no extra evaluation. A
-            // line search would pay for a wrong one.
-            Inner::Lbfgs(solver) if self.moves_freely() => Follow::Closely {
-                probe: solver.capped_limit().is_none(),
-            },
+            Inner::Lbfgs(_) if self.moves_freely() => Follow::Closely,
             _ => Follow::Loosely,
         }
     }
@@ -4779,8 +4777,8 @@ impl Solver {
         Ok(self.finish(taken.value, x, &report_grad, gnorm, status))
     }
 
-    /// `P^{-1} force` when an exponential preconditioner is installed.
-    /// Otherwise `h0 * force`, the scalar geometry seed.
+    /// `P^{-1} force` when a metric is installed. Otherwise `h0 * force`, the
+    /// scalar geometry seed.
     fn geometry_seed_force(&self, force: &Array1<f64>, h0: f64) -> Array1<f64> {
         let mut out = if let Inner::Lbfgs(solver) = &self.inner
             && let Some(pre) = solver.exp_apply(force.view())
@@ -4795,8 +4793,8 @@ impl Solver {
         out
     }
 
-    /// `scale * P^{-1} force` when an exponential preconditioner is installed.
-    /// Otherwise `scale * force`.
+    /// `scale * P^{-1} force` when a metric is installed. Otherwise
+    /// `scale * force`.
     fn geometry_scaled_force(&self, force: &Array1<f64>, scale: f64) -> Array1<f64> {
         let mut out = if let Inner::Lbfgs(solver) = &self.inner
             && let Some(pre) = solver.exp_apply(force.view())
@@ -5317,12 +5315,14 @@ impl Solver {
     /// objective bounds, and the quotient uses the displacement that remains
     /// inside the box. Curvature pairs are reset when curvature is negative,
     /// the uncapped step exceeds the per-atom cap, or the step opposes the
-    /// force. Trials use monotone acceptance after a stiffness probe and a
-    /// five-value nonmonotone window otherwise, with at most ten halvings
+    /// force. Trials use monotone acceptance after a severely clipped start and
+    /// a five-value nonmonotone window otherwise, with at most ten halvings
     /// before a short steepest step.
-    /// An installed exponential preconditioner replaces that scalar seed:
-    /// the two-loop applies `P^{-1}`, and a reset that would have stepped
-    /// along `h0` times the force steps along `P^{-1}` times the force.
+    /// An installed metric replaces that scalar seed, and no start needs the
+    /// finite difference: the two-loop applies `P^{-1}`, and a reset that would
+    /// have stepped along `h0` times the force steps along `P^{-1}` times the
+    /// force. A downhill step beyond the cap ends where the way from that step
+    /// to the uncapped one reaches the cap ([`dogleg_to_cap`]).
     /// Those steepest fallbacks use `P^{-1}` as well. A failed solve falls
     /// back to the scalar seed. The cap still limits the displacement.
     fn geometry_lbfgs_step<O>(
@@ -5366,7 +5366,7 @@ impl Solver {
                 self.apply_geometry_curvature(sy, yy, &mut h0, &force, cap, &mut forced);
             }
         }
-        if stiff && forced.is_none() && self.steps == 0 {
+        if stiff && forced.is_none() && self.steps == 0 && self.precon.is_none() {
             let fnorm = l2(&force);
             if fnorm > 0.0 {
                 let unit = &force / fnorm;
@@ -5396,31 +5396,25 @@ impl Solver {
         let direction = if let Some(dir) = forced {
             dir
         } else {
-            let mut direction = match &self.inner {
+            let direction = match &self.inner {
                 Inner::Lbfgs(solver) => solver.direction_h0(grad.view(), h0),
                 _ => h0 * &force,
             };
-            direction = self.project_vec(x, &direction);
-            let motion = max_atom_displacement(&direction);
-            if motion >= cap {
+            let direction = self.project_vec(x, &direction);
+            let long = max_atom_displacement(&direction) >= cap;
+            let uphill = direction.dot2(&force) < 0.0;
+            if long || uphill {
                 if let Inner::Lbfgs(solver) = &mut self.inner {
                     solver.forget();
                 }
-                cap_displacement_atom(&self.geometry_seed_force(&force, h0), cap)
-            } else {
-                let dn = l2(&direction);
-                let fnorm = l2(&force);
-                if dn > 0.0 && fnorm > 0.0 {
-                    let cosine = (direction.dot2(&force) / (dn * fnorm)).clamp(-1.0, 1.0);
-                    if cosine < 0.0 {
-                        if let Inner::Lbfgs(solver) = &mut self.inner {
-                            solver.forget();
-                        }
-                        direction =
-                            cap_displacement_atom(&self.geometry_seed_force(&force, h0), cap);
-                    }
+                let seed = self.geometry_seed_force(&force, h0);
+                if self.precon.is_some() && !uphill {
+                    dogleg_to_cap(seed, &direction, cap, max_atom_displacement)
+                } else {
+                    cap_displacement_atom(&seed, cap)
                 }
-                cap_displacement_atom(&direction, cap)
+            } else {
+                direction
             }
         };
         let reference = if stiff {

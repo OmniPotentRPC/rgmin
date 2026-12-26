@@ -47,8 +47,8 @@ use crate::observer::IterationObserver;
 use crate::qn::solve_spd;
 use crate::report::Report;
 use crate::step::{
-    cap_displacement_atom, finite, l2, max_atom_displacement, max_atom_norm, one_shot_report,
-    qn_istep, scale_displacement_to_atom_cap, take_step_with_options,
+    cap_displacement_atom, dogleg_to_cap, finite, l2, max_atom_displacement, max_atom_norm,
+    one_shot_report, qn_istep, scale_displacement_to_atom_cap, take_step_with_options,
 };
 use eindir_core::{DifferentiableObjective, Objective};
 
@@ -1369,7 +1369,10 @@ impl Lbfgs {
                 let long = distance >= max_atom && !self.keep_long;
                 if long && !uphill && self.h0.is_some() {
                     self.forget_txn(txn);
-                    self.cap_work(max_atom);
+                    let seeded = self.seeded_force(&force, h0);
+                    let step =
+                        dogleg_to_cap(seeded, &self.work, max_atom, |step| self.motion(step));
+                    self.work.assign(&step);
                     return Some(false);
                 }
                 if uphill || long {

@@ -1,7 +1,9 @@
-//! What an installed metric does while a session walks. A capped L-BFGS
-//! session builds it at the points it visits and takes the energy scale from
-//! its own steps. Every session leaves the frozen atoms out of it, and a
-//! session that cannot use it refuses it.
+//! What an installed metric does while a session walks. An L-BFGS session
+//! builds it at the points it visits and takes the energy scale from its own
+//! steps. Every session leaves the frozen atoms out of it, and a session that
+//! cannot use it refuses it.
+
+use std::sync::Mutex;
 
 use ndarray::{Array1, ArrayView1, s};
 use rgmin::manifold::ProductFactor;
@@ -166,6 +168,29 @@ fn a_metric_relaxes_molecules_in_a_fraction_of_the_evaluations() {
     }
     assert!(3 * lindh < plain, "{lindh} evaluations against {plain}");
     assert!(2 * springs < plain, "{springs} evaluations against {plain}");
+}
+
+#[test]
+fn every_lbfgs_step_rule_gains_from_a_metric() {
+    for (name, method, choose) in step_rules() {
+        if method != Method::lbfgs() {
+            continue;
+        }
+        let [lindh, plain] = [true, false].map(|metric| {
+            (0..4)
+                .map(|seed| {
+                    let x = cluster(seed);
+                    let mut solver = lbfgs(1.0);
+                    choose(&mut solver);
+                    if metric {
+                        install_lindh(&mut solver, &x, &LindhParams::default());
+                    }
+                    relax(solver, 1.0, x)
+                })
+                .sum::<usize>()
+        });
+        assert!(2 * lindh < plain, "{name}: {lindh} against {plain}");
+    }
 }
 
 /// The matrix is in eV. The scale brings it to the unit of the energy.
@@ -434,23 +459,33 @@ fn a_direction_for_the_caller_is_zero_on_a_frozen_atom() {
     assert!(direction.slice(s![9..]).dot(&gradient.slice(s![9..])) < 0.0);
 }
 
-/// A capped session with a metric evaluates the start and the trial. Without a
-/// metric the first step spends a third evaluation on a finite difference.
+/// The first step with a metric needs neither a probe of the scale nor a finite
+/// difference. After the start the session asks only for points along the step.
 #[test]
-fn a_capped_session_does_not_probe_the_scale() {
+fn an_lbfgs_session_does_not_probe_the_scale() {
     let start = cluster(8);
-    let first = |metric: bool| {
-        let mut solver = lbfgs(1.0);
-        if metric {
-            install_lindh(&mut solver, &start, &LindhParams::default());
+    for (name, method, choose) in step_rules() {
+        if method != Method::lbfgs() {
+            continue;
         }
+        let asked = Mutex::new(Vec::new());
+        let objective = Oracle::unbounded(COORDINATES, |x: ArrayView1<f64>| {
+            asked.lock().unwrap().push(&x - &start);
+            water(1.0)(x)
+        });
+        let mut solver = lbfgs(1.0);
+        choose(&mut solver);
+        install_lindh(&mut solver, &start, &LindhParams::default());
         let mut x = start.clone();
-        solver
-            .step(&Oracle::unbounded(COORDINATES, water(1.0)), &mut x)
-            .expect("step")
-            .evals
-    };
-    assert_eq!((first(true), first(false)), (2, 3));
+        solver.step(&objective, &mut x).expect(name);
+        let step = &x - &start;
+        let asked = asked.lock().unwrap();
+        assert!(asked.len() >= 2, "{name}");
+        for moved in asked.iter() {
+            let lengths = (moved.dot(moved) * step.dot(&step)).sqrt();
+            assert!(moved.dot(&step) >= (1.0 - 1e-9) * lengths, "{name}");
+        }
+    }
 }
 
 /// A caller that keeps its own loop hands the session a pair and asks for a

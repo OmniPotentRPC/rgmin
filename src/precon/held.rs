@@ -5,8 +5,9 @@
 //! the units and the stiffness of the objective. An optimizer that forms every
 //! direction anew from its pairs and the metric asks for [`Follow::Closely`]:
 //! `P` belongs to the present point, and the last step gives `μ`
-//! ([`pair_scale`]). One that carries a vector from step to step in the metric
-//! asks for [`Follow::Loosely`]: `P` stays until an atom has moved half a
+//! ([`pair_scale`]). Nothing is known of it before the first step, and `μ` is
+//! 1. One that carries a vector from step to step in the metric asks for
+//! [`Follow::Loosely`]: `P` stays until an atom has moved half a
 //! nearest-neighbour distance, with the scale of one probe.
 
 use ndarray::{Array1, ArrayView1};
@@ -19,13 +20,13 @@ use super::{
 };
 use crate::error::Result;
 
-/// Largest move of an atom since the assembly, in nearest-neighbour distances,
-/// at which [`Follow::Closely`] keeps the matrix.
-const SAME_PLACE: f64 = 0.0;
-
 /// Residual and number of products at which the solve of [`pair_scale`] ends.
 const PAIR_RTOL: f64 = 1.0e-2;
 const PAIR_LIMIT: usize = 64;
+
+/// Least cosine between a step and its change of the gradient that
+/// [`pair_scale`] divides by.
+const LEAST_COSINE: f64 = 0.1;
 
 /// How closely a session wants its metric to follow the points.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -35,10 +36,7 @@ pub(crate) enum Follow {
     #[default]
     Loosely,
     /// The matrix of the present point, with the scale of the last step.
-    Closely {
-        /// Probe the scale before the first step.
-        probe: bool,
-    },
+    Closely,
 }
 
 /// What decides about a new matrix of a metric.
@@ -111,31 +109,37 @@ impl Scale {
         if self.fixed || step.s.len() != unit.dim() || step.y.len() != unit.dim() {
             return None;
         }
-        finish_mu(pair_scale(unit, &step.s, &step.y)?, self.floor).ok()
+        finish_mu(pair_scale(unit, &step.s, &step.y), self.floor).ok()
     }
 }
 
-/// `μ = yᵀ P⁻¹ y / sᵀ y` for a step `s`, the change `y` of the gradient over it
-/// and a metric `P` at scale 1. `None` when the curvature along `s` is not
-/// positive.
+/// `μ = yᵀ P⁻¹ y / |sᵀ y|` for a step `s`, the change `y` of the gradient over
+/// it and a metric `P` at scale 1, the self-scaling of Oren and Luenberger,
+/// Manage. Sci. 20, 845 (1974), <https://doi.org/10.1287/mnsc.20.5.845>. Not
+/// finite when the step shows no curvature.
 ///
-/// It is computed as the Rayleigh quotient `sᵀy / sᵀPs` plus the share of the
+/// The metric measures `s` by `sᵀPs = |s|²` and `y` by `yᵀP⁻¹y = |y|²`. The
+/// scale is then the ratio of the two lengths over the cosine between `s` and
+/// `y`. It would grow without bound where they are at right angles, and every
+/// later step would be too short to correct it. [`LEAST_COSINE`] therefore
+/// limits it to a multiple of the ratio. A step of negative curvature gives the
+/// size of that curvature.
+///
+/// `|y|²` is the share of the Rayleigh quotient `sᵀy / sᵀPs` plus that of the
 /// part of `y` that the metric at this quotient leaves. A solve that starts
-/// from zero gives that share with an error of second order in its residual, so
-/// a loose one is enough.
-fn pair_scale(metric: &Metric, s: &[f64], y: &[f64]) -> Option<f64> {
+/// from zero gives the second share with an error of second order in its
+/// residual, so a loose one is enough.
+fn pair_scale(metric: &Metric, s: &[f64], y: &[f64]) -> f64 {
     let mut ps = vec![0.0; s.len()];
     metric.product(s, &mut ps);
-    let sy = dot(s, y);
-    let along = sy / dot(s, &ps);
-    if !(sy > 0.0 && along.is_finite() && along > 0.0) {
-        return None;
-    }
+    let square = dot(s, &ps);
+    let along = dot(s, y) / square;
     let left: Vec<f64> = y.iter().zip(&ps).map(|(y, ps)| y - along * ps).collect();
     let across = metric
         .solve_loosely(&left, PAIR_RTOL, PAIR_LIMIT)
         .map_or(0.0, |solved| dot(&left, &solved));
-    Some(along + across.max(0.0) / sy)
+    let ratio = (along * along + across.max(0.0) / square).sqrt();
+    ratio * ratio / along.abs().max(LEAST_COSINE * ratio)
 }
 
 /// A metric between the steps of a session.
@@ -259,22 +263,19 @@ impl Held {
         build: impl FnOnce() -> Result<(Metric, f64)>,
     ) -> Result<bool> {
         let first = self.scale.mu.is_none();
-        let closely = self.follow != Follow::Loosely && self.rebuild != Rebuild::Always;
+        let closely = self.follow == Follow::Closely && self.rebuild != Rebuild::Always;
         let built_at = self.built_at.as_ref();
         let moved = built_at.map_or(f64::INFINITY, |at| {
             max_atom_displacement(at.view(), positions)
         });
-        let near = if first || (closely && self.rebuild == Rebuild::Cheap) {
-            // The maximum turns the product with an infinite length into 0.
-            moved <= (SAME_PLACE * self.r_nn).max(0.0)
-        } else {
-            match self.rebuild {
-                Rebuild::Always => false,
-                Rebuild::Constant if closely => true,
-                _ => !needs_rebuild(moved, self.r_nn),
-            }
+        let holds = match self.rebuild {
+            _ if first => moved == 0.0,
+            Rebuild::Always => false,
+            Rebuild::Cheap if closely => moved == 0.0,
+            Rebuild::Constant if closely => true,
+            _ => !needs_rebuild(moved, self.r_nn),
         };
-        let kept = self.metric.as_ref().filter(|_| near).map(Metric::unit);
+        let kept = self.metric.as_ref().filter(|_| holds).map(Metric::unit);
         let renewed = kept.is_none();
         let unit = match kept {
             Some(unit) => unit,
@@ -287,13 +288,9 @@ impl Held {
             mu = step.and_then(|step| self.scale.shown_by(&step, &unit));
             self.scale.start = Some((positions.to_owned(), here.clone()));
         }
-        let wanted = match self.follow {
-            Follow::Closely { probe } if closely && self.rebuild != Rebuild::Costly => {
-                first && probe
-            }
-            _ => first || (renewed && self.scale.recalc),
-        };
-        if mu.is_none() && wanted {
+        let probes = !closely || self.rebuild == Rebuild::Costly;
+        let due = first || (renewed && self.scale.recalc);
+        if mu.is_none() && probes && due {
             let ratio = probe(&unit, self.r_nn);
             mu = ratio.and_then(|mu| finish_mu(mu, self.scale.floor)).ok();
         }
@@ -429,7 +426,7 @@ mod tests {
         let s = wave(30, 4);
         for factor in [1.0 / 27.2, 1.0, 23.06, 96.5] {
             let y = metric.apply(s.view()) * factor;
-            let mu = pair_scale(&metric, &s.to_vec(), &y.to_vec()).expect("scale");
+            let mu = pair_scale(&metric, &s.to_vec(), &y.to_vec());
             assert!((mu / factor - 1.0).abs() < 1e-12, "{mu} for {factor}");
         }
     }
@@ -441,19 +438,51 @@ mod tests {
         // An objective that is stiffer than the model along a second direction.
         let y = metric.apply(s.view()) * 2.0 + metric.apply(other.view()) * 0.7;
         let exact = y.dot(&metric.solve(y.view()).expect("solution")) / s.dot(&y);
-        let mu = pair_scale(&metric, &s.to_vec(), &y.to_vec()).expect("scale");
+        let mu = pair_scale(&metric, &s.to_vec(), &y.to_vec());
         assert!(mu > s.dot(&y) / s.dot(&metric.apply(s.view())));
         assert!((mu / exact - 1.0).abs() < 1e-3, "{mu} against {exact}");
     }
 
     #[test]
-    fn a_step_without_positive_curvature_shows_nothing() {
+    fn a_step_at_right_angles_to_its_change_gives_a_bounded_scale() {
+        let metric = chain(40);
+        let (s, other) = (wave(40, 4), wave(40, 7));
+        let (ps, pt) = (metric.apply(s.view()), metric.apply(other.view()));
+        // The part of the second change that the metric sees across the step.
+        let across = &pt - &ps * (s.dot(&pt) / s.dot(&ps));
+        let ratio =
+            (across.dot(&metric.solve(across.view()).expect("solution")) / s.dot(&ps)).sqrt();
+        for along in [0.0, 1e-9, -1e-9, 1e-3, -1e-3] {
+            let y = &across + &(&ps * (along * ratio));
+            let mu = pair_scale(&metric, &s.to_vec(), &y.to_vec());
+            assert!(
+                (mu / (ratio / LEAST_COSINE) - 1.0).abs() < 1e-2,
+                "{along}: {mu}"
+            );
+        }
+        // Either sign of a curvature along the step gives its size.
+        let bent = pair_scale(&metric, &s.to_vec(), &(&ps * -2.0).to_vec());
+        assert!((bent - 2.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_step_without_a_curvature_leaves_the_scale() {
         let metric = chain(12);
-        let s = wave(12, 4);
-        let y = metric.apply(s.view());
-        assert_eq!(pair_scale(&metric, &s.to_vec(), &(-&y).to_vec()), None);
-        assert_eq!(pair_scale(&metric, &[0.0; 12], &y.to_vec()), None);
-        assert_eq!(pair_scale(&metric, &s.to_vec(), &[f64::NAN; 12]), None);
+        let s = wave(12, 4).to_vec();
+        let y = metric.apply(wave(12, 4).view()).to_vec();
+        let scale = Scale::new(None, false).expect("scale");
+        let shown = |s: &[f64], y: &[f64]| {
+            let step = Step {
+                s: s.to_vec(),
+                y: y.to_vec(),
+            };
+            scale.shown_by(&step, &metric)
+        };
+        assert!(shown(&s, &y).is_some());
+        assert_eq!(shown(&[0.0; 12], &y), None);
+        assert_eq!(shown(&s, &[0.0; 12]), None);
+        assert_eq!(shown(&s, &[f64::NAN; 12]), None);
+        assert_eq!(shown(&s, &[f64::INFINITY; 12]), None);
     }
 
     /// A metric whose matrix is `1 + x_0` times the chain, and the number of its
@@ -491,7 +520,7 @@ mod tests {
 
     #[test]
     fn closely_takes_the_matrix_and_the_scale_of_the_last_step() {
-        let mut metric = Growing::new(Rebuild::Cheap, Follow::Closely { probe: false }, None);
+        let mut metric = Growing::new(Rebuild::Cheap, Follow::Closely, None);
         let x0 = Array1::zeros(9);
         let g0 = wave(9, 5);
         assert!(metric.held.metric().is_none());
@@ -531,7 +560,7 @@ mod tests {
 
     #[test]
     fn the_scale_of_the_caller_stays() {
-        let mut metric = Growing::new(Rebuild::Cheap, Follow::Closely { probe: true }, Some(2.5));
+        let mut metric = Growing::new(Rebuild::Cheap, Follow::Closely, Some(2.5));
         let (x0, g0) = (Array1::zeros(9), wave(9, 5));
         metric.refresh(&x0, &g0, 7.0);
         let x1 = &x0 + 0.1;
@@ -545,7 +574,7 @@ mod tests {
 
     #[test]
     fn a_costly_matrix_stays_and_takes_the_scale_of_the_step() {
-        let mut metric = Growing::new(Rebuild::Costly, Follow::Closely { probe: false }, None);
+        let mut metric = Growing::new(Rebuild::Costly, Follow::Closely, None);
         let (x0, g0) = (Array1::zeros(9), wave(9, 5));
         metric.refresh(&x0, &g0, 7.0);
         assert_eq!(metric.mu(), 7.0);
@@ -559,20 +588,19 @@ mod tests {
 
     #[test]
     fn a_new_metric_goes_on_with_the_last_step() {
-        let closely = Follow::Closely { probe: false };
-        let mut old = Growing::new(Rebuild::Cheap, closely, None);
+        let mut old = Growing::new(Rebuild::Cheap, Follow::Closely, None);
         let (x0, g0) = (Array1::zeros(9), wave(9, 5));
         old.refresh(&x0, &g0, 7.0);
         let x1 = &x0 + &(wave(9, 4) * 0.01);
         let rise = chain(9).apply((&x1 - &x0).view()) * 3.0;
         old.held.end_step(&x1, &(&g0 + &rise));
-        let mut new = Growing::new(Rebuild::Cheap, closely, None);
+        let mut new = Growing::new(Rebuild::Cheap, Follow::Closely, None);
         new.held.continue_from(&mut old.held, true);
         new.refresh(&x0, &g0, 7.0);
         assert!((new.mu() - 3.0).abs() < 1e-12);
-        // A step of negative curvature leaves the scale of the metric before.
-        new.held.end_step(&x1, &(&g0 - &rise));
-        let mut last = Growing::new(Rebuild::Cheap, closely, None);
+        // A step that went nowhere leaves the scale of the metric before.
+        new.held.end_step(&x0, &g0);
+        let mut last = Growing::new(Rebuild::Cheap, Follow::Closely, None);
         last.held.continue_from(&mut new.held, true);
         last.refresh(&x1, &g0, 7.0);
         assert_eq!(last.mu(), new.mu());
@@ -580,8 +608,7 @@ mod tests {
 
     #[test]
     fn a_pair_of_the_caller_counts_at_once() {
-        let closely = Follow::Closely { probe: false };
-        let mut metric = Growing::new(Rebuild::Cheap, closely, None);
+        let mut metric = Growing::new(Rebuild::Cheap, Follow::Closely, None);
         let (x0, g0) = (Array1::zeros(9), wave(9, 5));
         let s = wave(9, 4);
         let along = chain(9).apply(s.view());
