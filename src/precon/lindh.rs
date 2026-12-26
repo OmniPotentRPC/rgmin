@@ -640,7 +640,8 @@ pub(crate) struct LindhState {
     z: Vec<i32>,
     ghosts: Vec<Ghost>,
     params: LindhParams,
-    held: Held,
+    lattice: Lattice,
+    pub(super) held: Held,
 }
 
 impl Lindh {
@@ -734,15 +735,21 @@ impl LindhState {
         ghosts: &[Ghost],
         params: &LindhParams,
     ) -> Result<Self> {
+        let mut state = Self::listed(z.to_vec(), ghosts.to_vec(), params.clone())?;
+        let built = blocks_at(&state.lattice, positions, z, ghosts, params, params.c_stab)?;
+        state.held.seed_model(built, positions);
+        Ok(state)
+    }
+
+    /// The atoms without a matrix.
+    fn listed(z: Vec<i32>, ghosts: Vec<Ghost>, params: LindhParams) -> Result<Self> {
         let (settings, lattice) = (params.settings()?, params.lattice()?);
-        let mut held = Held::new(lattice, params.mu, params.recalc_mu, settings)?;
-        let (built, r_nn) = blocks_at(&held.lattice, positions, z, ghosts, params, params.c_stab)?;
-        held.seed(built, r_nn, positions);
         Ok(Self {
-            z: z.to_vec(),
-            ghosts: ghosts.to_vec(),
-            params: params.clone(),
-            held,
+            held: Held::of_model(settings, params.threads, params.mu, params.recalc_mu)?,
+            z,
+            ghosts,
+            params,
+            lattice,
         })
     }
 
@@ -755,35 +762,10 @@ impl LindhState {
         }
         check_numbers(&z, &ghosts)?;
         params.check()?;
-        let (settings, lattice) = (params.settings()?, params.lattice()?);
-        let held = Held::new(lattice, params.mu, params.recalc_mu, settings)?;
-        Ok(Self {
-            z,
-            ghosts,
-            params,
-            held,
-        })
+        Self::listed(z, ghosts, params)
     }
 
-    pub(crate) fn metric(&self) -> Option<&Metric> {
-        self.held.metric.as_ref()
-    }
-
-    pub(crate) fn set_threads(&mut self, threads: Option<usize>) -> Result<()> {
-        self.held.set_threads(threads)?;
-        self.params.threads = threads;
-        Ok(())
-    }
-
-    #[cfg(feature = "capi")]
-    pub(crate) fn threads(&self) -> Option<usize> {
-        self.params.threads
-    }
-
-    pub(crate) fn mu(&self) -> Option<f64> {
-        self.held.mu
-    }
-
+    /// Brings the metric to `positions`, see [`Held::refresh`].
     pub(crate) fn refresh<G>(
         &mut self,
         positions: ArrayView1<f64>,
@@ -791,12 +773,14 @@ impl LindhState {
         grad: G,
     ) -> Result<bool>
     where
-        G: Fn(ArrayView1<f64>) -> Array1<f64>,
+        G: FnMut(ArrayView1<f64>) -> Array1<f64>,
     {
         let (z, ghosts, params) = (&self.z, &self.ghosts, &self.params);
-        self.held.refresh(positions, grad_here, grad, |lattice| {
-            blocks_at(lattice, positions, z, ghosts, params, params.c_stab)
-        })
+        let lattice = &self.lattice;
+        self.held
+            .refresh_model(positions, grad_here, lattice, grad, || {
+                blocks_at(lattice, positions, z, ghosts, params, params.c_stab)
+            })
     }
 }
 

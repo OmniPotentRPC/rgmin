@@ -13,6 +13,7 @@ use crate::error::{Error, Result};
 use crate::fire::{
     FireKind, FirePreparation, fire_after_v1, fire_displacement_into, fire_prepare_v2,
 };
+use crate::frozen::FrozenMask;
 use crate::lbfgs::{EON_FINITE_DIFFERENCE, EON_INVERSE_CURVATURE, EonSeed};
 use crate::report::{Report, Status};
 
@@ -128,9 +129,14 @@ impl Solver {
         F: FnMut(ArrayView1<f64>, &mut Array1<f64>) -> f64,
     {
         let _cells = crate::cell::enter(self.cell_layout());
+        let frozen = self.frozen.clone();
         let mut fill = |x: ArrayView1<f64>, g: &mut Array1<f64>| {
             let _out = crate::cell::enter(None);
-            fill(x, g)
+            let value = fill(x, g);
+            if let Some(mask) = FrozenMask::new(frozen.as_deref(), g.len()) {
+                mask.clear(g);
+            }
+            value
         };
         let fire = self.fire_is_flat();
         if !fire && !self.eon_fill_ok() {
@@ -159,9 +165,8 @@ impl Solver {
     fn eon_fill_ok(&self) -> bool {
         matches!(self.inner, Inner::Lbfgs(_))
             && matches!(self.lbfgs_step(), crate::lbfgs::LbfgsStep::Capped { .. })
-            && matches!(self.manifold, crate::manifold::ManifoldKind::Euclidean)
+            && self.moves_freely()
             && !self.project_rigid
-            && self.exp.is_none()
     }
 
     fn run_eon_fill<F>(
@@ -174,6 +179,8 @@ impl Solver {
         F: FnMut(ArrayView1<f64>, &mut Array1<f64>) -> f64,
     {
         let n = x.len();
+        // The first evaluation replaces the gradient at the cached point.
+        self.end_metric_step();
         if self.last_grad.len() != n {
             self.last_grad = Array1::zeros(n);
         }
@@ -257,6 +264,15 @@ impl Solver {
                 buf
             });
         }
+        if self.precon.is_some() {
+            self.store_x(x);
+            let here = self.last_grad.clone();
+            self.refresh_precon(x, &here, |p| {
+                let mut gradient = Array1::zeros(p.len());
+                let _ = fill(p, &mut gradient);
+                gradient
+            })?;
+        }
         let mut txn = match &mut self.inner {
             Inner::Lbfgs(solver) => solver.begin_txn(),
             _ => {
@@ -283,7 +299,7 @@ impl Solver {
             _ => None,
         };
         self.last_grad = g;
-        let Some(take) = take else {
+        let Some(mut take) = take else {
             if let Inner::Lbfgs(solver) = &mut self.inner {
                 solver.rollback_txn(txn);
             }
@@ -291,6 +307,10 @@ impl Solver {
                 what: "the capped step is zero",
             });
         };
+        // A metric spreads a force on a free coordinate into a frozen one.
+        if let Some(mask) = self.frozen_mask(n) {
+            mask.clear(&mut take.step);
+        }
         self.saved_x.assign(x);
         x.scaled_add(1.0, &take.step);
         let step_owned = take.step;

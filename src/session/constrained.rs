@@ -630,8 +630,8 @@ impl Solver {
         if self.manifold != ManifoldKind::Euclidean && !matches!(&self.overlay, Overlay::Rcg(_)) {
             return Err(unsupported("a manifold other than Euclidean coordinates"));
         }
-        if self.exp.is_some() {
-            return Err(unsupported("the exponential preconditioner"));
+        if let Some(slot) = &self.precon {
+            return Err(unsupported(slot.name()));
         }
         #[cfg(feature = "highs")]
         if self.highs {

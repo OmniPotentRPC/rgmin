@@ -326,18 +326,6 @@ pub(crate) struct Blocks {
     inverses: Option<Vec<[f64; 6]>>,
 }
 
-impl Blocks {
-    pub(crate) fn scale(&mut self, factor: f64) {
-        for v in self.val.iter_mut().flatten().flatten() {
-            *v *= factor;
-        }
-        let unit = 1.0 / factor;
-        for v in self.inverses.iter_mut().flatten().flatten() {
-            *v *= unit;
-        }
-    }
-}
-
 impl Spd for Blocks {
     fn order(&self) -> usize {
         3 * self.diagonal.len()
@@ -463,9 +451,7 @@ mod tests {
             });
             upper.add_pair(s, t, &block);
         }
-        let mut full = upper.finish(4.0).expect("matrix");
-        full.scale(1.7);
-        full
+        upper.finish(4.0).expect("matrix")
     }
 
     #[test]

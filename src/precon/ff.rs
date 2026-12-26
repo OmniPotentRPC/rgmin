@@ -190,7 +190,8 @@ pub(crate) struct FfState {
     morses: Vec<MorseTerm>,
     dihedrals: Vec<DihedralTerm>,
     params: FfParams,
-    held: Held,
+    lattice: Lattice,
+    pub(super) held: Held,
 }
 
 impl Ff {
@@ -278,17 +279,23 @@ impl FfState {
         terms: FfTerms<'_>,
         params: &FfParams,
     ) -> Result<Self> {
+        let mut state = Self::listed(terms, params.clone())?;
+        let built = blocks_at(&state.lattice, positions, &terms, params, params.c_stab)?;
+        state.held.seed_model(built, positions);
+        Ok(state)
+    }
+
+    /// The terms without a matrix.
+    fn listed(terms: FfTerms<'_>, params: FfParams) -> Result<Self> {
         let (settings, lattice) = (params.settings()?, params.lattice()?);
-        let mut held = Held::new(lattice, params.mu, params.recalc_mu, settings)?;
-        let (built, r_nn) = blocks_at(&held.lattice, positions, &terms, params, params.c_stab)?;
-        held.seed(built, r_nn, positions);
         Ok(Self {
+            held: Held::of_model(settings, params.threads, params.mu, params.recalc_mu)?,
             bonds: terms.bonds.to_vec(),
             angles: terms.angles.to_vec(),
             morses: terms.morses.to_vec(),
             dihedrals: terms.dihedrals.to_vec(),
-            params: params.clone(),
-            held,
+            params,
+            lattice,
         })
     }
 
@@ -304,37 +311,15 @@ impl FfState {
             });
         }
         check_c_stab(&params)?;
-        let (settings, lattice) = (params.settings()?, params.lattice()?);
-        let held = Held::new(lattice, params.mu, params.recalc_mu, settings)?;
-        Ok(Self {
-            bonds,
-            angles,
-            morses: Vec::new(),
-            dihedrals: Vec::new(),
-            params,
-            held,
-        })
+        let terms = FfTerms {
+            bonds: &bonds,
+            angles: &angles,
+            ..FfTerms::default()
+        };
+        Self::listed(terms, params)
     }
 
-    pub(crate) fn metric(&self) -> Option<&Metric> {
-        self.held.metric.as_ref()
-    }
-
-    pub(crate) fn set_threads(&mut self, threads: Option<usize>) -> Result<()> {
-        self.held.set_threads(threads)?;
-        self.params.threads = threads;
-        Ok(())
-    }
-
-    #[cfg(feature = "capi")]
-    pub(crate) fn threads(&self) -> Option<usize> {
-        self.params.threads
-    }
-
-    pub(crate) fn mu(&self) -> Option<f64> {
-        self.held.mu
-    }
-
+    /// Brings the metric to `positions`, see [`Held::refresh`].
     pub(crate) fn refresh<G>(
         &mut self,
         positions: ArrayView1<f64>,
@@ -342,7 +327,7 @@ impl FfState {
         grad: G,
     ) -> Result<bool>
     where
-        G: Fn(ArrayView1<f64>) -> Array1<f64>,
+        G: FnMut(ArrayView1<f64>) -> Array1<f64>,
     {
         let terms = FfTerms {
             bonds: &self.bonds,
@@ -350,10 +335,11 @@ impl FfState {
             morses: &self.morses,
             dihedrals: &self.dihedrals,
         };
-        let params = &self.params;
-        self.held.refresh(positions, grad_here, grad, |lattice| {
-            blocks_at(lattice, positions, &terms, params, params.c_stab)
-        })
+        let (params, lattice) = (&self.params, &self.lattice);
+        self.held
+            .refresh_model(positions, grad_here, lattice, grad, || {
+                blocks_at(lattice, positions, &terms, params, params.c_stab)
+            })
     }
 }
 

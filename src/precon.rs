@@ -58,6 +58,7 @@ mod descriptor;
 mod exec;
 mod ff;
 pub(crate) mod geom;
+mod held;
 pub(crate) mod lindh;
 mod scalar;
 mod select;
@@ -73,6 +74,7 @@ pub use ff::{
     AngleTerm, BondTerm, DihedralTerm, Ff, FfParams, FfTerms, MorseTerm, bonded_terms,
     bonded_terms_in_cell,
 };
+pub(crate) use held::{Follow, Held};
 pub(crate) use lindh::LindhState;
 pub use lindh::{Ghost, Lindh, LindhParams};
 pub use select::{GeometryKind, N_LINDH, OptimizerFamily, PreconChoice, select_precon};
@@ -159,7 +161,7 @@ use blocks::Blocks;
 #[cfg(any(test, feature = "descriptor"))]
 use csr::Csr;
 use exec::Crew;
-use geom::Lattice;
+use held::{Rebuild, Scale};
 use scalar::{AnchorRow, BondRow, PAIR_PIECE, ScalarCsr};
 use solve::{Spd, Workspace};
 
@@ -351,15 +353,6 @@ impl Matrix {
         }
     }
 
-    fn scale(&mut self, factor: f64) {
-        match self {
-            Self::Scalar(matrix) => matrix.scale(factor),
-            Self::Blocks(matrix) => matrix.scale(factor),
-            #[cfg(any(test, feature = "descriptor"))]
-            Self::Rows(matrix) => matrix.scale(factor),
-        }
-    }
-
     /// Atoms from which a product and a solve are worth more than one thread.
     fn gates(&self) -> (usize, usize) {
         match self {
@@ -369,11 +362,15 @@ impl Matrix {
     }
 }
 
-/// Sparse SPD metric. `apply` is `P v`. `solve` is `P x = rhs`.
+/// Sparse SPD metric `P`, a multiple of a stored matrix. `apply` is `P v`.
+/// `solve` is `P x = rhs`.
 #[derive(Debug)]
 pub(crate) struct Metric {
     matrix: Arc<Matrix>,
+    /// `P` is this multiple of `matrix`.
+    scale: f64,
     settings: Settings,
+    /// Vectors of the solves with `matrix`.
     work: Arc<Mutex<Workspace>>,
 }
 
@@ -392,6 +389,7 @@ impl Metric {
     fn new(matrix: Matrix, settings: Settings) -> Self {
         Self {
             matrix: Arc::new(matrix),
+            scale: 1.0,
             settings,
             work: Arc::default(),
         }
@@ -406,6 +404,7 @@ impl Metric {
     pub(crate) fn shared(&self) -> Self {
         Self {
             matrix: Arc::clone(&self.matrix),
+            scale: self.scale,
             settings: self.settings.clone(),
             work: Arc::clone(&self.work),
         }
@@ -428,7 +427,7 @@ impl Metric {
     }
 
     pub(crate) fn to_dense(&self) -> Array2<f64> {
-        self.matrix.spd().to_dense()
+        self.matrix.spd().to_dense() * self.scale
     }
 
     /// Runs `work` on the threads of the metric from `gate` atoms on.
@@ -440,6 +439,11 @@ impl Metric {
     pub(crate) fn product(&self, x: &[f64], y: &mut [f64]) {
         let (gate, _) = self.matrix.gates();
         self.run(gate, |crew| self.matrix.spd().product(x, y, crew));
+        if self.scale != 1.0 {
+            for v in y {
+                *v *= self.scale;
+            }
+        }
     }
 
     /// `P v`. Zeros when `v` has another length.
@@ -478,7 +482,7 @@ impl Metric {
     ) -> Option<(Array1<f64>, usize)> {
         let (matrix, rhs) = (self.matrix.spd(), contiguous_slice(rhs));
         let (x, steps) = solve::solve_pcg(matrix, &rhs, self.settings.rtol, warm, work, crew)?;
-        Some((Array1::from_vec(x), steps))
+        Some((Array1::from_vec(self.descaled(x)?), steps))
     }
 
     /// Steps of a solve from zero. The last solution stays.
@@ -493,106 +497,41 @@ impl Metric {
     /// An approximate `P^-1 b`, see [`solve::solve_loosely`].
     pub(crate) fn solve_loosely(&self, b: &[f64], rtol: f64, limit: usize) -> Option<Vec<f64>> {
         let (_, gate) = self.matrix.gates();
-        self.run(gate, |crew| {
+        let solved = self.run(gate, |crew| {
             solve::solve_loosely(self.matrix.spd(), b, rtol, limit, crew)
-        })
+        });
+        self.descaled(solved?)
     }
 
-    /// `μ P`. Lindh and FF assemble the model at scale 1 and apply the
-    /// estimated energy scale here, the same place Exp folds `μ` into
-    /// the matrix.
+    /// The solution with this metric for the solution `x` with the stored
+    /// matrix. `None` when a number overflows.
+    fn descaled(&self, mut x: Vec<f64>) -> Option<Vec<f64>> {
+        if self.scale != 1.0 {
+            for v in &mut x {
+                *v /= self.scale;
+            }
+        }
+        x.iter().all(|v| v.is_finite()).then_some(x)
+    }
+
+    /// This metric times `mu`. The last solution of its vectors stays usable,
+    /// because it belongs to the stored matrix.
     pub(crate) fn scaled(mut self, mu: f64) -> Self {
-        Arc::make_mut(&mut self.matrix).scale(mu);
-        self.work = Arc::default();
+        self.scale *= mu;
         self
+    }
+
+    /// The stored matrix as a metric.
+    fn unit(&self) -> Self {
+        Self {
+            scale: 1.0,
+            ..self.shared()
+        }
     }
 }
 
 fn positive(diagonal: &[f64]) -> bool {
     diagonal.iter().all(|d| d.is_finite() && *d > 0.0)
-}
-
-/// The scaled matrix of a bonded metric, and the geometry it was built at.
-#[derive(Clone, Debug)]
-struct Held {
-    lattice: Lattice,
-    settings: Settings,
-    metric: Option<Metric>,
-    mu: Option<f64>,
-    /// Estimate `μ` again whenever the matrix is rebuilt.
-    recalc_mu: bool,
-    r_nn: f64,
-    built_at: Option<Array1<f64>>,
-}
-
-impl Held {
-    /// No matrix yet. The first refresh builds one.
-    fn new(lattice: Lattice, mu: Option<f64>, recalc_mu: bool, settings: Settings) -> Result<Self> {
-        Ok(Self {
-            lattice,
-            settings,
-            metric: None,
-            mu: usable_mu(mu)?,
-            recalc_mu,
-            r_nn: 1.0,
-            built_at: None,
-        })
-    }
-
-    fn set_threads(&mut self, threads: Option<usize>) -> Result<()> {
-        self.settings.exec = Exec::new(threads)?;
-        if let Some(metric) = &mut self.metric {
-            metric.set_exec(&self.settings.exec);
-        }
-        Ok(())
-    }
-
-    /// Takes the model `built` at `positions`. Without a scale it waits for
-    /// the first refresh, which has a gradient to estimate one.
-    fn seed(&mut self, built: Blocks, r_nn: f64, positions: ArrayView1<f64>) {
-        self.r_nn = r_nn;
-        if let Some(mu) = self.mu {
-            let metric = Metric::of_blocks(built, self.settings.clone());
-            self.metric = Some(metric.scaled(mu));
-            self.built_at = Some(positions.to_owned());
-        }
-    }
-
-    /// Builds the matrix again when an atom has moved far enough. `build`
-    /// returns the model at scale 1 and its nearest-neighbour distance.
-    /// `Ok(true)` when the matrix was replaced.
-    fn refresh<G, B>(
-        &mut self,
-        positions: ArrayView1<f64>,
-        grad_here: &Array1<f64>,
-        grad: G,
-        build: B,
-    ) -> Result<bool>
-    where
-        G: Fn(ArrayView1<f64>) -> Array1<f64>,
-        B: FnOnce(&Lattice) -> Result<(Blocks, f64)>,
-    {
-        let near = |at: &Array1<f64>| {
-            !needs_rebuild(max_atom_displacement(at.view(), positions), self.r_nn)
-        };
-        if self.metric.is_some() && !self.recalc_mu && self.built_at.as_ref().is_some_and(near) {
-            return Ok(false);
-        }
-        let (built, r_nn) = build(&self.lattice)?;
-        let built = Metric::of_blocks(built, self.settings.clone());
-        self.r_nn = r_nn;
-        if self.mu.is_none() || self.recalc_mu {
-            let lengths = Some(self.lattice.extents());
-            if let Ok(mu) = model_scale(&built, positions, r_nn, lengths, grad_here, grad) {
-                self.mu = Some(mu);
-            }
-        }
-        // A failed estimate keeps the scale of the last one.
-        let mu = *self.mu.get_or_insert(1.0);
-        self.metric = Some(built.scaled(mu));
-        self.built_at = Some(positions.to_owned());
-        Ok(true)
-    }
 }
 
 fn usable_mu(mu: Option<f64>) -> Result<Option<f64>> {
@@ -620,20 +559,17 @@ pub struct Exp {
     metric: Metric,
 }
 
-/// Session copy of the neighbour list and the current factor.
+/// Session copy of the neighbour list and the metric built with it.
 #[derive(Clone, Debug)]
 pub(crate) struct ExpState {
     neighbours: Neighbours,
     params: ExpParams,
-    settings: Settings,
-    mu: Option<f64>,
     r_nn: f64,
-    matrix: Option<Exp>,
     /// `r_nn` is filled from the first real geometry.
     r_nn_pending: bool,
-    /// Positions of the last assembly. The matrix is held while the
-    /// largest atomic move stays within `r_nn / 2`.
-    built_at: Option<Array1<f64>>,
+    held: Held,
+    /// Positions that the list belongs to, see [`Self::hold`].
+    listed_at: Option<Array1<f64>>,
 }
 
 impl Exp {
@@ -817,18 +753,13 @@ impl ExpState {
     ) -> Result<Self> {
         atom_count(positions)?;
         check_lists(neighbours)?;
-        let mut state = Self {
-            neighbours: neighbours.clone(),
-            params: params.clone(),
-            settings: params.settings()?,
-            mu: None,
-            r_nn: resolve_r_nn(positions, neighbours, params)?,
-            matrix: None,
-            r_nn_pending: false,
-            built_at: None,
-        };
-        if let Some(mu) = params.mu {
-            state.build(positions, mu)?;
+        let r_nn = resolve_r_nn(positions, neighbours, params)?;
+        let mut state = Self::listed(neighbours.clone(), params.clone(), r_nn)?;
+        if params.mu.is_some() {
+            let settings = state.held.settings.clone();
+            let unit = Exp::assemble_on(positions, neighbours, params, 1.0, r_nn, settings)?;
+            state.held.seed((unit.metric, r_nn), positions);
+            state.listed_at = Some(positions.to_owned());
         }
         Ok(state)
     }
@@ -839,76 +770,57 @@ impl ExpState {
     #[cfg(feature = "capi")]
     pub(crate) fn deferred(neighbours: Neighbours, params: ExpParams) -> Result<Self> {
         check_lists(&neighbours)?;
-        if !(params.a.is_finite() && params.c_stab.is_finite() && params.c_stab > 0.0) {
+        if !(params.a.is_finite() && positive(&[params.c_stab])) {
             return Err(Error::Precon {
                 what: "A or c_stab is not usable",
             });
         }
         let r_nn = params.r_nn.unwrap_or(1.0);
-        if !(r_nn.is_finite() && r_nn > 0.0) {
+        if !positive(&[r_nn]) {
             return Err(Error::Precon {
                 what: "r_nn is not positive",
             });
         }
+        let r_nn_pending = params.r_nn.is_none();
         Ok(Self {
-            settings: params.settings()?,
-            mu: usable_mu(params.mu)?,
-            r_nn,
-            r_nn_pending: params.r_nn.is_none(),
-            neighbours,
-            params,
-            matrix: None,
-            built_at: None,
+            r_nn_pending,
+            ..Self::listed(neighbours, params, r_nn)?
         })
     }
 
-    /// Assembles `P` at `positions` with the scale `mu`.
-    fn build(&mut self, positions: ArrayView1<f64>, mu: f64) -> Result<()> {
-        self.matrix = Some(Exp::assemble_on(
-            positions,
-            &self.neighbours,
-            &self.params,
-            mu,
-            self.r_nn,
-            self.settings.clone(),
-        )?);
-        self.mu = Some(mu);
-        self.built_at = Some(positions.to_owned());
-        Ok(())
+    /// The list without a matrix.
+    fn listed(neighbours: Neighbours, params: ExpParams, r_nn: f64) -> Result<Self> {
+        let rebuild = match (params.recalc_mu, neighbours.r.is_empty()) {
+            (true, _) => Rebuild::Always,
+            (false, true) => Rebuild::Cheap,
+            // The weights come from the distances of the caller.
+            (false, false) => Rebuild::Constant,
+        };
+        let settings = params.settings()?;
+        let mut scale = Scale::new(params.mu, params.recalc_mu)?;
+        scale.floor = params.floor_mu;
+        Ok(Self {
+            held: Held::new(settings, params.threads, rebuild, scale),
+            neighbours,
+            params,
+            r_nn,
+            r_nn_pending: false,
+            listed_at: None,
+        })
     }
 
-    pub(crate) fn set_threads(&mut self, threads: Option<usize>) -> Result<()> {
-        self.settings.exec = Exec::new(threads)?;
-        self.params.threads = threads;
-        if let Some(matrix) = &mut self.matrix {
-            matrix.metric.set_exec(&self.settings.exec);
-        }
-        Ok(())
-    }
-
-    #[cfg(feature = "capi")]
+    #[cfg(all(test, feature = "capi"))]
     pub(crate) fn threads(&self) -> Option<usize> {
-        self.params.threads
-    }
-
-    pub(crate) fn mu(&self) -> Option<f64> {
-        self.mu
+        self.held.threads()
     }
 
     /// The next estimate uses the ASE cap when `on` is true.
     pub(crate) fn set_floor_mu(&mut self, on: bool) {
-        self.params.floor_mu = on;
+        self.held.scale.floor = on;
     }
 
-    pub(crate) fn matrix(&self) -> Option<&Exp> {
-        self.matrix.as_ref()
-    }
-
-    /// Rebuild `P` at `positions` when the hold has lapsed.
-    ///
-    /// Estimates `μ` when it is unset or [`ExpParams::recalc_mu`] is set.
-    /// `grad_here` is `∇E(positions)`. `Ok(true)` means the matrix was
-    /// replaced. `Ok(false)` means the previous matrix is still in use.
+    /// Brings `P` to `positions`, see [`Held::refresh`]. `grad_here` is
+    /// `∇E(positions)`.
     pub(crate) fn refresh<G>(
         &mut self,
         positions: ArrayView1<f64>,
@@ -916,64 +828,59 @@ impl ExpState {
         grad: G,
     ) -> Result<bool>
     where
-        G: Fn(ArrayView1<f64>) -> Array1<f64>,
+        G: FnMut(ArrayView1<f64>) -> Array1<f64>,
     {
         if self.r_nn_pending
             && let Some(r) = nearest_neighbour_distance(positions, &self.neighbours)
         {
             self.r_nn = r;
             self.r_nn_pending = false;
+            self.held.forget_place();
         }
-        if self.hold(positions) {
-            return Ok(false);
+        if !self.hold(positions) {
+            self.listed_at = Some(positions.to_owned());
         }
-        if self.mu.is_none() || self.params.recalc_mu {
-            // A failed estimate keeps the scale of the last one.
-            if let Ok(mu) = estimate_mu_with(
-                positions,
-                &self.neighbours,
-                &self.params,
-                self.settings.clone(),
-                self.r_nn,
-                Some(grad_here),
-                grad,
-            ) {
-                self.mu = Some(mu);
-            }
-        }
-        self.build(positions, self.mu.unwrap_or(1.0))?;
-        Ok(true)
+        let (neighbours, params, r_nn) = (&self.neighbours, &self.params, self.r_nn);
+        let settings = self.held.settings.clone();
+        self.held.refresh(
+            positions,
+            grad_here,
+            |unit, r_nn, frozen| {
+                let (lengths, here) = (params.lengths, Some(grad_here));
+                probe_ratio(unit, positions, r_nn, lengths, frozen, here, grad)
+            },
+            || {
+                let unit = Exp::assemble_on(positions, neighbours, params, 1.0, r_nn, settings)?;
+                Ok((unit.metric, r_nn))
+            },
+        )
     }
 
+    /// Whether the neighbour list still serves `positions`. It does until an
+    /// atom has moved `r_nn / 2` from where the caller made it, or from where
+    /// the metric went on with it after that.
     pub(crate) fn hold(&self, positions: ArrayView1<f64>) -> bool {
-        if self.r_nn_pending || self.matrix.is_none() || self.mu.is_none() || self.params.recalc_mu
-        {
-            return false;
-        }
-        self.built_at.as_ref().is_some_and(|prev| {
-            !needs_rebuild(max_atom_displacement(prev.view(), positions), self.r_nn)
-        })
+        let near = |at: &Array1<f64>| {
+            !needs_rebuild(max_atom_displacement(at.view(), positions), self.r_nn)
+        };
+        !self.r_nn_pending
+            && !self.params.recalc_mu
+            && self.held.metric().is_some()
+            && self.listed_at.as_ref().is_some_and(near)
     }
 
     /// A diagonal metric that refresh will not replace. For the
     /// preconditioned-CG unit test.
     #[cfg(test)]
     pub(crate) fn holding_diagonal(diag: &[f64], positions: ArrayView1<f64>) -> Self {
-        Self {
-            neighbours: Neighbours::default(),
-            params: ExpParams {
-                mu: Some(1.0),
-                r_nn: Some(TEST_HOLD_R_NN),
-                recalc_mu: false,
-                ..ExpParams::default()
-            },
-            settings: Settings::on(Exec::default()),
-            mu: Some(1.0),
-            r_nn: TEST_HOLD_R_NN,
-            matrix: Some(Exp::diagonal(diag)),
-            r_nn_pending: false,
-            built_at: Some(positions.to_owned()),
-        }
+        let params = ExpParams::default().with_mu(1.0).with_r_nn(TEST_HOLD_R_NN);
+        let listed = Self::listed(Neighbours::default(), params, TEST_HOLD_R_NN);
+        let mut state = listed.expect("parameters");
+        state.held.rebuild = Rebuild::Constant;
+        let unit = Exp::diagonal(diag).metric;
+        state.held.seed((unit, TEST_HOLD_R_NN), positions);
+        state.listed_at = Some(positions.to_owned());
+        state
     }
 }
 
@@ -1022,26 +929,58 @@ pub(crate) enum Slot {
 }
 
 impl Slot {
-    pub(crate) fn metric(&self) -> Option<&Metric> {
+    /// The metric as an error message names it.
+    pub(crate) fn name(&self) -> &'static str {
         match self {
-            Self::Exp(state) => state.matrix().map(Exp::metric),
-            Self::Lindh(state) => state.metric(),
-            Self::Ff(state) => state.metric(),
+            Self::Exp(_) => "the exponential preconditioner",
+            Self::Lindh(_) => "the Lindh preconditioner",
+            Self::Ff(_) => "the force-field preconditioner",
             #[cfg(feature = "descriptor")]
-            Self::Descriptor(state) => state.metric(),
+            Self::Descriptor(_) => "the descriptor preconditioner",
         }
     }
 
-    /// `Ok(true)` when the installed matrix was replaced.
+    pub(crate) fn held(&self) -> &Held {
+        match self {
+            Self::Exp(state) => &state.held,
+            Self::Lindh(state) => &state.held,
+            Self::Ff(state) => &state.held,
+            #[cfg(feature = "descriptor")]
+            Self::Descriptor(state) => &state.held,
+        }
+    }
+
+    pub(crate) fn held_mut(&mut self) -> &mut Held {
+        match self {
+            Self::Exp(state) => &mut state.held,
+            Self::Lindh(state) => &mut state.held,
+            Self::Ff(state) => &mut state.held,
+            #[cfg(feature = "descriptor")]
+            Self::Descriptor(state) => &mut state.held,
+        }
+    }
+
+    pub(crate) fn metric(&self) -> Option<&Metric> {
+        self.held().metric()
+    }
+
+    /// Brings the metric to `positions`, where the gradient is `grad_here`, as
+    /// closely as `follow` asks for. A probe of the scale leaves the
+    /// coordinates that `frozen` marks. `Ok(true)` when the matrix was replaced.
     pub(crate) fn refresh<G>(
         &mut self,
         positions: ArrayView1<f64>,
         grad_here: &Array1<f64>,
+        follow: Follow,
+        frozen: Option<&[u8]>,
         grad: G,
     ) -> Result<bool>
     where
-        G: Fn(ArrayView1<f64>) -> Array1<f64>,
+        G: FnMut(ArrayView1<f64>) -> Array1<f64>,
     {
+        let held = self.held_mut();
+        held.follow = follow;
+        held.frozen = frozen.map(<[u8]>::to_vec);
         match self {
             Self::Exp(state) => state.refresh(positions, grad_here, grad),
             Self::Lindh(state) => state.refresh(positions, grad_here, grad),
@@ -1051,24 +990,10 @@ impl Slot {
         }
     }
 
-    pub(crate) fn scale(&self) -> Option<f64> {
-        match self {
-            Self::Exp(state) => state.mu(),
-            Self::Lindh(state) => state.mu(),
-            Self::Ff(state) => state.mu(),
-            #[cfg(feature = "descriptor")]
-            Self::Descriptor(state) => state.mu(),
-        }
-    }
-
-    pub(crate) fn set_threads(&mut self, threads: Option<usize>) -> Result<()> {
-        match self {
-            Self::Exp(state) => state.set_threads(threads),
-            Self::Lindh(state) => state.set_threads(threads),
-            Self::Ff(state) => state.set_threads(threads),
-            #[cfg(feature = "descriptor")]
-            Self::Descriptor(state) => state.set_threads(threads),
-        }
+    /// Goes on with the last step of the metric that this one replaces.
+    pub(crate) fn continue_from(&mut self, old: &mut Self) {
+        let same_kind = std::mem::discriminant(self) == std::mem::discriminant(old);
+        self.held_mut().continue_from(old.held_mut(), same_kind);
     }
 }
 
@@ -1168,53 +1093,28 @@ where
     G: Fn(ArrayView1<f64>) -> Array1<f64>,
 {
     let r_nn = resolve_r_nn(positions, neighbours, params)?;
-    let settings = params.settings()?;
-    estimate_mu_with(positions, neighbours, params, settings, r_nn, None, grad)
-}
-
-/// The scale of [`estimate_mu`]. `grad_here` is `∇E(positions)` when the caller
-/// has it.
-fn estimate_mu_with<G>(
-    positions: ArrayView1<f64>,
-    neighbours: &Neighbours,
-    params: &ExpParams,
-    settings: Settings,
-    r_nn: f64,
-    grad_here: Option<&Array1<f64>>,
-    grad: G,
-) -> Result<f64>
-where
-    G: Fn(ArrayView1<f64>) -> Array1<f64>,
-{
     // The probe takes one product and no solve, so it needs no factor.
-    let params = ExpParams {
-        pc: ExpPcKind::Jacobi,
-        ..params.clone()
-    };
-    let unit = Exp::assemble_on(positions, neighbours, &params, 1.0, r_nn, settings)?;
-    let ratio = probe_ratio(
-        &unit.metric,
-        positions,
-        r_nn,
-        params.lengths,
-        grad_here,
-        grad,
-    )?;
+    let plain = params.clone().with_pc(ExpPcKind::Jacobi);
+    let unit = Exp::assemble(positions, neighbours, &plain, 1.0, r_nn)?;
+    let lengths = params.lengths;
+    let ratio = probe_ratio(&unit.metric, positions, r_nn, lengths, None, None, grad)?;
     finish_mu(ratio, params.floor_mu)
 }
 
 /// `vᵀ (∇E(x+v) - ∇E(x)) / vᵀ P v` for the [`sine_probe`] `v` and a metric `P`
-/// at scale 1. `grad_here` is `∇E(x)` when the caller has it.
+/// at scale 1. `v` is zero where `frozen` marks a coordinate. `grad_here` is
+/// `∇E(x)` when the caller has it.
 fn probe_ratio<G>(
     metric: &Metric,
     positions: ArrayView1<f64>,
     r_nn: f64,
     lengths: Option<[f64; 3]>,
+    frozen: Option<&[u8]>,
     grad_here: Option<&Array1<f64>>,
-    grad: G,
+    mut grad: G,
 ) -> Result<f64>
 where
-    G: Fn(ArrayView1<f64>) -> Array1<f64>,
+    G: FnMut(ArrayView1<f64>) -> Array1<f64>,
 {
     let check = |gradient: &Array1<f64>| {
         if gradient.len() == positions.len() {
@@ -1233,7 +1133,10 @@ where
         }
     };
     check(here)?;
-    let v = sine_probe(positions, r_nn, lengths);
+    let mut v = sine_probe(positions, r_nn, lengths);
+    if let Some(mask) = crate::frozen::FrozenMask::new(frozen, v.len()) {
+        mask.clear(&mut v);
+    }
     let there = grad((&positions + &v).view());
     check(&there)?;
     let mut numerator = crate::vecops::Acc::new();
@@ -1272,25 +1175,6 @@ fn finish_mu(mu: f64, floor: bool) -> Result<f64> {
         });
     }
     Ok(mu)
-}
-
-/// `μ = vᵀ (∇E(x+v) - ∇E(x)) / vᵀ P v` for a model already at scale 1.
-///
-/// The probe is [`sine_probe`]. A nonpositive ratio is an error. The
-/// session then keeps the previous scale, or `1` if it has none.
-pub(crate) fn model_scale<G>(
-    metric: &Metric,
-    positions: ArrayView1<f64>,
-    r_nn: f64,
-    lengths: Option<[f64; 3]>,
-    grad_here: &Array1<f64>,
-    grad: G,
-) -> Result<f64>
-where
-    G: Fn(ArrayView1<f64>) -> Array1<f64>,
-{
-    let ratio = probe_ratio(metric, positions, r_nn, lengths, Some(grad_here), grad)?;
-    finish_mu(ratio, false)
 }
 
 fn resolve_r_nn(
@@ -1672,7 +1556,13 @@ mod tests {
         assert_eq!(steps(exp.metric()), 0);
         assert_eq!(steps(&exp.metric().shared()), 0);
         assert_eq!(steps(exp.clone().metric()), cold);
-        assert_eq!(steps(&exp.metric().shared().scaled(2.0)), cold);
+        // Nor does the scale touch it.
+        let double = exp.metric().shared().scaled(2.0);
+        assert_eq!(steps(&double), 0);
+        let half = double.solve(rhs.view()).expect("pcg");
+        assert_eq!(half, exp.solve(rhs.view()).expect("pcg") * 0.5);
+        assert_eq!(double.to_dense(), exp.to_dense() * 2.0);
+        assert_eq!(double.apply(rhs.view()), exp.apply(rhs.view()) * 2.0);
         assert_eq!(exp.solve_iterations(rhs.view()), Some(cold));
     }
 
