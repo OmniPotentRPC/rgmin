@@ -51,6 +51,7 @@ pub mod banded;
 mod bb;
 #[cfg(feature = "highs")]
 mod box_objective;
+mod cell;
 /// Opt-in cell and position objective in ASE cell-filter coordinates.
 pub mod cell_filter;
 /// A-posteriori Newton--Kantorovich, adjoint, Morse-gap and

@@ -93,7 +93,7 @@ typedef struct rgmin_abi_stamp_t {
 } rgmin_abi_stamp_t;
 
 #define RGMIN_ABI_VERSION_MAJOR 1
-#define RGMIN_ABI_VERSION_MINOR 79
+#define RGMIN_ABI_VERSION_MINOR 80
 /* 37 linesearch, 38 lbfgs_direction, 39 rgmin_lowest_eigenpairs.
  * 40 is the 0.6.0 union with the 0.5.2 C surface.
  * 41 rgmin_manifold_handle_t, 42 rgmin_lowest_eigenpairs_ex,
@@ -166,7 +166,9 @@ typedef struct rgmin_abi_stamp_t {
  *    is not one mass per atom returns RGMIN_INVALID_PARAMETER and leaves
  *    the stored table unchanged. An empty table or a null pointer still
  *    clears to unit mass. A null session returns RGMIN_INVALID_PARAMETER.
- *    No struct changes, so the layout revision stays 7. */
+ *    No struct changes, so the layout revision stays 7.
+ * 80 rgmin_solver_set_cell_block. No struct changes, so the layout
+ *    revision stays 7. */
 #define RGMIN_ABI_LAYOUT_REVISION 7
 /* Layout revision 7. rgmin_control_t is maxiter, gtol, istep, memory,
  * maxmove, noise_eps, noise_c, require_convergence, noise_eps_f.
@@ -806,6 +808,20 @@ _Static_assert(sizeof(rgmin_stop_norm_t) == sizeof(int32_t),
 /** Select the stop norm. TWO is the default. Returns 0, or 1 on a null
  *  session or an unknown integer. ABI minor 29. */
 int32_t rgmin_solver_set_stop_norm(rgmin_solver_t *solver, rgmin_stop_norm_t norm);
+/** Read \c [at, dim) as cell coordinates, such as the box degrees of
+ *  freedom a variable-cell relaxation appends to the 3N atom coordinates.
+ *  The per-atom cap and MAX_ATOM then group only \c [0, at) in (x, y, z)
+ *  triples and count each cell coordinate on its own. Under the per-atom
+ *  cap a cell coordinate moves at most \a maxmove in one step; a longer
+ *  step is scaled down as a whole. A non-positive or NaN \a maxmove
+ *  bounds it by the per-atom cap and +inf leaves it free. Without a
+ *  per-atom cap the cell is not capped either. \a at is a multiple of 3
+ *  no larger than \c dim; \c at == dim removes the block. Sessions on a
+ *  manifold other than the Euclidean one ignore it. Returns
+ *  RGMIN_INVALID_PARAMETER on a null session or a refused \a at.
+ *  ABI minor 80. */
+rgmin_status_t rgmin_solver_set_cell_block(rgmin_solver_t *solver, size_t at,
+                                           double maxmove);
 /** Nonzero opts a later run into \c RGMIN_UNMET_STOP. One step is
  *  unchanged. ABI minor 49. */
 void rgmin_solver_set_error_on_unmet(rgmin_solver_t *solver, int32_t on);

@@ -89,7 +89,7 @@ python3 docs/figures/architecture/draw_hourglass.py
 - =rgmin_solver_create= / =rgmin_solver_step= / =rgmin_solver_free= ::
   The session half of the waist.
   Callbacks are arguments of each step, not stored on the handle.
-  =include/rgmin.h= sets =abi_major= 1, =abi_minor= 79 and
+  =include/rgmin.h= sets =abi_major= 1, =abi_minor= 80 and
   =layout_revision= 7.
   Minor 49 adds =StopReason= on the report, the opt-in unmet-stop
   error, and the backward-error polish. A zero iteration budget
@@ -175,6 +175,8 @@ python3 docs/figures/architecture/draw_hourglass.py
   next exponential energy-scale estimate that is finite and below 1
   becomes 1. The default is off. No struct changes, so the layout
   revision stays 7.
+  Minor 80 adds =rgmin_solver_set_cell_block=. No struct changes, so
+  the layout revision stays 7.
   =rgmin_abi_compatible= checks the major version and the layout revision only.
 - =DistanceConstraints= :: Holonomic atom-pair distances for a session.
   SHAKE, LINCS and SETTLE return each trial to the set.

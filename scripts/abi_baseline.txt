@@ -131,6 +131,7 @@ rgmin_solver_set_backward_polish
 rgmin_solver_set_box
 rgmin_solver_set_broken_axes
 rgmin_solver_set_cautious
+rgmin_solver_set_cell_block
 rgmin_solver_set_centered_matrix
 rgmin_solver_set_cg_probe
 rgmin_solver_set_complex_circle

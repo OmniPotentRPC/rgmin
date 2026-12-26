@@ -319,6 +319,9 @@ fn max_atom_slice(step: &[f64]) -> f64 {
     let mut max_atom = 0.0;
     let mut i = 0;
     let n = step.len();
+    if let Some(cell) = crate::cell::active(n) {
+        return cell.max_motion(n, |k| step[k]);
+    }
     while i + 3 <= n {
         let r2 = crate::vecops::dot_slice(&step[i..i + 3], &step[i..i + 3]);
         if r2 > max_atom * max_atom {
