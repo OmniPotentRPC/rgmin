@@ -88,9 +88,10 @@ Raw repeats are `bench/raw/beat.csv`. Directional curvatures are
 | water 16 | 48 | skip | 931 | -1.560236e2 | 10.33 | yes |
 | water 16 | 48 | tuned m8/0.4 | 1157 | -1.561186e2 | 11.62 | yes |
 
-Lindh is not run above 700 atoms. The banded factor refuses a pattern
-whose elimination would exceed about 8e8 flops, which is the Gupta Pt
-slab, the Cu slab, and the Cu nanoparticle.
+Lindh is not run above 700 atoms in this table. The banded factor of
+these runs refuses a pattern whose elimination would exceed about 8e8
+flops, which is the Gupta Pt slab, the Cu slab, and the Cu
+nanoparticle. `lindh-scale.md` has all nine problems.
 
 ## What each arm is
 
@@ -115,7 +116,10 @@ gate is open.
 factored by a banded Cholesky after reverse Cuthill–McKee, and used as
 `H0`. `lindh-atom` keeps that direction when it is longer than the cap
 instead of falling back to the force. Parameters are the Bakken and
-Helgaker table of the 1995 constants. Torsions are omitted.
+Helgaker table of the 1995 constants. Torsions are omitted. The rows
+here are one start each with that factor. The solve is conjugate
+gradients today, and `lindh-scale.md` has the calls from many starts
+and the cost of a step with it.
 
 `compact` solves `(B + λ I) s = -g` in the Byrd–Nocedal–Schnabel
 product and picks `λ` so the longest atom equals the cap. A short
