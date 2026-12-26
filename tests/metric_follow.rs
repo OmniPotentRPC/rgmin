@@ -356,7 +356,10 @@ fn a_frozen_atom_stays_at_every_evaluation() {
                     }
                     (energy, gradient)
                 });
-                let mut solver = Solver::new(method.clone(), control(1.0), COORDINATES);
+                // FIRE takes the first step as its time step.
+                let istep = if name == "FIRE" { 0.1 } else { 1.0 };
+                let control = control(1.0).with_istep(istep);
+                let mut solver = Solver::new(method.clone(), control, COORDINATES);
                 choose(&mut solver);
                 if before {
                     solver.set_frozen(&frozen);
