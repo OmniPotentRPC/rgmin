@@ -197,6 +197,7 @@ fn objective() -> eindir_objective_t {
         grad_fn: Some(eindir_grad),
         user_data: std::ptr::null_mut(),
         free_fn: None,
+        descriptor: std::ptr::null(),
     }
 }
 

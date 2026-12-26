@@ -299,6 +299,7 @@ fn nonfinite_initial_values_are_reported() {
             grad_fn: Some(eindir_grad),
             user_data: std::ptr::null_mut(),
             free_fn: None,
+            descriptor: std::ptr::null(),
         };
         let stamp = eindir_core_abi_stamp();
         for case in 0..6 {
@@ -666,6 +667,7 @@ fn refuse_eindir(initial: f64) {
         grad_fn: Some(counted_eindir_grad),
         user_data: std::ptr::from_ref(&calls).cast_mut().cast(),
         free_fn: None,
+        descriptor: std::ptr::null(),
     });
     let mut out = report();
     let mut ctrl = control();
@@ -874,6 +876,7 @@ fn eindir_objective(dim: usize, grad: bool, calls: &AtomicUsize) -> Box<eindir_o
         grad_fn: grad.then_some(counted_eindir_grad as _),
         user_data: std::ptr::from_ref(calls).cast_mut().cast(),
         free_fn: None,
+        descriptor: std::ptr::null(),
     })
 }
 
@@ -1003,6 +1006,7 @@ fn flaky_objective(state: &FlakyTrial) -> Box<eindir_objective_t> {
         grad_fn: Some(flaky_trial_grad),
         user_data: std::ptr::from_ref(state).cast_mut().cast(),
         free_fn: None,
+        descriptor: std::ptr::null(),
     })
 }
 
@@ -1168,6 +1172,7 @@ fn flaky_grad_objective(state: &FlakyGradTrial) -> Box<eindir_objective_t> {
         grad_fn: Some(flaky_grad_trial_grad),
         user_data: std::ptr::from_ref(state).cast_mut().cast(),
         free_fn: None,
+        descriptor: std::ptr::null(),
     })
 }
 
