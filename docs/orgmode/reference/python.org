@@ -175,6 +175,26 @@ Named classes: =LBFGS=, =FIRE=, =FIRE2=, =QuickMin=, =BFGS=, =SD=,
 =beta= stores another conjugate-gradient method name. =polak_ribiere_plus=
 is =RGMIN_POLAK_RIBIERE_PLUS= (26).
 
+=LBFGS= takes the line-search-free eOn step, whose first step probes
+curvature. Outside a cell filter, ~eon_cap=False~ with a positive
+=maxstep= selects ASE length control and a fixed inverse Hessian
+=I / alpha= instead. =alpha= must be positive and finite. =memory=
+defaults to 100. =maxstep= above 1 Å raises =ValueError=.
+~use_line_search=True~ runs strong Wolfe search. A cell filter does
+too, including when =eon_cap= is false and =use_line_search= is false.
+=FIRE= and =FIRE2= take ASE's time-step arguments. A positive =maxstep=
+is a Euclidean cap, or a cap on each component with ~use_abc=True~ on
+=FIRE2=. =FIRE= passes =Nmin + 1= because the session counts the
+current downhill step before the comparison ASE makes after it. =FIRE2=
+floors the time step at =0.02 * dt=, ASE's =dtmin= for that =dt=.
+=BFGS= scales the value and gradient by =1 / alpha=, so its search
+opens at =-g / alpha=. The default strong Wolfe search can lengthen
+that step when the scaled curvature is weak, which ASE's =BFGS= does
+not do. ~linesearch="backtracking"~ only shortens it. =alpha= defaults
+to 70.
+=step(forces)= accepts the legacy argument and ignores it. The
+calculator supplies the forces.
+
 =run= returns a Python =bool=. =True= means the force criterion was
 met.
 

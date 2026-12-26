@@ -21,6 +21,7 @@ from ase.io import read as ase_read
 from ase.optimize.optimize import Optimizer as ASEOptimizer
 
 import rgmin
+import rgmin.ase as rgmin_ase
 from rgmin.ase import BFGS, FIRE, LBFGS, Optimizer, SD
 
 _SLOW = bool(os.environ.get("TSAN_OPTIONS"))
@@ -208,8 +209,11 @@ class _SessionSpy:
 def test_ase_scale_applies_without_a_cell_filter() -> None:
     atoms = _pt7(3, scale=0.01)
     atoms.calc = EMT()
+    opt = LBFGS(atoms, logfile=None, eon_cap=False, alpha=10.0, maxstep=0.2)
+    assert opt.H0_scale == pytest.approx(0.1)
+    assert "maxstep" not in opt._config_options()
     spy = _SessionSpy()
-    LBFGS(atoms, logfile=None, eon_cap=False)._apply_session(cast(Any, spy))
+    opt._apply_session(cast(Any, spy))
     assert spy.calls == ["set_lbfgs_scaled", "set_fixed_h0"]
 
 
@@ -222,6 +226,7 @@ def test_cell_filter_keeps_wolfe_when_eon_cap_and_line_search_are_off() -> None:
     atoms.calc = EMT()
     opt = LBFGS(FrechetCellFilter(atoms), logfile=None, eon_cap=False, use_line_search=False, maxstep=0.05)
     assert opt._config_options()["linesearch"] == "wolfe"
+    assert opt._ase_scaled() is False
     spy = _SessionSpy()
     opt._apply_session(cast(Any, spy))
     assert spy.calls == []
@@ -576,3 +581,41 @@ def test_close_closes_logfile_and_trajectory(tmp_path: Any) -> None:
     with make(BFGS, "bfgs-with") as stock_with:
         pass
     assert_closed_like_ase(sd_with, stock_with)
+
+
+@pytest.mark.parametrize("name", ["LBFGS", "FIRE", "FIRE2", "BFGS", "SD", "BFGSLineSearch", "LBFGSLineSearch"])
+def test_legacy_step_accepts_and_ignores_forces(name: str) -> None:
+    cls = getattr(rgmin_ase, name)
+    plain = _pt7(17, scale=0.05)
+    given = _pt7(17, scale=0.05)
+    cls(plain, logfile=None).step()
+    cls(given, logfile=None).step(forces=np.full((len(given), 3), 10.0))
+    assert not np.array_equal(plain.positions, _pt7(17, scale=0.05).positions)
+    np.testing.assert_array_equal(given.positions, plain.positions)
+
+
+@pytest.mark.parametrize(("alpha", "maxstep"), [(70.0, 0.2), (10.0, 0.01)])
+def test_lbfgs_without_eon_cap_follows_ase_lbfgs(alpha: float, maxstep: float) -> None:
+    from ase.optimize import LBFGS as AseLBFGS
+
+    ours = _pt7(19, scale=0.05)
+    theirs = _pt7(19, scale=0.05)
+    LBFGS(ours, logfile=None, eon_cap=False, alpha=alpha, maxstep=maxstep).run(fmax=0.0, steps=6)
+    AseLBFGS(theirs, logfile=None, alpha=alpha, maxstep=maxstep).run(fmax=0.0, steps=6)
+    np.testing.assert_allclose(ours.positions, theirs.positions, rtol=0.0, atol=1e-12)
+
+
+@pytest.mark.parametrize("alpha", [70.0, 200.0])
+def test_bfgs_alpha_scales_the_step_as_ase_bfgs(alpha: float) -> None:
+    from ase.optimize import BFGS as AseBFGS
+
+    ours = _pt7(20, scale=0.05)
+    theirs = _pt7(20, scale=0.05)
+    start = ours.positions.copy()
+    forces = ours.get_forces()
+    opt = BFGS(ours, logfile=None, alpha=alpha, linesearch="backtracking")
+    opt.step()
+    np.testing.assert_allclose(ours.positions - start, forces / alpha, rtol=0.0, atol=1e-12)
+    opt.run(fmax=0.0, steps=6)
+    AseBFGS(theirs, logfile=None, alpha=alpha).run(fmax=0.0, steps=7)
+    np.testing.assert_allclose(ours.positions, theirs.positions, rtol=0.0, atol=1e-12)
