@@ -6,7 +6,7 @@
 
 rgmin finds a local minimum of a smooth function from its value and gradient.
 Start with the [Rust quickstart](https://rgmin.rgoswami.me/tutorials/quickstart.html) or [minimize a quadratic in Python](https://rgmin.rgoswami.me/tutorials/python.html).
-The [manual](https://rgmin.rgoswami.me/) also covers C, C++, ASE and LAMMPS.
+The [manual](https://rgmin.rgoswami.me/) also covers C, C++, Fortran, ASE and LAMMPS.
 
 Use `Lbfgs::minimize` when a Rust closure can supply both the value and gradient.
 Use a `Solver` when a host program such as eOn owns the loop and needs one step per call.
@@ -94,6 +94,14 @@ Use `rgmin_minimize_eindir_opts` for `error_on_unmet` and `backward_polish`.
 The `periodic-product` feature builds GMP, MPFR and MPC from source through `rug` and `gmp-mpfr-sys` (LGPL-3.0 or later).
 Install `m4`, `make`, `diffutils` and a C compiler.
 Build with `--features periodic-product`. The `capi` feature excludes this module, including under `--all-features`.
+
+## Fortran
+
+The Fortran 2008 modules `rgmin` and `rgmin_ffi` bind the C ABI.
+`rgmin_capnp` binds `rgmin_control_from_capnp`.
+Cargo builds the C ABI library with `--features capi`.
+Meson then builds the Fortran modules with `-Dfortran=enabled -Drgmin_features=capi`.
+The [Fortran guide](https://rgmin.rgoswami.me/howto/fortran.html) covers the build, the handles and the callbacks.
 
 ## Python and ASE
 

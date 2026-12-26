@@ -1,7 +1,7 @@
 # rgmin
 
 > Local first order, quasi Newton, trust region, and Riemannian optimization
-> in Rust with C, C++, and Python interfaces.
+> in Rust with C, C++, Fortran, and Python interfaces.
 
 The Org files are the canonical documentation sources. The generated
 reStructuredText tree is for Sphinx and must not be edited directly.
@@ -39,6 +39,7 @@ reStructuredText tree is for Sphinx and must not be edited directly.
 - [Doxygen with doxyYoda](https://rgmin.rgoswami.me/howto/doxygen.html)
 - [Embed in anneal](https://rgmin.rgoswami.me/howto/embed-anneal.html)
 - [Run fire2 with the published parameters or bias correction](https://rgmin.rgoswami.me/howto/fire.html)
+- [Use the Fortran bindings](https://rgmin.rgoswami.me/howto/fortran.html)
 - [Run Gaussian-process-accelerated optimization (GPMin)](https://rgmin.rgoswami.me/howto/gpmin.html)
 - [Run GROMACS conjugate-gradient minimization](https://rgmin.rgoswami.me/howto/gromacs-cg.html)
 - [Run GROMACS L-BFGS minimization](https://rgmin.rgoswami.me/howto/gromacs-lbfgs.html)

@@ -179,6 +179,20 @@ meson install -C build
 ~meson install~ installs the shared library only, with no headers or pkg-config file.
 Use cargo-c for a full install.
 
+** Fortran
+
+The Fortran 2008 bindings are off by default.
+Build the C ABI library with Cargo, then enable the Meson ~fortran~ option:
+
+#+begin_src bash
+cargo build --locked --features capi
+meson setup build -Dfortran=enabled -Drgmin_features=capi
+meson compile -C build
+meson install -C build
+#+end_src
+
+@@rst::doc:`fortran`@@ covers linking, the session handles and the callbacks.
+
 ** Python
 
 PyPI has the nanobind package: the free-threaded module ~rgmin._core~ and the ASE optimizers in ~rgmin.ase~.

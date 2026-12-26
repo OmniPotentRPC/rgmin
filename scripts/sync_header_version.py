@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Keep RGMIN_H_{MAJOR,MINOR,PATCH} in include/rgmin.h matched to Cargo.toml.
 
+The same constants in fortran/rgmin_ffi.f90 are kept matched too.
+
 Usage:
     python3 scripts/sync_header_version.py
     python3 scripts/sync_header_version.py --check
@@ -13,8 +15,9 @@ import sys
 import tomllib
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parent.parent
 HEADER = ROOT / "include" / "rgmin.h"
+FORTRAN = ROOT / "fortran" / "rgmin_ffi.f90"
 
 
 def crate_parts() -> tuple[str, str, str, str]:
@@ -26,37 +29,58 @@ def crate_parts() -> tuple[str, str, str, str]:
     return version, match.group(1), match.group(2), match.group(3)
 
 
+def sync(text: str, pattern: str, replacement: str, name: str, macro: str) -> str:
+    updated, count = re.subn(pattern, replacement, text, count=1, flags=re.MULTILINE)
+    if count != 1:
+        raise SystemExit(f"{name} does not define {macro}")
+    return updated
+
+
 def main(argv: list[str]) -> int:
     if argv not in ([], ["--check"]):
         print("usage: sync_header_version.py [--check]", file=sys.stderr)
         return 2
     version, major, minor, patch = crate_parts()
-    text = HEADER.read_text(encoding="utf-8")
-    updated = text
-    for macro, value in (
+    parts = (
         ("RGMIN_H_MAJOR", major),
         ("RGMIN_H_MINOR", minor),
         ("RGMIN_H_PATCH", patch),
-    ):
-        updated, count = re.subn(
+    )
+    header = HEADER.read_text(encoding="utf-8")
+    header_new = header
+    fortran = FORTRAN.read_text(encoding="utf-8")
+    fortran_new = fortran
+    for macro, value in parts:
+        header_new = sync(
+            header_new,
             rf"^(#define {macro} )\d+$",
             rf"\g<1>{value}",
-            updated,
-            count=1,
-            flags=re.MULTILINE,
+            "include/rgmin.h",
+            macro,
         )
-        if count != 1:
-            print(f"include/rgmin.h does not define {macro}", file=sys.stderr)
-            return 1
-    if updated == text:
-        print(f"include/rgmin.h matches {version}")
+        fortran_new = sync(
+            fortran_new,
+            rf"^(  integer\(c_int32_t\), parameter, public :: {macro} = )\d+(_c_int32_t)$",
+            rf"\g<1>{value}\g<2>",
+            "fortran/rgmin_ffi.f90",
+            macro,
+        )
+    stale = []
+    if header_new != header:
+        stale.append((HEADER, header_new, "include/rgmin.h"))
+    if fortran_new != fortran:
+        stale.append((FORTRAN, fortran_new, "fortran/rgmin_ffi.f90"))
+    if not stale:
+        print(f"include/rgmin.h and fortran/rgmin_ffi.f90 match {version}")
         return 0
     if argv == ["--check"]:
-        print(f"include/rgmin.h RGMIN_H_* macros differ from {version}", file=sys.stderr)
+        for _, _, name in stale:
+            print(f"{name} RGMIN_H_* values differ from {version}", file=sys.stderr)
         print("run: python3 scripts/sync_header_version.py", file=sys.stderr)
         return 1
-    HEADER.write_text(updated, encoding="utf-8")
-    print(f"updated include/rgmin.h to {version}")
+    for path, body, name in stale:
+        path.write_text(body, encoding="utf-8")
+        print(f"updated {name} to {version}")
     return 0
 
 

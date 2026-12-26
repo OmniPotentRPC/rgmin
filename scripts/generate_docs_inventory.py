@@ -2018,6 +2018,198 @@ def _append_reexported_bindings(
             _append_class_members(items, node, path, rel)
 
 
+_FORTRAN_MODULE = re.compile(r"^module\s+(?!procedure\b)([A-Za-z_]\w*)\s*$", re.I)
+_FORTRAN_VIS = re.compile(r"^(public|private)\s*(?:::\s*(.*))?$", re.I)
+_FORTRAN_TYPE = re.compile(
+    r"^type\s*,\s*(?P<attrs>.*?)::\s*(?P<name>[A-Za-z_]\w*)\s*$", re.I
+)
+_FORTRAN_END_TYPE = re.compile(r"^end\s+type\b", re.I)
+_FORTRAN_PROC = re.compile(
+    r"^(?:(?:pure|impure|elemental|recursive|module)\s+)*"
+    r"(?P<kind>function|subroutine)\s+(?P<name>[A-Za-z_]\w*)\s*\(",
+    re.I,
+)
+_FORTRAN_GENERIC = re.compile(r"^interface\s+(?P<name>[A-Za-z_]\w*)\s*$", re.I)
+_FORTRAN_BOUND = re.compile(
+    r"^(?:procedure|generic)\s*,\s*(?P<attrs>[^:]*)::\s*(?P<name>[A-Za-z_]\w*|assignment\s*\(=\))",
+    re.I,
+)
+_FORTRAN_ENTITY = re.compile(r"::\s*(?P<rest>.+)$")
+
+
+def _fortran_lines(text: str) -> list[tuple[int, str]]:
+    """Logical Fortran statements with the line number where each starts."""
+    out: list[tuple[int, str]] = []
+    pending = ""
+    start = 0
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("!"):
+            continue
+        if not pending:
+            start = number
+        if line.endswith("&"):
+            pending += line[:-1].rstrip() + " "
+            continue
+        pending += line
+        out.append((start, " ".join(pending.split())))
+        pending = ""
+    if pending:
+        out.append((start, " ".join(pending.split())))
+    return out
+
+
+def _fortran_names(rest: str) -> list[str]:
+    names = []
+    for piece in rest.split(","):
+        match = re.match(r"\s*([A-Za-z_]\w*)", piece)
+        if match:
+            names.append(match.group(1))
+    return names
+
+
+def fortran_items(root: Path | None = None) -> list[Item]:
+    base = root or ROOT
+    folder = base / "fortran"
+    if not folder.is_dir():
+        raise SystemExit("fortran is missing")
+    items: list[Item] = []
+    for path in sorted(folder.glob("*.f90")):
+        rel = path.relative_to(base).as_posix()
+        lines = _fortran_lines(path.read_text(encoding="utf-8"))
+        module = None
+        for _, line in lines:
+            match = _FORTRAN_MODULE.match(line)
+            if match:
+                module = match.group(1)
+                break
+        if module is None:
+            continue
+        default_public = True
+        public: set[str] = set()
+        private: set[str] = set()
+        inside_type = False
+        for _, line in lines:
+            if _FORTRAN_TYPE.match(line):
+                inside_type = True
+                continue
+            if _FORTRAN_END_TYPE.match(line):
+                inside_type = False
+                continue
+            if inside_type:
+                continue
+            vis = _FORTRAN_VIS.match(line)
+            if not vis:
+                continue
+            word, rest = vis.group(1).lower(), vis.group(2)
+            if rest is None:
+                default_public = word == "public"
+            else:
+                (public if word == "public" else private).update(_fortran_names(rest))
+
+        def visible(name: str) -> bool:
+            if name in private:
+                return False
+            if name in public:
+                return True
+            return default_public
+
+        items.append(Item("Fortran", "module", module, rel, 1, f"module {module}", ()))
+        current_type = None
+        type_public = False
+        type_private_members = False
+        in_bound = False
+        abstract = False
+        seen: set[tuple[str, str]] = set()
+
+        def emit(kind: str, name: str, line: int, declaration: str, scope: tuple[str, ...]) -> None:
+            key = (kind, name)
+            if key in seen:
+                return
+            seen.add(key)
+            items.append(Item("Fortran", kind, name, rel, line, declaration, scope))
+
+        for number, line in lines:
+            lowered = line.lower()
+            if lowered.startswith("abstract interface"):
+                abstract = True
+                continue
+            if abstract:
+                if lowered.startswith("end interface"):
+                    abstract = False
+                continue
+            type_match = _FORTRAN_TYPE.match(line)
+            if type_match and current_type is None:
+                name = type_match.group("name")
+                attrs = type_match.group("attrs").lower()
+                current_type = name
+                type_public = "private" not in attrs and ("public" in attrs or visible(name))
+                type_private_members = False
+                in_bound = False
+                if type_public:
+                    emit("type", name, number, line, (module,))
+                continue
+            if current_type is not None:
+                if _FORTRAN_END_TYPE.match(line):
+                    current_type = None
+                    continue
+                if lowered == "private":
+                    type_private_members = True
+                    continue
+                if lowered == "contains":
+                    in_bound = True
+                    continue
+                if not type_public:
+                    continue
+                if in_bound:
+                    bound = _FORTRAN_BOUND.match(line)
+                    if bound and "private" not in bound.group("attrs").lower():
+                        member = bound.group("name").replace(" ", "")
+                        emit(
+                            "type-bound procedure",
+                            f"{current_type}.{member}",
+                            number,
+                            line,
+                            (module, current_type),
+                        )
+                    continue
+                if type_private_members:
+                    continue
+                entity = _FORTRAN_ENTITY.search(line)
+                if entity:
+                    for member in _fortran_names(entity.group("rest")):
+                        emit(
+                            "component",
+                            f"{current_type}.{member}",
+                            number,
+                            line,
+                            (module, current_type),
+                        )
+                continue
+            generic = _FORTRAN_GENERIC.match(line)
+            if generic:
+                name = generic.group("name")
+                if visible(name):
+                    emit("generic", name, number, line, (module,))
+                continue
+            proc = _FORTRAN_PROC.match(line)
+            if proc:
+                name = proc.group("name")
+                if visible(name):
+                    emit("procedure", name, number, line, (module,))
+                continue
+            if _FORTRAN_VIS.match(line):
+                continue
+            entity = _FORTRAN_ENTITY.search(line)
+            if entity and "parameter" in lowered:
+                head = line.split("::", 1)[0].lower()
+                for name in _fortran_names(entity.group("rest")):
+                    if "public" in head or visible(name):
+                        if "private" not in head:
+                            emit("constant", name, number, line, (module,))
+    return items
+
+
 def python_items(root: Path | None = None) -> list[Item]:
     base = root or ROOT
     package = base / "python" / "rgmin"
@@ -2315,7 +2507,7 @@ def render_inventory(items: list[Item], documents: dict[str, list[str]]) -> str:
         "reference entry and a documentation location.",
         "",
     ]
-    for surface in ("Rust", "C and C++", "Python"):
+    for surface in ("Rust", "C and C++", "Fortran", "Python"):
         lines.extend(
             [
                 f"* {surface}",
@@ -2414,7 +2606,7 @@ def render_llms(overrides: dict[Path, str] | None = None) -> str:
         "# rgmin",
         "",
         "> Local first order, quasi Newton, trust region, and Riemannian optimization",
-        "> in Rust with C, C++, and Python interfaces.",
+        "> in Rust with C, C++, Fortran, and Python interfaces.",
         "",
         "The Org files are the canonical documentation sources. The generated",
         "reStructuredText tree is for Sphinx and must not be edited directly.",
@@ -2531,7 +2723,7 @@ def render_llms_full(overrides: dict[Path, str] | None = None) -> str:
 
 
 def generated() -> dict[Path, str]:
-    items = sorted(set(rust_items() + header_items() + python_items()))
+    items = sorted(set(rust_items() + header_items() + fortran_items() + python_items()))
     documents = org_documents()
     inventory = render_inventory(items, documents)
     overrides = {INVENTORY: inventory}
