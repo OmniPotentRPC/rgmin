@@ -16,6 +16,7 @@
 // second. A null options pointer on the SCG entry keeps the absolute
 // infinity-norm step rule.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
@@ -588,7 +589,6 @@ inline constexpr Method PSOptim = Method::Pso;
 
 }  // namespace minimize
 
-/// RAII session. One step() is one outer iteration.
 /// Fills \c rgmin_precon_t. The owned arrays keep the pointers valid.
 /// Morse bonds and FF torsions are Rust-only.
 class Precon {
@@ -603,6 +603,7 @@ class Precon {
     std::vector<double> anchor_r_;
     std::vector<rgmin_bond_t> bonds_;
     std::vector<rgmin_angle_t> angles_;
+    std::optional<std::array<double, 9>> lattice_;
 
     void bind() noexcept {
         raw_.numbers = numbers_.empty() ? nullptr : numbers_.data();
@@ -639,7 +640,8 @@ public:
           anchor_i_(std::move(o.anchor_i_)),
           anchor_r_(std::move(o.anchor_r_)),
           bonds_(std::move(o.bonds_)),
-          angles_(std::move(o.angles_)) {
+          angles_(std::move(o.angles_)),
+          lattice_(o.lattice_) {
         bind();
     }
     Precon& operator=(Precon&& o) noexcept {
@@ -655,6 +657,7 @@ public:
             anchor_r_ = std::move(o.anchor_r_);
             bonds_ = std::move(o.bonds_);
             angles_ = std::move(o.angles_);
+            lattice_ = o.lattice_;
             bind();
         }
         return *this;
@@ -704,6 +707,26 @@ public:
         raw_.cell[2] = c;
         return std::move(*this);
     }
+    /// Lattice vectors in rows, in place of \c cell. A row of zeros leaves
+    /// its axis open.
+    Precon& lattice(std::array<double, 9> const& rows) & {
+        lattice_ = rows;
+        return *this;
+    }
+    Precon lattice(std::array<double, 9> const& rows) && {
+        lattice_ = rows;
+        return std::move(*this);
+    }
+    /// Frozen atoms of the Lindh metric: atomic numbers, and xyz per atom.
+    Precon& ghosts(std::vector<int32_t> z, std::vector<double> positions) {
+        if (positions.size() != 3 * z.size()) {
+            throw std::invalid_argument("rgmin::Precon::ghosts: one position per atomic number");
+        }
+        ghost_z_ = std::move(z);
+        ghost_pos_ = std::move(positions);
+        bind();
+        return *this;
+    }
     Precon& mu(double v) {
         raw_.mu = v;
         return *this;
@@ -738,8 +761,19 @@ public:
         return *this;
     }
     rgmin_precon_t const* get() const noexcept { return &raw_; }
-};
+    /// The lattice vectors, or null.
+    double const* lattice() const noexcept { return lattice_ ? lattice_->data() : nullptr; }
 
+    /// Model Hessian at \c x by rows, \c rgmin_precon_hessian.
+    std::vector<double> hessian(std::vector<double> const& x) const {
+        std::vector<double> matrix(x.size() * x.size());
+        if (rgmin_precon_hessian(get(), lattice(), x.data(), x.size(), matrix.data()) !=
+            RGMIN_SUCCESS) {
+            throw std::invalid_argument(rgmin_last_error());
+        }
+        return matrix;
+    }
+};
 
 /// RAII session. One step() is one outer iteration.
 /// Mutable. Python bindings claim busy() for the duration of a step.
@@ -834,7 +868,9 @@ public:
     }
 
     void forget_evaluation() { rgmin_solver_forget_evaluation(ptr_); }
-    rgmin_status_t set_precon(Precon const& p) { return rgmin_solver_set_precon(ptr_, p.get()); }
+    rgmin_status_t set_precon(Precon const& p) {
+        return rgmin_solver_set_precon_lattice(ptr_, p.get(), p.lattice());
+    }
     void clear_precon() { rgmin_solver_clear_precon(ptr_); }
     double precon_scale() const { return rgmin_solver_precon_scale(ptr_); }
     void set_fire_variant(rgmin_fire_variant_t variant) {

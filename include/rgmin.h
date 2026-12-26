@@ -93,7 +93,7 @@ typedef struct rgmin_abi_stamp_t {
 } rgmin_abi_stamp_t;
 
 #define RGMIN_ABI_VERSION_MAJOR 1
-#define RGMIN_ABI_VERSION_MINOR 83
+#define RGMIN_ABI_VERSION_MINOR 84
 /* 37 linesearch, 38 lbfgs_direction, 39 rgmin_lowest_eigenpairs.
  * 40 is the 0.6.0 union with the 0.5.2 C surface.
  * 41 rgmin_manifold_handle_t, 42 rgmin_lowest_eigenpairs_ex,
@@ -178,7 +178,11 @@ typedef struct rgmin_abi_stamp_t {
  *    No struct changes, so the layout revision stays 8.
  * 83 RGMIN_MDMIN. The time step is istep, the per-atom cap is the
  *    session atom cap, and a positive maxmove also caps the Euclidean
- *    step. No struct changes, so the layout revision stays 8. */
+ *    step. No struct changes, so the layout revision stays 8.
+ * 84 rgmin_solver_set_precon_lattice, a geometry preconditioner in any
+ *    periodic cell, and rgmin_precon_hessian, the model Hessian of the
+ *    Lindh and the bonded metric. No struct changes, so the layout
+ *    revision stays 8. */
 #define RGMIN_ABI_LAYOUT_REVISION 8
 /* Layout revision 8. rgmin_control_t is maxiter, gtol, istep, memory,
  * maxmove, noise_eps, noise_c, require_convergence, noise_eps_f,
@@ -709,7 +713,8 @@ typedef struct rgmin_angle_t {
  *  \c c_stab, \c mu, \c r_cut, and \c exp_a are NaN or <= 0 for the
  *  default or an estimate. \c exp_a is the Exp exponent A (default 3).
  *  \c cell holds orthorhombic lengths; a component <= 0 leaves that
- *  axis open. \c numbers and \c natoms are the free atoms (Lindh, AUTO).
+ *  axis open. \ref rgmin_solver_set_precon_lattice takes other cells.
+ *  \c numbers and \c natoms are the free atoms (Lindh, AUTO).
  *  Ghost pointers are null when \c nghost is 0. Neighbour indices
  *  (\c nbr_i, \c nbr_j) and anchor indices (\c anchor_i) are
  *  \c size_t. Bond and angle indices are \c uint32_t. \c nbr_r null
@@ -757,6 +762,33 @@ void rgmin_precon_init(rgmin_precon_t *p, rgmin_precon_kind_t kind);
  *  and it is used only for a covalent molecule or cluster.
  *  Indices are rejected here. */
 rgmin_status_t rgmin_solver_set_precon(rgmin_solver_t *s, const rgmin_precon_t *p);
+/** \ref rgmin_solver_set_precon in any periodic cell. \a lattice holds
+ *  three lattice vectors in rows, 9 numbers in the length unit of the
+ *  coordinates. A row of zeros leaves its axis open. The vectors take the
+ *  place of \c p->cell, and a call that sets both is refused. Null reads
+ *  \c p->cell.
+ *
+ *  The Lindh metric takes every image of an atom that is close enough.
+ *  The bonded metric takes the nearest image of the atoms of a term. The
+ *  exponential metric has its distances from the caller, and the cell is
+ *  the period of the probe that estimates its energy scale.
+ *  ABI minor 84. */
+rgmin_status_t rgmin_solver_set_precon_lattice(rgmin_solver_t *s, const rgmin_precon_t *p,
+                                               const double *lattice);
+/** Model Hessian of a bonded metric at \a x. \c p->kind is
+ *  \c RGMIN_PRECON_LINDH, in eV/A^2 for coordinates in A, or
+ *  \c RGMIN_PRECON_FF, in the units of its force constants. The matrix is
+ *  the metric without \c c_stab and \c mu. It covers the free atoms, and
+ *  their terms with the ghosts of \a p are in it. \a lattice is the one of
+ *  \ref rgmin_solver_set_precon_lattice.
+ *
+ *  \a x holds \a n coordinates, xyz per atom. \a hessian receives
+ *  \a n * \a n numbers by rows. The matrix is symmetric to the last bit.
+ *  It is a sum of squares, so no eigenvalue is negative beyond rounding.
+ *  A refusal leaves \a hessian as it is, and \ref rgmin_last_error names
+ *  the reason. ABI minor 84. */
+rgmin_status_t rgmin_precon_hessian(const rgmin_precon_t *p, const double *lattice,
+                                    const double *x, size_t n, double *hessian);
 /** Drop whichever geometry preconditioner is installed. */
 void rgmin_solver_clear_precon(rgmin_solver_t *s);
 /** Energy scale of the installed geometry preconditioner.

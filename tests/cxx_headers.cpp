@@ -8,7 +8,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 extern "C" int32_t scale_h0(void* user, double const* v, double* out, std::size_t n) {
@@ -1194,6 +1196,66 @@ int lbfgs_curvature_helpers() {
     return 0;
 }
 
+// The matrix is symmetric, follows the cell and the frozen atoms, and a refusal
+// names the C entry.
+int model_hessian() {
+    std::vector<double> const water{0.0, 0.0, 0.0, 0.96, 0.0, 0.0, -0.24, 0.93, 0.0};
+    rgmin::Precon model = rgmin::Precon::lindh({8, 1, 1});
+    std::vector<double> const alone = model.hessian(water);
+    for (std::size_t i = 0; i < 9; ++i) {
+        for (std::size_t j = 0; j < 9; ++j) {
+            if (alone[9 * i + j] != alone[9 * j + i]) {
+                std::fprintf(stderr, "model Hessian: entry %zu %zu\n", i, j);
+                return 70;
+            }
+        }
+    }
+    if (!(alone[0] > 0.0)) {
+        std::fprintf(stderr, "model Hessian: no stiffness\n");
+        return 71;
+    }
+    // Open along the third axis.
+    model.lattice({3.0, 0.2, 0.0, 0.7, 3.1, 0.1, 0.0, 0.0, 0.0});
+    std::vector<double> const repeated = model.hessian(water);
+    rgmin::Precon moved = std::move(model);
+    if (repeated == alone || moved.hessian(water) != repeated) {
+        std::fprintf(stderr, "model Hessian: the lattice\n");
+        return 72;
+    }
+    moved.ghosts({78}, {0.1, 0.2, -2.1});
+    if (moved.hessian(water) == repeated) {
+        std::fprintf(stderr, "model Hessian: the frozen atom\n");
+        return 73;
+    }
+    try {
+        moved.ghosts({78}, {0.0, 0.0});
+        std::fprintf(stderr, "ghosts took two coordinates\n");
+        return 74;
+    } catch (std::invalid_argument const&) {
+    }
+    try {
+        (void)rgmin::Precon::exp().hessian(water);
+        std::fprintf(stderr, "the exponential metric gave a Hessian\n");
+        return 74;
+    } catch (std::invalid_argument const& refusal) {
+        if (std::strncmp(refusal.what(), "rgmin_precon_hessian: ", 22) != 0) {
+            std::fprintf(stderr, "refusal [%s]\n", refusal.what());
+            return 74;
+        }
+    }
+    rgmin::Solver session(rgmin::Method::Lbfgs, rgmin::Control{}, 9);
+    if (session.set_precon(moved) != RGMIN_SUCCESS) {
+        std::fprintf(stderr, "set_precon with a lattice [%s]\n", rgmin_last_error());
+        return 75;
+    }
+    moved.cell(6.0, 6.0, 6.0);
+    if (session.set_precon(moved) != RGMIN_INVALID_PARAMETER) {
+        std::fprintf(stderr, "set_precon took a cell and a lattice\n");
+        return 75;
+    }
+    return 0;
+}
+
 int main() {
     int probe = cg_probe_option();
     if (probe != 0) return probe;
@@ -1452,6 +1514,10 @@ int main() {
     }
     if (!std::isnan(geom.precon_scale())) {
         return 15;
+    }
+    int model = model_hessian();
+    if (model != 0) {
+        return model;
     }
     geom.clear_precon();
     auto stamp = xts_abi_stamp();

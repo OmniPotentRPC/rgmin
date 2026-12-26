@@ -1292,7 +1292,10 @@ fn lowest_eigenpair_elpa_is_unavailable() {
     assert_eq!(status, rgmin_status_t::RGMIN_UNAVAILABLE);
 }
 
+/// ABI minor 84 adds `rgmin_precon_hessian` and
+/// `rgmin_solver_set_precon_lattice`.
 /// ABI minor 80 adds `rgmin_solver_set_cell_block`.
+/// ABI minor 79 lets `rgmin_solver_set_masses` refuse a table.
 /// ABI minor 78 adds `rgmin_solver_set_exp_mu_floor`.
 /// ABI minor 77 splits a Hessian curvature-floor refusal from the
 /// same-bits skip. `RGMIN_HESSIAN_UPDATE_SKIPPED` stays 8.
@@ -1343,7 +1346,7 @@ fn lowest_eigenpair_elpa_is_unavailable() {
 fn abi_stamp_identifies_this_optimizer_layout() {
     let stamp = rgmin_abi_stamp();
     assert_eq!(stamp.abi_major, 1);
-    assert_eq!(stamp.abi_minor, 83);
+    assert_eq!(stamp.abi_minor, 84);
     assert_eq!(stamp.layout_revision, 8);
     assert_eq!(rgmin_stop_t::RGMIN_STOP_LINE_SEARCH_ROUNDING as i32, 9);
     assert_eq!(rgmin_stop_t::RGMIN_STOP_OBSERVER as i32, 10);
@@ -4765,6 +4768,234 @@ fn c_abi_lindh_ff_and_auto_install_and_step() {
     let st = unsafe { rgmin_solver_set_precon(fire, &short) };
     assert_eq!(st, rgmin_status_t::RGMIN_INVALID_PARAMETER);
     unsafe { rgmin_solver_free(fire) };
+}
+
+static WATER_Z: [i32; 3] = [8, 1, 1];
+static WATER_X: [f64; 9] = [0.0, 0.0, 0.0, 0.96, 0.0, 0.0, -0.24, 0.93, 0.0];
+/// A cell without right angles, open along its third axis.
+static SLAB: [[f64; 3]; 3] = [[3.0, 0.2, 0.0], [0.7, 3.1, 0.1], [0.0; 3]];
+
+#[test]
+fn c_abi_model_hessian_is_the_matrix_of_the_rust_metric() {
+    use rgmin::ffi::{
+        RGMIN_PRECON_FF, RGMIN_PRECON_LINDH, rgmin_angle_t, rgmin_bond_t, rgmin_precon_hessian,
+        rgmin_precon_t,
+    };
+    use rgmin::{AngleTerm, BondTerm, Ff, FfParams, FfTerms, Ghost, Lindh, LindhParams};
+
+    let hessian = |p: &rgmin_precon_t, lattice: Option<&[[f64; 3]; 3]>| {
+        let mut h = Array2::from_elem((9, 9), f64::NAN);
+        let rows = lattice.map_or(std::ptr::null(), |rows| rows.as_ptr().cast::<f64>());
+        let st = unsafe { rgmin_precon_hessian(p, rows, WATER_X.as_ptr(), 9, h.as_mut_ptr()) };
+        assert_eq!(st, rgmin_status_t::RGMIN_SUCCESS, "{}", last_error_text());
+        h
+    };
+    let x = Array1::from_iter(WATER_X);
+
+    let mut p = precon_blank(RGMIN_PRECON_LINDH);
+    p.numbers = WATER_Z.as_ptr();
+    p.natoms = 3;
+    p.dihedrals = 1;
+    let params = LindhParams::default().with_dihedrals(true);
+    let of = |ghosts: &[Ghost], params: &LindhParams| {
+        Lindh::hessian(x.view(), &WATER_Z, ghosts, params).unwrap()
+    };
+    assert_eq!(hessian(&p, None), of(&[], &params));
+    // The stabilizer and the scale are not part of the model.
+    p.c_stab = 7.0;
+    p.mu = 3.0;
+    assert_eq!(hessian(&p, None), of(&[], &params));
+    let in_cell = params.clone().with_cell(SLAB);
+    assert_eq!(hessian(&p, Some(&SLAB)), of(&[], &in_cell));
+    let ghosts = [
+        Ghost {
+            z: 78,
+            position: [0.1, 0.2, -2.1],
+        },
+        Ghost {
+            z: 78,
+            position: [2.4, 0.3, -2.0],
+        },
+    ];
+    let ghost_z = ghosts.map(|g| g.z);
+    let ghost_pos = ghosts.map(|g| g.position);
+    p.ghost_z = ghost_z.as_ptr();
+    p.ghost_pos = ghost_pos.as_ptr().cast();
+    p.nghost = 2;
+    assert_eq!(hessian(&p, Some(&SLAB)), of(&ghosts, &in_cell));
+    p.cell = [6.0, 0.0, 0.0];
+    let boxed = params.with_lengths([6.0, 0.0, 0.0]);
+    assert_eq!(hessian(&p, None), of(&ghosts, &boxed));
+
+    let mut p = precon_blank(RGMIN_PRECON_FF);
+    let bonds = [(0u32, 1u32, 5.0), (0, 2, 4.0)].map(|(i, j, k)| rgmin_bond_t { i, j, k });
+    let angles = [rgmin_angle_t {
+        i: 1,
+        vertex: 0,
+        k: 2,
+        k_theta: 1.5,
+    }];
+    p.bonds = bonds.as_ptr();
+    p.nbonds = 2;
+    p.angles = angles.as_ptr();
+    p.nangles = 1;
+    let bonds = [(0, 1, 5.0), (0, 2, 4.0)].map(|(i, j, k)| BondTerm { i, j, k });
+    let angles = [AngleTerm {
+        i: 1,
+        vertex: 0,
+        k: 2,
+        k_theta: 1.5,
+    }];
+    let terms = FfTerms {
+        bonds: &bonds,
+        angles: &angles,
+        ..FfTerms::default()
+    };
+    for lattice in [None, Some(&SLAB)] {
+        let params = lattice.map_or_else(FfParams::default, |rows| {
+            FfParams::default().with_cell(*rows)
+        });
+        let expect = Ff::hessian(x.view(), terms, &params).unwrap();
+        assert_eq!(hessian(&p, lattice), expect);
+    }
+}
+
+#[test]
+fn c_abi_model_hessian_refuses_what_has_no_matrix() {
+    use rgmin::ffi::{
+        RGMIN_PRECON_AUTO, RGMIN_PRECON_EXP, RGMIN_PRECON_LINDH, RGMIN_PRECON_NONE,
+        rgmin_precon_hessian, rgmin_precon_t,
+    };
+
+    let mut p = precon_blank(RGMIN_PRECON_LINDH);
+    p.numbers = WATER_Z.as_ptr();
+    p.natoms = 3;
+    let rows = SLAB.as_ptr().cast::<f64>();
+    let mut h = [-1.0; 81];
+    let mut refusal = |p: *const rgmin_precon_t, rows: *const f64, x: &[f64], n: usize| {
+        let st = unsafe { rgmin_precon_hessian(p, rows, x.as_ptr(), n, h.as_mut_ptr()) };
+        assert_eq!(st, rgmin_status_t::RGMIN_INVALID_PARAMETER);
+        assert!(h.iter().all(|v| *v == -1.0), "the matrix was written");
+        let text = last_error_text();
+        let (entry, reason) = text.split_once(": ").expect("entry and reason");
+        assert_eq!(entry, "rgmin_precon_hessian");
+        reason.to_string()
+    };
+    let none = std::ptr::null();
+    assert_eq!(refusal(std::ptr::null(), none, &WATER_X, 9), "null params");
+    for n in [0, 8] {
+        let reason = refusal(&p, none, &WATER_X, n);
+        assert!(reason.contains("multiple of 3"), "{reason}");
+    }
+    let reason = refusal(&p, none, &WATER_X, 6);
+    assert!(reason.contains("3 * natoms"), "{reason}");
+    for kind in [RGMIN_PRECON_NONE, RGMIN_PRECON_AUTO, RGMIN_PRECON_EXP, 99] {
+        let mut other = p;
+        other.kind = kind;
+        let reason = refusal(&other, none, &WATER_X, 9);
+        assert!(reason.contains("RGMIN_PRECON_LINDH or RGMIN_PRECON_FF"));
+    }
+    let mut broken = WATER_X;
+    broken[5] = f64::NAN;
+    let reason = refusal(&p, none, &broken, 9);
+    assert!(reason.contains("not finite"), "{reason}");
+    let mut both = p;
+    both.cell = [6.0; 3];
+    let reason = refusal(&both, rows, &WATER_X, 9);
+    assert!(reason.contains("not both"), "{reason}");
+    let mut absent = p;
+    absent.numbers = std::ptr::null();
+    let reason = refusal(&absent, none, &WATER_X, 9);
+    assert!(reason.contains("null atomic numbers"), "{reason}");
+    for (x, h) in [
+        (std::ptr::null(), h.as_mut_ptr()),
+        (WATER_X.as_ptr(), std::ptr::null_mut()),
+    ] {
+        let st = unsafe { rgmin_precon_hessian(&p, none, x, 9, h) };
+        assert_eq!(st, rgmin_status_t::RGMIN_INVALID_PARAMETER);
+        assert!(last_error_text().contains("null x or hessian"));
+    }
+}
+
+#[test]
+fn c_abi_a_session_takes_the_vectors_of_its_cell() {
+    use rgmin::ffi::{
+        RGMIN_PRECON_LINDH, rgmin_solver_precon_scale, rgmin_solver_set_precon,
+        rgmin_solver_set_precon_lattice,
+    };
+
+    let mut p = precon_blank(RGMIN_PRECON_LINDH);
+    p.numbers = WATER_Z.as_ptr();
+    p.natoms = 3;
+    let ctrl = rgmin_control_t {
+        maxiter: 1,
+        gtol: 1e-12,
+        istep: 1.0,
+        memory: 4,
+        maxmove: 0.0,
+        noise_eps: 0.0,
+        noise_c: 0.0,
+        require_convergence: 0,
+        noise_eps_f: 0.0,
+        observer: None,
+        observer_user: std::ptr::null_mut(),
+    };
+    // The first step estimates the scale of the metric, so the scale tells
+    // the cells apart.
+    let scale = |install: &dyn Fn(*mut rgmin::ffi::rgmin_solver_t) -> rgmin_status_t| {
+        let session = unsafe { rgmin_solver_create(rgmin_method_t::RGMIN_LBFGS, &ctrl, 9) };
+        assert_eq!(install(session), rgmin_status_t::RGMIN_SUCCESS);
+        let mut x = WATER_X;
+        let mut out = rgmin_report_t {
+            value: 0.0,
+            steps: 0,
+            grad_norm: 0.0,
+            stop: rgmin_stop_t::RGMIN_STOP_TOLERANCE,
+            converged: 0,
+        };
+        let st = unsafe {
+            let xt = rgmin_tensor_borrow_cpu_f64(x.as_mut_ptr(), 9);
+            let st = rgmin_solver_step(
+                session,
+                Some(chain_eval),
+                Some(chain_grad),
+                std::ptr::null_mut(),
+                xt,
+                &mut out,
+            );
+            rgmin_tensor_free(xt);
+            st
+        };
+        assert_eq!(st, rgmin_status_t::RGMIN_SUCCESS);
+        let scale = unsafe { rgmin_solver_precon_scale(session) };
+        unsafe { rgmin_solver_free(session) };
+        assert!(scale > 0.0 && scale.is_finite(), "{scale}");
+        scale
+    };
+    let mut by_lengths = p;
+    by_lengths.cell = [2.5, 2.7, 0.0];
+    let square = [2.5, 0.0, 0.0, 0.0, 2.7, 0.0, 0.0, 0.0, 0.0];
+    let open = scale(&|s| unsafe { rgmin_solver_set_precon(s, &p) });
+    let boxed = scale(&|s| unsafe { rgmin_solver_set_precon(s, &by_lengths) });
+    let none = std::ptr::null();
+    let through = scale(&|s| unsafe { rgmin_solver_set_precon_lattice(s, &by_lengths, none) });
+    let vectors = scale(&|s| unsafe { rgmin_solver_set_precon_lattice(s, &p, square.as_ptr()) });
+    assert_ne!(open, boxed);
+    assert_eq!(boxed, through);
+    assert_eq!(boxed, vectors);
+
+    let session = unsafe { rgmin_solver_create(rgmin_method_t::RGMIN_LBFGS, &ctrl, 9) };
+    let st = unsafe { rgmin_solver_set_precon_lattice(session, &by_lengths, square.as_ptr()) };
+    assert_eq!(st, rgmin_status_t::RGMIN_INVALID_PARAMETER);
+    let text = last_error_text();
+    assert!(
+        text.starts_with("rgmin_solver_set_precon_lattice: "),
+        "{text}"
+    );
+    unsafe { rgmin_solver_free(session) };
+    let nobody = std::ptr::null_mut();
+    let st = unsafe { rgmin_solver_set_precon_lattice(nobody, &p, none) };
+    assert_eq!(st, rgmin_status_t::RGMIN_INVALID_PARAMETER);
 }
 
 #[test]
