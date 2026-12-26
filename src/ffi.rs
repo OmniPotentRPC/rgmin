@@ -8235,7 +8235,7 @@ unsafe fn install_precon(
                 .map_err(reason)?;
         }
         CallerMetric::Lindh(z, ghosts, params) => {
-            let state = crate::precon::LindhState::deferred(z, ghosts, params);
+            let state = crate::precon::LindhState::deferred(z, ghosts, &params);
             session.set_lindh_deferred(state.map_err(reason)?);
         }
         CallerMetric::Ff(bonds, angles, params) => {

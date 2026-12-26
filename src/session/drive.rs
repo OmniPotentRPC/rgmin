@@ -258,15 +258,6 @@ impl Solver {
     where
         F: FnMut(ArrayView1<f64>, &mut Array1<f64>) -> f64,
     {
-        if self.lindh_spec.is_some() {
-            let xs: Vec<f64> = x.iter().copied().collect();
-            let gs: Vec<f64> = self.last_grad.iter().copied().collect();
-            self.ensure_lindh(&xs, &gs, |p| {
-                let mut buf = Array1::zeros(p.len());
-                let _ = fill(ArrayView1::from(p), &mut buf);
-                buf
-            });
-        }
         if self.precon.is_some() {
             self.store_x(x);
             let here = self.last_grad.clone();
@@ -302,7 +293,7 @@ impl Solver {
             _ => None,
         };
         self.last_grad = g;
-        let Some(mut take) = take else {
+        let Some(take) = take else {
             if let Inner::Lbfgs(solver) = &mut self.inner {
                 solver.rollback_txn(txn);
             }
@@ -310,10 +301,6 @@ impl Solver {
                 what: "the capped step is zero",
             });
         };
-        // A metric spreads a force on a free coordinate into a frozen one.
-        if let Some(mask) = self.frozen_mask(take.step.len()) {
-            mask.clear(&mut take.step);
-        }
         self.saved_x.assign(x);
         x.scaled_add(1.0, &take.step);
         let step_owned = take.step;

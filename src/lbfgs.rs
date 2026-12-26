@@ -622,8 +622,6 @@ pub struct Lbfgs {
     /// Drop a pair with `s·y ≤ 0` and keep the older pairs. The default
     /// stores it and the next step clears the memory.
     pub(crate) skip_bad: bool,
-    /// Lindh model Hessian. `None` keeps the scalar initial scale.
-    pub(crate) lindh: Option<crate::lindh::LindhFactor>,
 }
 
 impl Default for Lbfgs {
@@ -674,7 +672,6 @@ impl Lbfgs {
             model_atom: false,
             compact_tr: false,
             skip_bad: false,
-            lindh: None,
         }
     }
 
@@ -718,11 +715,6 @@ impl Lbfgs {
     pub fn precon_fallbacks(&self) -> usize {
         self.precon_fallbacks
             .load(std::sync::atomic::Ordering::Relaxed)
-    }
-
-    /// Install or clear the Lindh factor.
-    pub(crate) fn set_lindh_factor(&mut self, factor: Option<crate::lindh::LindhFactor>) {
-        self.lindh = factor;
     }
 
     /// Discards the stored curvature.
@@ -1273,7 +1265,6 @@ impl Lbfgs {
     pub(crate) fn eon_wants_fd(&self) -> bool {
         self.fixed_scale().is_none()
             && self.h0.is_none()
-            && self.lindh.is_none()
             && !self.have_curvature
             && self.memory.is_empty()
     }
@@ -1396,23 +1387,17 @@ impl Lbfgs {
     }
 
     fn write_qn(&mut self, g: ArrayView1<f64>, h0: f64) {
-        if self.h0.is_some() && self.lindh.is_none() {
+        if self.h0.is_some() {
             let direction = self.direction_h0(g, h0);
             self.work.assign(&direction);
             return;
         }
-        let memory = std::mem::take(&mut self.memory);
-        let lindh = self.lindh.take();
-        let extra = self.extra_updates;
         self.work.assign(&g);
-        let Ok(()) = two_loop_in_place(&memory, extra, &mut self.work, |q| {
-            if !lindh.as_ref().is_some_and(|lin| lin.solve_into(q)) {
-                *q *= h0;
-            }
+        let extra = self.extra_updates;
+        let Ok(()) = two_loop_in_place(&self.memory, extra, &mut self.work, |q| {
+            *q *= h0;
             Ok::<(), std::convert::Infallible>(())
         });
-        self.memory = memory;
-        self.lindh = lindh;
     }
 
     /// Compact per-atom step. False when the solve does not apply.
