@@ -10,15 +10,17 @@ use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
 use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
+use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use rgmin::{
     Accept, ApplyBlockPreconditioner, ApplyHessian, Control, DEFAULT_ATOM_MAXMOVE, Error,
-    ExpParams, FireConfig, FireKind, FirePreset, GpMinConfig, GromacsCgConfig,
+    ExpParams, FireConfig, FireKind, FirePreset, Ghost, GpMinConfig, GromacsCgConfig,
     GromacsLbfgsConfig, GromacsSteepConfig, LbfgsH0, LbfgsPairs, LbfgsStep, LevelSetConstraint,
-    LineSearch, ManifoldFactor, Method, Neighbours, Oracle, PreconSpec, PriorStrategy,
-    RiemannianManifold, SearchStep, Solver, SpdMetric, Status, StiefelRetraction, StopNorm,
-    SuppliedSearch, lowest_eigenpairs as solve_lowest_eigenpairs, lowest_eigenpairs_precond,
+    Lindh, LindhParams, LineSearch, ManifoldFactor, Method, Neighbours, Oracle, PreconSpec,
+    PriorStrategy, RiemannianManifold, SearchStep, Solver, SpdMetric, Status, StiefelRetraction,
+    StopNorm, SuppliedSearch, lowest_eigenpairs as solve_lowest_eigenpairs,
+    lowest_eigenpairs_precond,
 };
 
 #[pyclass]
@@ -999,6 +1001,56 @@ fn lowest_eigenpairs(
     Ok((values, columns, residuals, converged))
 }
 
+/// Lindh model Hessian of the free atoms, written into `hessian` by rows.
+///
+/// `rgmin.lindh_hessian` wraps this function. The arrays are contiguous.
+/// Positions are xyz per atom, and `lattice` is three vectors in rows.
+#[allow(clippy::too_many_arguments)]
+#[pyfunction]
+fn lindh_hessian(
+    py: Python<'_>,
+    positions: PyBuffer<f64>,
+    numbers: PyBuffer<i32>,
+    lattice: Option<PyBuffer<f64>>,
+    frozen_positions: PyBuffer<f64>,
+    frozen_numbers: PyBuffer<i32>,
+    r_cut: Option<f64>,
+    dihedrals: bool,
+    hessian: PyBuffer<f64>,
+) -> PyResult<()> {
+    let sizes = || PyValueError::new_err("lindh_hessian: array sizes do not match");
+    let positions = positions.to_vec(py)?;
+    let numbers = numbers.to_vec(py)?;
+    let frozen_positions = frozen_positions.to_vec(py)?;
+    let frozen_numbers = frozen_numbers.to_vec(py)?;
+    if frozen_positions.len() != 3 * frozen_numbers.len()
+        || hessian.item_count() != positions.len() * positions.len()
+    {
+        return Err(sizes());
+    }
+    let ghosts: Vec<Ghost> = frozen_numbers
+        .iter()
+        .zip(frozen_positions.as_chunks::<3>().0)
+        .map(|(&z, &position)| Ghost { z, position })
+        .collect();
+    let mut params = LindhParams::default().with_dihedrals(dihedrals);
+    params.r_cut = r_cut;
+    if let Some(lattice) = lattice {
+        let lattice = lattice.to_vec(py)?;
+        let (&[a, b, c], []) = lattice.as_chunks::<3>() else {
+            return Err(sizes());
+        };
+        params.cell = Some([a, b, c]);
+    }
+    let matrix = py
+        .allow_threads(|| {
+            let at = ArrayView1::from(positions.as_slice());
+            Lindh::hessian(at, &numbers, &ghosts, &params)
+        })
+        .map_err(value_error)?;
+    hessian.copy_from_slice(py, &matrix.into_raw_vec_and_offset().0)
+}
+
 /// Stiefel, SPD, rigid-quotient or product manifold over flat column-major
 /// lists.
 ///
@@ -1163,6 +1215,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ManifoldPy>()?;
     m.add_function(wrap_pyfunction!(lowest_eigenpairs, m)?)?;
     m.add_function(wrap_pyfunction!(backward_error_floor, m)?)?;
+    m.add_function(wrap_pyfunction!(lindh_hessian, m)?)?;
     m.add("version", env!("CARGO_PKG_VERSION"))?;
     Ok(())
 }

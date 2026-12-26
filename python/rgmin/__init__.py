@@ -88,10 +88,94 @@ _EXPORTS = [
     "StopUnmetError",
     "__version__",
     "backward_error_floor",
+    "lindh_hessian",
     "lowest_eigenpairs",
     "minimize",
     "gromacs_mdp_options",
 ]
+
+
+def _repeating(cell: Any, pbc: Any) -> np.ndarray | None:
+    """The lattice vectors of the axes that repeat, and zeros in the other rows."""
+    if cell is None:
+        rows = np.zeros((3, 3))
+    else:
+        rows = np.array(cell, dtype=np.float64)
+        if rows.shape == (3,):
+            rows = np.diag(rows)
+        if rows.shape != (3, 3):
+            raise ValueError("cell must hold three lengths or three lattice vectors")
+    present = rows.any(axis=1)
+    if pbc is not None:
+        repeats = np.broadcast_to(np.asarray(pbc, dtype=bool), (3,))
+        if np.any(repeats & ~present):
+            raise ValueError("a periodic axis needs a lattice vector")
+        rows = np.where(repeats[:, None], rows, 0.0)
+    return np.ascontiguousarray(rows) if rows.any() else None
+
+
+def lindh_hessian(
+    positions: Any,
+    numbers: Any,
+    *,
+    cell: Any = None,
+    pbc: Any = None,
+    fixed: Any = None,
+    dihedrals: bool = False,
+    r_cut: float | None = None,
+) -> np.ndarray:
+    """Lindh model Hessian of the free atoms, in eV/A^2.
+
+    ``positions`` has shape ``(N, 3)`` in Angstrom and ``numbers`` holds
+    the N atomic numbers. The result is the symmetric ``(3 n, 3 n)`` matrix
+    of the n free atoms, in their order. It is the sum of a harmonic term
+    for every bond and angle, and with ``dihedrals`` for every torsion, of
+    Lindh, Bernhardsson, Karlstrom and Malmqvist (1995). No eigenvalue is
+    negative beyond rounding, so the matrix can start a quasi-Newton method.
+
+    The rows of ``cell`` are the lattice vectors, and three numbers are the
+    edges of an orthorhombic box. ``pbc`` says which axes repeat, for all
+    three or for each. Omitted, every axis with a vector repeats.
+
+    ``fixed`` is a boolean mask or the indices of atoms that do not move.
+    They act on the free atoms and have no rows. With ``r_cut`` the bonds
+    are the pairs below that distance in Angstrom. Omitted, they are the
+    pairs with a weight of at least 1e-3 in the model.
+
+    A wrong shape, a value that is not finite, and a periodic axis without
+    a vector are ``ValueError``.
+    """
+    native = getattr(_core, "lindh_hessian", None)
+    if native is None:
+        raise AttributeError("this rgmin build has no lindh_hessian")
+    positions = np.asarray(positions, dtype=np.float64)
+    if positions.ndim != 2 or positions.shape[1] != 3:
+        raise ValueError("positions must have shape (N, 3)")
+    given = np.asarray(numbers)
+    numbers = given.astype(np.int32)
+    if numbers.shape != positions.shape[:1] or not np.array_equal(numbers, given):
+        raise ValueError("numbers must hold one integer per atom")
+    if r_cut is not None:
+        r_cut = float(r_cut)
+        if not (np.isfinite(r_cut) and r_cut > 0.0):
+            raise ValueError("r_cut must be a positive length")
+    free = np.ones(len(positions), dtype=bool)
+    fixed = np.asarray([] if fixed is None else fixed)
+    if fixed.size:
+        free[fixed] = False
+    order = 3 * np.count_nonzero(free)
+    hessian = np.empty((order, order))
+    native(
+        np.ascontiguousarray(positions[free]),
+        numbers[free],
+        _repeating(cell, pbc),
+        np.ascontiguousarray(positions[~free]),
+        numbers[~free],
+        r_cut,
+        bool(dihedrals),
+        hessian,
+    )
+    return hessian
 
 
 def lowest_eigenpairs(

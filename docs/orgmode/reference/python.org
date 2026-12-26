@@ -44,6 +44,19 @@ a Hessian, so
 the polish itself is the C =rgmin_minimize_hess_opts= and
 =rgmin_minimize_hvp_opts= entries.
 
+=lindh_hessian(positions, numbers, *, cell=None, pbc=None, fixed=None, dihedrals=False, r_cut=None)=
+returns the Lindh model Hessian of the free atoms, a symmetric
+=(3 n, 3 n)= array in eV/Å².
+=positions= has shape =(N, 3)= in Å and =numbers= holds N atomic numbers.
+The rows of =cell= are the lattice vectors, and three numbers are the
+edges of an orthorhombic box. =pbc= says which axes repeat, for all three
+or for each. Omitted, every axis with a vector repeats.
+=fixed= is a boolean mask or the indices of atoms that do not move.
+=dihedrals= adds the torsions. With =r_cut= the bonds are the pairs below
+that distance, otherwise the pairs with a weight of at least 1e-3.
+A wrong shape, a value that is not finite, and a periodic axis without a
+vector are =ValueError=. An index outside the atoms is =IndexError=.
+
 =__version__= is the version string of the extension.
 
 =c1=, =c2=, and =linesearch_maxiter= are the line-search constants.
@@ -57,6 +70,7 @@ on a method other than =bfgs= and =lbfgs=.
 * Two packages, one import name
 
 Both packages install the import package =rgmin=, so an environment holds one of them.
+Both have =lindh_hessian= and =backward_error_floor=.
 The PyPI wheel (the repository root, nanobind) has =SolverConfig=, =Solver=, =minimize=, =Report=, =Stop=, =Method=, =NotConverged= and =rgmin.ase=.
 It has no manifolds, no =Session= and no =lowest_eigenpairs=.
 The maturin package under =python/= is not on PyPI and has =Session=, =LineSearch=, =LbfgsPairs=, =Stiefel=, =SPD=, =Product=, =lowest_eigenpairs= and =rgmin.optimize=.
