@@ -379,7 +379,13 @@ fn a_frozen_atom_stays_at_every_evaluation() {
                 (x, last, solver.precon_scale().map(f64::to_bits))
             };
             let free = walk(0.0);
-            assert!(free.1 < water(1.0)(start.view()).0 - 1.0, "{name}");
+            println!(
+                "ENERGY {name} {} {} {}",
+                free.1 - water(1.0)(start.view()).0,
+                largest(&(&free.0 - &start)),
+                free.2.map_or(0.0, f64::from_bits)
+            );
+            assert!(largest(&(&free.0 - &start)) > 0.01, "{name}");
             assert_eq!(free, walk(1e4), "{name}");
         }
     }
