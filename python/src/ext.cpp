@@ -10,6 +10,7 @@
 
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
+#include <nanobind/stl/optional.h>
 #include <nanobind/stl/string.h>
 
 #include <algorithm>
@@ -17,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -46,6 +48,7 @@ namespace {
 
 using Vector = nb::ndarray<double, nb::c_contig, nb::device::cpu>;
 using ConstVector = nb::ndarray<const double, nb::c_contig, nb::device::cpu>;
+using AtomicNumbers = nb::ndarray<const std::int32_t, nb::c_contig, nb::device::cpu>;
 
 template <class Array>
 std::string shape_text(Array const& array) {
@@ -1055,6 +1058,48 @@ NB_MODULE(_core, m) {
         },
         nb::arg("value"), nb::arg("x"),
         "First-order floor ``n * eps * (1 + |value| + sum |x_i|)``.");
+
+    m.def(
+        "lindh_hessian",
+        [](ConstVector positions, AtomicNumbers numbers, std::optional<ConstVector> lattice,
+           ConstVector frozen_positions, AtomicNumbers frozen_numbers,
+           std::optional<double> r_cut, bool dihedrals, Vector hessian) {
+            std::size_t const n = positions.size();
+            if ((lattice && lattice->size() != 9) || hessian.size() != n * n ||
+                frozen_positions.size() != 3 * frozen_numbers.size()) {
+                throw nb::value_error("lindh_hessian: array sizes do not match");
+            }
+            rgmin_precon_t model;
+            rgmin_precon_init(&model, RGMIN_PRECON_LINDH);
+            model.numbers = numbers.data();
+            model.natoms = numbers.size();
+            model.ghost_z = frozen_numbers.data();
+            model.ghost_pos = frozen_positions.data();
+            model.nghost = frozen_numbers.size();
+            model.dihedrals = dihedrals ? 1 : 0;
+            if (r_cut) {
+                model.r_cut = *r_cut;
+            }
+            rgmin_status_t status;
+            {
+                nb::gil_scoped_release released;
+                status = rgmin_precon_hessian(&model, lattice ? lattice->data() : nullptr,
+                                              positions.data(), n, hessian.data());
+            }
+            if (status != RGMIN_SUCCESS) {
+                throw nb::value_error(rgmin_last_error());
+            }
+        },
+        nb::arg("positions"), nb::arg("numbers"), nb::arg("lattice").none(),
+        nb::arg("frozen_positions"), nb::arg("frozen_numbers"), nb::arg("r_cut").none(),
+        nb::arg("dihedrals"), nb::arg("hessian"),
+        nb::sig("def lindh_hessian(positions: ndarray[dtype=float64], "
+                "numbers: ndarray[dtype=int32], lattice: ndarray[dtype=float64] | None, "
+                "frozen_positions: ndarray[dtype=float64], "
+                "frozen_numbers: ndarray[dtype=int32], r_cut: float | None, "
+                "dihedrals: bool, hessian: ndarray[dtype=float64]) -> None"),
+        "Lindh model Hessian of the free atoms, written into ``hessian`` by rows. "
+        "``rgmin.lindh_hessian`` wraps this function.");
 
     m.def(
         "gromacs_steep_max_constraint_shrinks",

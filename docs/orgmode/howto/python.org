@@ -29,6 +29,31 @@ This binding's L-BFGS follows ASE's length control and keeps the pairs. ~LBFGS(e
 
 ~lowest_eigenpairs(hvp, x0_block)~ returns values, vectors, residual norms, and a converged flag for each of the k lowest pairs. ~hvp(x, v)~ is ~H(x) v~. ~precond~ applies ~T~ to a block. ~strict=False~ returns the flags instead of raising. @@rst::doc:`../tutorials/eigenpairs`@@ is the short example, and continuous integration runs it.
 
+* Model Hessian
+
+Both packages have ~lindh_hessian~, the model Hessian of Lindh, Bernhardsson, Karlström and Malmqvist in eV/Å². It needs positions and atomic numbers and no calculator, and it serves as the start matrix of a quasi-Newton method.
+
+#+begin_src python
+from ase.build import molecule
+from rgmin import lindh_hessian
+
+atoms = molecule("CH3CH2OH")
+hessian = lindh_hessian(atoms.positions, atoms.numbers, dihedrals=True)
+#+end_src
+
+~cell~ and ~pbc~ take the cell and the periodic axes of an ASE object. ~fixed~ is a mask or the indices of atoms that do not move: they act on the other atoms and have no rows in the matrix.
+
+#+begin_src python
+from ase.build import fcc111
+
+slab = fcc111("Pt", size=(2, 2, 3), vacuum=8.0)
+hessian = lindh_hessian(
+    slab.positions, slab.numbers, cell=slab.cell, pbc=slab.pbc, fixed=slab.get_tags() == 3
+)
+#+end_src
+
+@@rst::doc:`precon`@@ has the same matrix from Rust, C and C++ and installs it as a preconditioner.
+
 * Nanobind wheel
 
 PyPI has this wheel as =rgmin=: =python -m pip install 'rgmin[ase]'= installs it with ASE. @@rst::doc:`install`@@ lists the platforms and interpreters that have wheels.

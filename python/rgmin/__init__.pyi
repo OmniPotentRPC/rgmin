@@ -2,7 +2,7 @@ from collections.abc import Callable
 from typing import Any
 
 import numpy
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 
 from rgmin import _core
 from rgmin._core import Method as Method
@@ -52,6 +52,17 @@ def minimize(
 ) -> tuple[Report, NDArray[numpy.float64]]: ...
 
 def gromacs_mdp_options(mdp: Any = None, /, **overrides: object) -> dict[str, Any]: ...
+
+def lindh_hessian(
+    positions: ArrayLike,
+    numbers: ArrayLike,
+    *,
+    cell: ArrayLike | None = None,
+    pbc: ArrayLike | None = None,
+    fixed: ArrayLike | None = None,
+    dihedrals: bool = False,
+    r_cut: float | None = None,
+) -> NDArray[numpy.float64]: ...
 
 def lowest_eigenpairs(
     hvp: Callable[[Any, Any], Any],
