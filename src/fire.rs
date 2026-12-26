@@ -1650,6 +1650,26 @@ mod tests {
         let _ = fire_prepare_v2(&mut state, &array![-1.0]);
         assert_eq!(state.dt, dt * 0.5);
 
+        let near_floor = 1.5 * state.dt_min;
+        state.dt = near_floor;
+        state.vel[0] = 1.0;
+        let _ = fire_prepare_v2(&mut state, &array![-1.0]);
+        assert_eq!(state.dt, near_floor);
+
+        let saved = state.checkpoint();
+        state.dt = dt;
+        state.dt_max = 0.25;
+        state.restore(saved);
+        assert_eq!(state.dt, near_floor);
+        assert_eq!(state.dt_min, 0.02 * dt);
+        assert_eq!(state.dt_max, 1.0);
+
+        state.dt_max = 0.25;
+        state.reset();
+        assert_eq!(state.dt_min, 0.02 * dt);
+        assert_eq!(state.dt_start, dt);
+        assert_eq!(state.dt_max, 1.0);
+
         let floor = state.dt_min;
         let held = state.dt;
         state.apply_config(&FireConfig::ase().with_dt(0.0).with_dt_max(4.0));

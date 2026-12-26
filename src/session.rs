@@ -10427,6 +10427,11 @@ mod tests {
         let mut x = array![1.0];
         preset.step(&obj, &mut x).unwrap();
         assert_eq!(fire_state(&preset).dt, dt * 0.5);
+        preset.forget();
+        fire_state_mut(&mut preset).dt = 1.5 * (0.02 * dt);
+        let held_preset = fire_state(&preset).dt;
+        preset.step(&obj, &mut x).unwrap();
+        assert_eq!(fire_state(&preset).dt, held_preset);
 
         let mut published = Solver::new(
             Method::Fire { kind: FireKind::V2 },
@@ -10446,6 +10451,17 @@ mod tests {
         let mut y = array![1.0];
         published.step(&obj, &mut y).unwrap();
         assert_eq!(fire_state(&published).dt, dt * 0.5);
+        published.forget();
+        assert_eq!(published.fire2.as_ref().unwrap().dt_min, 0.02 * dt);
+        {
+            let ext = published.fire2.as_mut().unwrap();
+            ext.steps = ext.n_delay;
+        }
+        fire_state_mut(&mut published).dt = 1.5 * (0.02 * dt);
+        let held_published = fire_state(&published).dt;
+        fire_state_mut(&mut published).vel = array![1.0];
+        published.step(&obj, &mut y).unwrap();
+        assert_eq!(fire_state(&published).dt, held_published);
     }
 
     #[test]
