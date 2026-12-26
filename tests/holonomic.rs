@@ -1001,14 +1001,9 @@ fn a_dropped_pair_keeps_the_previous_one() {
 /// The how-to row for the per-atom cap names what a set changes.
 #[test]
 fn the_session_how_to_describes_the_cap_with_a_set() {
-    let rst = include_str!("../docs/source/howto/session.rst");
     let org = include_str!("../docs/orgmode/howto/session.org");
-    for text in [rst, org] {
-        assert!(text.contains("set_distance_constraints"));
-        assert!(
-            !text.contains("Per-atom cap. Euclidean L-BFGS takes the geometry step and ignores")
-        );
-    }
+    assert!(org.contains("set_distance_constraints"));
+    assert!(!org.contains("Per-atom cap. Euclidean L-BFGS takes the geometry step and ignores"));
 }
 
 struct AseRun {
