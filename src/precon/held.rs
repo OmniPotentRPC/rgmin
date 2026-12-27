@@ -5,10 +5,10 @@
 //! the units and the stiffness of the objective. An optimizer that forms every
 //! direction anew from its pairs and the metric asks for [`Follow::Closely`]:
 //! `P` belongs to the present point, and the last step gives `μ`
-//! ([`pair_scale`]). Nothing is known of it before the first step, and `μ` is
-//! 1. One that carries a vector from step to step in the metric asks for
-//! [`Follow::Loosely`]: `P` stays until an atom has moved half a
-//! nearest-neighbour distance, with the scale of one probe.
+//! ([`pair_scale`]). The first step takes `μ = 1`. An optimizer that carries
+//! a vector from step to step in the metric asks for [`Follow::Loosely`]: `P`
+//! stays until an atom has moved half a nearest-neighbour distance, with the
+//! scale of one probe.
 
 use ndarray::{Array1, ArrayView1};
 
