@@ -10535,7 +10535,7 @@ mod default_tests {
         bool,
         (Cell, Rows),
         bool,
-        u64,
+        Option<u64>,
         bool,
         crate::ExpPcKind,
         Option<usize>,
@@ -10549,7 +10549,7 @@ mod default_tests {
         Rows,
         Option<u64>,
         bool,
-        u64,
+        Option<u64>,
         bool,
         Option<usize>,
     );
@@ -10560,7 +10560,7 @@ mod default_tests {
         Rows,
         Option<u64>,
         bool,
-        u64,
+        Option<u64>,
         bool,
         Option<usize>,
     );
@@ -10640,7 +10640,7 @@ mod default_tests {
             recalc_mu,
             (cell(lengths), rows(vectors)),
             floor_mu,
-            rtol.to_bits(),
+            opt(rtol),
             warm_start,
             pc,
             threads,
@@ -10670,7 +10670,7 @@ mod default_tests {
             rows(vectors),
             opt(mu),
             recalc_mu,
-            rtol.to_bits(),
+            opt(rtol),
             warm_start,
             threads,
         )
@@ -10695,7 +10695,7 @@ mod default_tests {
             rows(vectors),
             opt(mu),
             recalc_mu,
-            rtol.to_bits(),
+            opt(rtol),
             warm_start,
             threads,
         )

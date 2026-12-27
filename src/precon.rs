@@ -172,6 +172,9 @@ use solve::{Restricted, Spd, Workspace};
 /// Default residual of a linear solve with a metric, `||r||_2 / ||b||_2`.
 pub const DEFAULT_PRECON_RTOL: f64 = 1.0e-8;
 
+/// The default in a session that finds the energy scale itself.
+const MODEL_RTOL: f64 = 1.0e-3;
+
 /// Sine-probe amplitude in units of `r_nn` (Packwood et al. 2016, Eq. 15).
 const SINE_PROBE_SCALE: f64 = 1.0e-2;
 
@@ -241,8 +244,8 @@ pub enum ExpPcKind {
 ///
 /// Defaults are the paper's generic choice: `A = 3`, `C_stab = 0.1`,
 /// `μ` and `r_nn` computed from the geometry, no extra cutoff beyond
-/// the supplied list, [`DEFAULT_PRECON_RTOL`] relative PCG tolerance,
-/// warm starts enabled, and [`ExpPcKind::BlockIc0`] preconditioning.
+/// the supplied list, warm starts enabled, and [`ExpPcKind::BlockIc0`]
+/// preconditioning.
 #[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct ExpParams {
@@ -276,8 +279,11 @@ pub struct ExpParams {
     /// is off, so a positive estimate below 1 is kept. A caller-supplied
     /// [`Self::mu`] is not replaced.
     pub floor_mu: bool,
-    /// Relative residual tolerance `||r||_2 / ||b||_2` of the PCG solve.
-    pub rtol: f64,
+    /// Residual `||r||_2 / ||b||_2` at which a solve ends. `None` is 1e-3 in a
+    /// session that finds the energy scale itself, where a closer solve with the
+    /// model saves no step. For a session with a supplied [`Self::mu`] and for a
+    /// matrix on its own it is [`DEFAULT_PRECON_RTOL`].
+    pub rtol: Option<f64>,
     /// Reuse the previous PCG solution via Rayleigh projection when helpful.
     pub warm_start: bool,
     /// Inner preconditioner for the PCG solve on `P = A ⊗ I_3`.
@@ -298,7 +304,7 @@ with_setters!(ExpParams {
     with_lengths => lengths: opt [f64; 3],
     with_cell => cell: opt [[f64; 3]; 3],
     with_floor_mu => floor_mu: val bool,
-    with_rtol => rtol: val f64,
+    with_rtol => rtol: opt f64,
     with_warm_start => warm_start: val bool,
     with_pc => pc: val ExpPcKind,
     with_threads => threads: opt usize,
@@ -316,7 +322,7 @@ impl Default for ExpParams {
             lengths: None,
             cell: None,
             floor_mu: false,
-            rtol: DEFAULT_PRECON_RTOL,
+            rtol: None,
             warm_start: true,
             pc: ExpPcKind::BlockIc0,
             threads: None,
@@ -337,14 +343,15 @@ impl ExpParams {
 /// How a metric solves, and the threads it works on.
 #[derive(Clone, Debug)]
 pub(crate) struct Settings {
-    rtol: f64,
+    /// `None` is [`DEFAULT_PRECON_RTOL`].
+    rtol: Option<f64>,
     warm_start: bool,
     exec: Exec,
 }
 
 impl Settings {
-    fn new(rtol: f64, warm_start: bool, threads: Option<usize>) -> Result<Self> {
-        if !(rtol.is_finite() && rtol > 0.0) {
+    fn new(rtol: Option<f64>, warm_start: bool, threads: Option<usize>) -> Result<Self> {
+        if rtol.is_some_and(|rtol| !(rtol.is_finite() && rtol > 0.0)) {
             return Err(Error::Precon {
                 what: "rtol is not positive",
             });
@@ -359,9 +366,17 @@ impl Settings {
     /// The default solve on the threads of `exec`.
     pub(crate) fn on(exec: Exec) -> Self {
         Self {
-            rtol: DEFAULT_PRECON_RTOL,
+            rtol: None,
             warm_start: true,
             exec,
+        }
+    }
+
+    /// The solve in a session that finds the energy scale itself.
+    fn of_a_model(self) -> Self {
+        Self {
+            rtol: self.rtol.or(Some(MODEL_RTOL)),
+            ..self
         }
     }
 }
@@ -560,7 +575,7 @@ impl Metric {
         crew: Crew,
     ) -> Option<(Array1<f64>, usize)> {
         let rhs = self.moving(contiguous_slice(rhs));
-        let rtol = self.settings.rtol;
+        let rtol = self.settings.rtol.unwrap_or(DEFAULT_PRECON_RTOL);
         let (x, steps) = solve::solve_pcg(&self.spd(), &rhs, rtol, warm, work, crew)?;
         Some((Array1::from_vec(self.descaled(x)?), steps))
     }

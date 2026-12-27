@@ -167,6 +167,11 @@ impl Held {
         rebuild: Rebuild,
         scale: Scale,
     ) -> Self {
+        let settings = if scale.fixed {
+            settings
+        } else {
+            settings.of_a_model()
+        };
         Self {
             settings,
             threads,

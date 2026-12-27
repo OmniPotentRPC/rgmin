@@ -39,7 +39,7 @@ use ndarray::{Array1, ArrayView1};
 use super::blocks::{Blocks, Partners, Upper};
 use super::geom::{Lattice, bend, nearest_pairs, norm, pos_of, require_atoms, scale3, torsion_end};
 use super::solve::Spd;
-use super::{DEFAULT_PRECON_RTOL, Held, Metric, Settings, largest_finite};
+use super::{Held, Metric, Settings, largest_finite};
 use crate::error::{Error, Result};
 
 /// Harmonic bond. `k` is the curvature, energy / Å².
@@ -127,8 +127,11 @@ pub struct FfParams {
     pub mu: Option<f64>,
     /// Reestimate `μ` whenever the matrix is rebuilt.
     pub recalc_mu: bool,
-    /// Relative residual tolerance `||r||_2 / ||b||_2` of the PCG solve.
-    pub rtol: f64,
+    /// Residual `||r||_2 / ||b||_2` at which a solve ends. `None` is 1e-3 in a
+    /// session that finds the energy scale itself, where a closer solve with the
+    /// model saves no step. For a session with a supplied [`Self::mu`] and for a
+    /// matrix on its own it is [`crate::DEFAULT_PRECON_RTOL`].
+    pub rtol: Option<f64>,
     /// Reuse the previous PCG solution via Rayleigh projection when helpful.
     pub warm_start: bool,
     /// Worker threads of the products and the PCG solve. `None` is serial
@@ -144,7 +147,7 @@ with_setters!(FfParams {
     with_cell => cell: opt [[f64; 3]; 3],
     with_mu => mu: opt f64,
     with_recalc_mu => recalc_mu: val bool,
-    with_rtol => rtol: val f64,
+    with_rtol => rtol: opt f64,
     with_warm_start => warm_start: val bool,
     with_threads => threads: opt usize,
 });
@@ -158,7 +161,7 @@ impl Default for FfParams {
             cell: None,
             mu: None,
             recalc_mu: false,
-            rtol: DEFAULT_PRECON_RTOL,
+            rtol: None,
             warm_start: true,
             threads: None,
         }
