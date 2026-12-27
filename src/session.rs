@@ -2440,9 +2440,9 @@ impl Solver {
     /// gradients and reports stay in the coordinates of the factors; the
     /// chart only changes the inner product every method measures in to the
     /// weighted product metric. Settings that read raw coordinates as atoms
-    /// or boxes (the exponential preconditioner, the Lindh model, rigid
-    /// projection of the whole vector, the HiGHS box) refuse such a product
-    /// with [`Error::ProductChart`]. Steps refuse a product with a
+    /// or boxes (a geometry preconditioner, rigid projection of the whole
+    /// vector, the HiGHS box) refuse such a product with
+    /// [`Error::ProductChart`]. Steps refuse a product with a
     /// [`crate::manifold::TangentMetric`] with
     /// [`Error::ProductTangentMetric`]; [`crate::rtr::minimize_rtr`] runs
     /// in its metric.
@@ -5347,7 +5347,7 @@ impl Solver {
     /// have stepped along `h0` times the force steps along `P^{-1}` times the
     /// force. A downhill step beyond the cap ends where the way from that step
     /// to the uncapped one reaches the cap ([`dogleg_to_cap`]).
-    /// Those steepest fallbacks use `P^{-1}` as well. A failed solve falls
+    /// The steepest fallbacks use `P^{-1}` as well. A failed solve falls
     /// back to the scalar seed. The cap still limits the displacement.
     fn geometry_lbfgs_step<O>(
         &mut self,
@@ -8765,7 +8765,8 @@ impl Solver {
         }
     }
 
-    /// Energy scale of the installed exponential preconditioner.
+    /// Energy scale of the installed exponential preconditioner, see
+    /// [`Self::precon_scale`].
     #[must_use]
     pub fn exp_mu(&self) -> Option<f64> {
         match &self.precon {
@@ -8774,13 +8775,12 @@ impl Solver {
         }
     }
 
-    /// Cap the next exponential energy-scale estimate at 1.
+    /// Raise an estimate of the exponential energy scale below 1 to 1.
     ///
-    /// A finite estimate below 1 becomes 1, as in ASE 3.29.0
-    /// `Exp.estimate_mu`. The default is off. A scale the caller
-    /// supplied, and a scale already stored, stay until the next
-    /// estimate. Returns false when no exponential preconditioner
-    /// is installed.
+    /// ASE 3.29.0 does so in `Exp.estimate_mu`. The default is off. A scale
+    /// the caller supplied stays, and a stored one stays until the next
+    /// estimate. Returns false when no exponential preconditioner is
+    /// installed.
     #[must_use]
     pub fn set_exp_mu_floor(&mut self, on: bool) -> bool {
         let Some(Slot::Exp(state)) = self.precon.as_mut() else {

@@ -659,7 +659,9 @@ rgmin_exp_t rgmin_exp_default(void);
  *  nearest image in that cell. Otherwise every entry is one image with its
  *  distance, and a pair that reaches several images in a small cell has an
  *  entry for each of them. \a anchor_i is null when \a nanchor is 0.
- *  \c mu NaN estimates the energy scale on the next step. */
+ *  \c mu NaN leaves the energy scale to the session, see
+ *  \ref rgmin_solver_set_precon. \c recalc_mu nonzero assembles the matrix
+ *  and probes the scale at every step, with one more gradient each time. */
 rgmin_status_t rgmin_solver_set_exp(rgmin_solver_t *solver, const rgmin_exp_t *params,
                                     const uint32_t *pair_i, const uint32_t *pair_j,
                                     const double *distance, size_t npair,
@@ -667,12 +669,12 @@ rgmin_status_t rgmin_solver_set_exp(rgmin_solver_t *solver, const rgmin_exp_t *p
                                     size_t nanchor);
 /** Drop the preconditioner installed by \ref rgmin_solver_set_exp. */
 void rgmin_solver_clear_exp(rgmin_solver_t *solver);
-/** Energy scale, or NaN when none is installed. */
+/** Energy scale of that preconditioner. NaN without one and before a step
+ *  has given it a scale. */
 double rgmin_solver_exp_mu(const rgmin_solver_t *solver);
-/** Cap the next exponential energy-scale estimate at 1.
- *  Nonzero \a on sets the floor and zero clears it. A finite estimate
- *  below 1 becomes 1. The default is off. A caller-supplied scale is
- *  not replaced. \ref rgmin_solver_set_exp and
+/** Raise an estimate of the exponential energy scale below 1 to 1.
+ *  Nonzero \a on sets the floor and zero clears it. The default is off.
+ *  A caller-supplied scale is not replaced. \ref rgmin_solver_set_exp and
  *  \ref rgmin_solver_set_precon install the preconditioner with the
  *  floor off. A null solver, or a solver with no exponential
  *  preconditioner, returns \c RGMIN_INVALID_PARAMETER and
@@ -716,7 +718,9 @@ typedef struct rgmin_angle_t {
  *  fields this build knows stay unread.
  *  \c kind is \c uint32_t and holds a \c RGMIN_PRECON_* value.
  *  \c c_stab, \c mu, \c r_cut, and \c exp_a are NaN or <= 0 for the
- *  default or an estimate. \c exp_a is the Exp exponent A (default 3).
+ *  default. The default of \c mu leaves the energy scale to the session,
+ *  see \ref rgmin_solver_set_precon. \c exp_a is the Exp exponent A
+ *  (default 3).
  *  \c cell holds orthorhombic lengths; a component <= 0 leaves that
  *  axis open. \ref rgmin_solver_set_precon_lattice takes other cells.
  *  \c numbers and \c natoms are the free atoms (Lindh, AUTO).
@@ -767,7 +771,15 @@ void rgmin_precon_init(rgmin_precon_t *p, rgmin_precon_kind_t kind);
  *  not pass an optimiser family. FIRE resolves to the identity.
  *  A force field is present when \c nbonds or \c nangles is nonzero,
  *  and it is used only for a covalent molecule or cluster.
- *  Indices are rejected here. */
+ *  Indices are rejected here.
+ *
+ *  An L-BFGS session in Euclidean coordinates, without distance
+ *  constraints and without a level set, assembles the matrix at every point
+ *  it steps from. With \c mu at NaN it takes the energy scale from its last
+ *  step, and 1 for the first one, which the step cap limits. The metric then
+ *  costs no evaluation of the objective. Every other session keeps the
+ *  matrix until an atom has moved half a nearest-neighbour distance. It
+ *  finds the scale at its first step with one more gradient. */
 rgmin_status_t rgmin_solver_set_precon(rgmin_solver_t *s, const rgmin_precon_t *p);
 /** \ref rgmin_solver_set_precon in any periodic cell. \a lattice holds
  *  three lattice vectors in rows, 9 numbers in the length unit of the
@@ -778,7 +790,7 @@ rgmin_status_t rgmin_solver_set_precon(rgmin_solver_t *s, const rgmin_precon_t *
  *  The Lindh metric takes every image of an atom that is close enough.
  *  The bonded metric takes the nearest image of the atoms of a term, and
  *  the exponential metric does so for a list without distances. The cell
- *  is also the period of the probe that estimates the energy scale.
+ *  is also the period of a probe for the energy scale.
  *  ABI minor 84. */
 rgmin_status_t rgmin_solver_set_precon_lattice(rgmin_solver_t *s, const rgmin_precon_t *p,
                                                const double *lattice);
@@ -798,8 +810,8 @@ rgmin_status_t rgmin_precon_hessian(const rgmin_precon_t *p, const double *latti
                                     const double *x, size_t n, double *hessian);
 /** Drop whichever geometry preconditioner is installed. */
 void rgmin_solver_clear_precon(rgmin_solver_t *s);
-/** Energy scale of the installed geometry preconditioner.
- *  NaN when none is installed or the scale is not estimated yet. */
+/** Energy scale of the installed geometry preconditioner, as the last step
+ *  shows it. NaN without one and before a step has given it a scale. */
 double rgmin_solver_precon_scale(const rgmin_solver_t *s);
 
 /** How a session takes a proposed step (eOn lbfgs_accept). */
@@ -1035,9 +1047,9 @@ size_t rgmin_solver_evals(const rgmin_solver_t *solver);
  *  before it returns to the set. A nominal steepest trial at least 64 times the cap takes one
  *  finite-difference curvature probe, clipped to the objective bounds.
  *  Ordinary starts use 0.1 I and a five-value nonmonotone window.
- *  An installed exponential preconditioner replaces that scalar seed,
- *  including the steepest fallbacks. Newton and dogleg scale a saddle
- *  kick to this length. Non-positive or non-finite clears it. A cleared
+ *  An installed geometry preconditioner takes the place of the probe and
+ *  of 0.1 I, also in the steepest fallbacks. Newton and dogleg scale a
+ *  saddle kick to this length. Non-positive or non-finite clears it. A cleared
  *  cap is no cap, including the default eOn length. A session that never
  *  sets one keeps that default. */
 void rgmin_solver_set_atom_maxmove(rgmin_solver_t *solver, double maxmove);
@@ -1293,7 +1305,7 @@ typedef enum rgmin_constraint_error_t {
     /** A mass that is not positive and finite. */
     RGMIN_CONSTRAINT_MASS = 3,
     /** A session setting the set cannot run with: a manifold other than
-     *  Euclidean, the exponential preconditioner, the HiGHS step, a
+     *  Euclidean, a geometry preconditioner, the HiGHS step, a
      *  periodic cell, PSO, or rigid projection at an active bound. */
     RGMIN_CONSTRAINT_UNSUPPORTED = 4,
     /** SHAKE, LINCS or the tangent solve spent its derived budget. */

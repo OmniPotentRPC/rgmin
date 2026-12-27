@@ -838,7 +838,7 @@ public:
     void set_qn_step(rgmin_qn_step_t step) { rgmin_solver_set_qn_step(ptr_, step); }
     /// Install the Packwood exponential preconditioner.
     /// A null distance pointer measures every pair to its nearest image in
-    /// the cell of params. mu NaN estimates the energy scale on the next step.
+    /// the cell of params. mu NaN leaves the energy scale to the session.
     rgmin_status_t set_exp(rgmin_exp_t const* params, std::uint32_t const* pair_i,
                            std::uint32_t const* pair_j, double const* distance,
                            std::size_t npair, std::uint32_t const* anchor_i,
@@ -848,9 +848,10 @@ public:
     }
     /// Drop the preconditioner installed by set_exp.
     void clear_exp() { rgmin_solver_clear_exp(ptr_); }
-    /// Energy scale, or NaN when none is installed.
+    /// Energy scale of that preconditioner. NaN without one and before a step
+    /// has given it a scale.
     double exp_mu() const noexcept { return rgmin_solver_exp_mu(ptr_); }
-    /// Cap the next exponential energy-scale estimate at 1.
+    /// Raise an estimate of the exponential energy scale below 1 to 1.
     /// Nonzero on sets the floor and zero clears it. A null session,
     /// or a session with no exponential preconditioner, returns
     /// RGMIN_INVALID_PARAMETER.
@@ -1011,9 +1012,9 @@ public:
     /// steepest trial at least 64 times the cap takes one
     /// finite-difference curvature probe, clipped to the objective
     /// bounds. Ordinary starts use 0.1 I and a five-value nonmonotone
-    /// window. An installed exponential preconditioner replaces that
-    /// scalar seed, including the steepest fallbacks. Non-positive
-    /// clears it.
+    /// window. An installed geometry preconditioner takes the place of
+    /// the probe and of 0.1 I, also in the steepest fallbacks.
+    /// Non-positive clears it.
     void set_atom_maxmove(double m) { rgmin_solver_set_atom_maxmove(ptr_, m); }
     void set_project_rigid(bool on) {
         rgmin_solver_set_project_rigid(ptr_, on ? 1 : 0);

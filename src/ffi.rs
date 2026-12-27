@@ -2756,7 +2756,7 @@ pub unsafe extern "C" fn rgmin_solver_set_qn_step(
 /// `a` and `c_stab` are NaN for the paper defaults (3 and 0.1).
 /// `length_*` are the edges of an orthorhombic cell, and a nonpositive one
 /// leaves its axis open. The cell gives a pair without a distance its nearest
-/// image, and it is the period of the probe for the energy scale. Along an open
+/// image, and it is the period of a probe for the energy scale. Along an open
 /// axis the probe takes the span of the positions.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -2765,7 +2765,8 @@ pub struct rgmin_exp_t {
     pub a: f64,
     /// Diagonal stabilization. NaN selects 0.1. Must be positive otherwise.
     pub c_stab: f64,
-    /// Energy scale. NaN estimates it on the next step.
+    /// Energy scale. NaN leaves it to the session, see
+    /// [`rgmin_solver_set_precon`].
     pub mu: f64,
     /// Nearest-neighbour distance. NaN or nonpositive selects the paper's rule.
     pub r_nn: f64,
@@ -2777,7 +2778,8 @@ pub struct rgmin_exp_t {
     pub length_y: f64,
     /// Edge of the cell along z.
     pub length_z: f64,
-    /// Nonzero reestimates μ whenever the matrix is rebuilt.
+    /// Nonzero assembles the matrix and probes μ at every step, with one more
+    /// gradient each time.
     pub recalc_mu: i32,
 }
 
@@ -2919,7 +2921,8 @@ pub unsafe extern "C" fn rgmin_solver_clear_exp(solver: *mut rgmin_solver_t) {
     unsafe { with_solver(solver, |s| s.clear_exp()) };
 }
 
-/// Energy scale of the installed exponential preconditioner, or NaN.
+/// Energy scale of the installed exponential preconditioner. NaN without one
+/// and before a step has given it a scale.
 ///
 /// # Safety
 ///
@@ -2934,7 +2937,7 @@ pub unsafe extern "C" fn rgmin_solver_exp_mu(solver: *const rgmin_solver_t) -> f
     unsafe { (*solver).solver.exp_mu().unwrap_or(f64::NAN) }
 }
 
-/// Cap the next exponential energy-scale estimate at 1.
+/// Raise an estimate of the exponential energy scale below 1 to 1.
 ///
 /// Nonzero `on` sets the floor and zero clears it. See
 /// [`crate::Solver::set_exp_mu_floor`]. [`rgmin_solver_set_exp`] and
@@ -3476,8 +3479,8 @@ pub unsafe extern "C" fn rgmin_solver_lbfgs_trust_radius(solver: *const rgmin_so
 /// A nominal steepest trial at least 64 times the cap takes one
 /// finite-difference curvature probe, clipped to the objective bounds.
 /// Ordinary starts use `0.1 I` and a five-value nonmonotone window.
-/// An installed exponential preconditioner replaces that scalar seed,
-/// including the steepest fallbacks. Newton and dogleg scale a saddle
+/// An installed geometry preconditioner takes the place of the probe and of
+/// `0.1 I`, also in the steepest fallbacks. Newton and dogleg scale a saddle
 /// kick to this length. Non-positive or non-finite clears it. A cleared
 /// cap is no cap: the default eOn length is not written back. A session
 /// that never calls this keeps that default.
@@ -7555,7 +7558,8 @@ pub struct rgmin_precon_t {
     pub kind: u32,
     /// Diagonal stabilization. NaN or <= 0 selects the default.
     pub c_stab: f64,
-    /// Energy scale. NaN or <= 0 estimates it.
+    /// Energy scale. NaN or <= 0 leaves it to the session, see
+    /// [`rgmin_solver_set_precon`].
     pub mu: f64,
     /// Cutoff. NaN or <= 0 leaves the cutoff open.
     pub r_cut: f64,
@@ -8249,6 +8253,14 @@ unsafe fn install_precon(
 /// Install a geometry preconditioner. Its cell is `params->cell`, see
 /// [`rgmin_solver_set_precon_lattice`] for one that is not orthorhombic.
 ///
+/// An L-BFGS session in Euclidean coordinates, without distance constraints and
+/// without a level set, assembles the matrix at every point it steps from. With
+/// `mu` at NaN it takes the energy scale from its last step, and 1 for the
+/// first one, which the step cap limits. The metric then costs no evaluation of
+/// the objective. Every other session keeps the matrix until an atom has moved
+/// half a nearest-neighbour distance. It finds the scale at its first step with
+/// one more gradient. See [`crate::Solver::set_precon`].
+///
 /// # Safety
 /// `solver` is null or a live session from [`rgmin_solver_create`].
 /// `params` is null or a `rgmin_precon_t` the caller initialized.
@@ -8272,7 +8284,7 @@ pub unsafe extern "C" fn rgmin_solver_set_precon(
 /// The Lindh metric takes every image of an atom that is close enough. The
 /// bonded metric takes the nearest image of the atoms of a term, and the
 /// exponential metric does so for a list without distances. The cell is also
-/// the period of the probe that estimates the energy scale.
+/// the period of a probe for the energy scale.
 ///
 /// # Safety
 /// `solver` and `params` are those of [`rgmin_solver_set_precon`].
@@ -8361,7 +8373,8 @@ pub unsafe extern "C" fn rgmin_solver_clear_precon(solver: *mut rgmin_solver_t) 
     unsafe { with_solver(solver, |s| s.clear_precon()) };
 }
 
-/// Energy scale of the installed geometry preconditioner, or NaN.
+/// Energy scale of the installed geometry preconditioner, as the last step
+/// shows it. NaN without one and before a step has given it a scale.
 ///
 /// # Safety
 ///
