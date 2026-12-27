@@ -5,8 +5,8 @@ use std::mem::size_of_val;
 
 use ndarray::Array2;
 
-use super::exec::{Crew, rows_per_piece};
-use super::solve::{Spd, VECTOR_PIECE};
+use super::exec::rows_per_piece;
+use super::solve::Spd;
 
 /// Compressed rows. `diag` repeats the diagonal.
 #[derive(Clone, Debug)]
@@ -23,28 +23,27 @@ impl Spd for Csr {
         self.n
     }
 
-    fn product(&self, x: &[f64], y: &mut [f64], crew: Crew) {
+    fn piece(&self) -> usize {
         // A compensated product takes the time of about four plain ones.
-        let rows = rows_per_piece(self.n, 4 * self.val.len());
-        crew.pieces(y, rows, |first, y| {
-            for (row, y) in (first..).zip(y) {
-                let at = self.row_ptr[row]..self.row_ptr[row + 1];
-                let columns = self.col_idx[at.clone()].iter().map(|col| x[*col]);
-                *y = crate::vecops::dot_iter(self.val[at].iter().copied().zip(columns));
-            }
-        });
+        rows_per_piece(self.n, 4 * self.val.len())
+    }
+
+    fn product(&self, x: &[f64], first: usize, y: &mut [f64]) {
+        for (row, y) in (first..).zip(y) {
+            let at = self.row_ptr[row]..self.row_ptr[row + 1];
+            let columns = self.col_idx[at.clone()].iter().map(|col| x[*col]);
+            *y = crate::vecops::dot_iter(self.val[at].iter().copied().zip(columns));
+        }
     }
 
     fn usable(&self) -> bool {
         super::positive(&self.diag)
     }
 
-    fn precondition(&self, r: &[f64], z: &mut [f64], crew: Crew) {
-        crew.pieces(z, VECTOR_PIECE, |first, z| {
-            for ((z, r), d) in z.iter_mut().zip(&r[first..]).zip(&self.diag[first..]) {
-                *z = r / d;
-            }
-        });
+    fn precondition(&self, r: &[f64], first: usize, z: &mut [f64]) {
+        for ((z, r), d) in z.iter_mut().zip(&r[first..]).zip(&self.diag[first..]) {
+            *z = r / d;
+        }
     }
 
     fn stored_nonzeros(&self) -> usize {

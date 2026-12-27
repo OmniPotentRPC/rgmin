@@ -1,10 +1,13 @@
 //! The linear solve of a metric: conjugate gradients with the preconditioner of
 //! the matrix.
 //!
-//! A metric keeps its [`Workspace`], so a further solve allocates nothing but
-//! its result. A dot product is compensated within chunks of [`DOT_CHUNK`]
-//! numbers, and the chunk values are added along one binary tree. The bits of a
-//! solution therefore depend neither on the host nor on the number of threads.
+//! A metric keeps its [`Workspace`], so a further solve on one thread allocates
+//! nothing but its result. A dot product is compensated within chunks of
+//! [`DOT_CHUNK`] numbers, and the chunk values are added along one binary tree.
+//! The bits of a solution therefore depend neither on the host nor on the number
+//! of threads.
+
+use std::ops::Range;
 
 use ndarray::Array2;
 
@@ -19,20 +22,29 @@ const WARM_START_MAX_RATIO: f64 = 0.95;
 /// Numbers in one chunk of a dot product.
 const DOT_CHUNK: usize = 1024;
 
-/// Numbers of a vector that are worth another thread.
-pub(super) const VECTOR_PIECE: usize = 32_768;
+/// Numbers of a vector that a thread takes at a time: whole atoms and whole
+/// chunks of a dot product.
+pub(super) const BLOCK: usize = 3 * DOT_CHUNK;
 
 /// A symmetric positive definite matrix with the preconditioner of its solves.
+///
+/// Both act on a range of numbers, so that several threads can share the work.
 pub(crate) trait Spd: Sync {
     /// Number of scalar rows, `3 N`.
     fn order(&self) -> usize;
-    /// `y = A x`.
-    fn product(&self, x: &[f64], y: &mut [f64], crew: Crew);
+    /// Rows of a product that are worth another thread, a whole number of rows
+    /// in the stored form.
+    fn piece(&self) -> usize;
+    /// The rows `first..first + y.len()` of `y = A x`. `first` is a multiple of
+    /// [`Self::piece`].
+    fn product(&self, x: &[f64], first: usize, y: &mut [f64]);
     /// Whether every entry of the diagonal is positive and finite. No other
     /// matrix is solved.
     fn usable(&self) -> bool;
-    /// `z = M^-1 r` for the preconditioner `M` of a usable matrix.
-    fn precondition(&self, r: &[f64], z: &mut [f64], crew: Crew);
+    /// The rows `first..first + z.len()` of `z = M^-1 r` for the preconditioner
+    /// `M` of a usable matrix, one [`BLOCK`] or the shorter last one. `M` has no
+    /// entry between two blocks.
+    fn precondition(&self, r: &[f64], first: usize, z: &mut [f64]);
     /// Numbers in the stored form of the matrix.
     fn stored_nonzeros(&self) -> usize;
     /// Bytes of that form, without the preconditioner.
@@ -49,14 +61,17 @@ pub(crate) trait Spd: Sync {
 /// columns left out, which is positive definite for the moving coordinates.
 pub(super) struct Restricted<'a> {
     pub(super) matrix: &'a dyn Spd,
+    /// In ascending order.
     pub(super) still: &'a [usize],
 }
 
 impl Restricted<'_> {
-    /// Zeros in the still coordinates.
-    pub(super) fn clear(&self, v: &mut [f64]) {
-        for &k in self.still {
-            v[k] = 0.0;
+    /// Zeros in the still coordinates of `v`, which begins with number `first`.
+    pub(super) fn clear(&self, first: usize, v: &mut [f64]) {
+        let from = self.still.partition_point(|k| *k < first);
+        let to = self.still.partition_point(|k| *k < first + v.len());
+        for k in &self.still[from..to] {
+            v[k - first] = 0.0;
         }
     }
 }
@@ -66,18 +81,22 @@ impl Spd for Restricted<'_> {
         self.matrix.order()
     }
 
-    fn product(&self, x: &[f64], y: &mut [f64], crew: Crew) {
-        self.matrix.product(x, y, crew);
-        self.clear(y);
+    fn piece(&self) -> usize {
+        self.matrix.piece()
+    }
+
+    fn product(&self, x: &[f64], first: usize, y: &mut [f64]) {
+        self.matrix.product(x, first, y);
+        self.clear(first, y);
     }
 
     fn usable(&self) -> bool {
         self.matrix.usable()
     }
 
-    fn precondition(&self, r: &[f64], z: &mut [f64], crew: Crew) {
-        self.matrix.precondition(r, z, crew);
-        self.clear(z);
+    fn precondition(&self, r: &[f64], first: usize, z: &mut [f64]) {
+        self.matrix.precondition(r, first, z);
+        self.clear(first, z);
     }
 
     fn stored_nonzeros(&self) -> usize {
@@ -98,6 +117,18 @@ impl Spd for Restricted<'_> {
     }
 }
 
+/// Threads that a solve with `a` keeps busy.
+pub(super) fn hands(a: &dyn Spd) -> usize {
+    let n = a.order();
+    n.div_ceil(a.piece()).max(n.div_ceil(BLOCK))
+}
+
+/// `y = A x`.
+pub(super) fn product(a: &dyn Spd, x: &[f64], y: &mut [f64], crew: Crew) {
+    let piece = a.piece();
+    crew.each(y.chunks_mut(piece), |k, y| a.product(x, k * piece, y));
+}
+
 /// Vectors that a metric keeps between its solves.
 #[derive(Debug, Default)]
 pub(super) struct Workspace {
@@ -106,6 +137,8 @@ pub(super) struct Workspace {
     z: Vec<f64>,
     p: Vec<f64>,
     ap: Vec<f64>,
+    /// Chunk values of a dot product.
+    sums: Vec<f64>,
     /// The last solution. Empty when there is none.
     last: Vec<f64>,
 }
@@ -116,6 +149,7 @@ impl Workspace {
         for v in [x, r, z, p, ap] {
             v.resize(n, 0.0);
         }
+        self.sums.resize(n.div_ceil(DOT_CHUNK), 0.0);
     }
 
     /// Starts at `x = 0` with the residual `b`.
@@ -128,19 +162,35 @@ impl Workspace {
     /// one in the norm of `a`, and returns the norm of its residual. `None` when
     /// it saves nothing against zero. `size` is the norm of `b`.
     fn start_warm(&mut self, a: &dyn Spd, b: &[f64], size: f64, crew: Crew) -> Option<f64> {
-        if self.last.len() != b.len() {
+        let Self {
+            x,
+            r,
+            ap,
+            sums,
+            last,
+            ..
+        } = self;
+        if last.len() != b.len() {
             return None;
         }
-        a.product(&self.last, &mut self.ap, crew);
-        let energy = dot(&self.last, &self.ap, crew);
-        let factor = dot(b, &self.last, crew) / energy;
+        product(a, last, ap, crew);
+        let energy = dot_on(last, ap, sums, crew);
+        let factor = dot_on(b, last, sums, crew) / energy;
         if !(usable(energy) && factor.is_finite()) {
             return None;
         }
-        self.r.copy_from_slice(b);
-        update(&mut self.x, &self.last, crew, |_, last| factor * last);
-        update(&mut self.r, &self.ap, crew, |b, ax| b - factor * ax);
-        let residual = nrm2(&self.r, crew);
+        let vectors = blocks(x).zip(blocks(r));
+        crew.each(vectors.zip(sums.chunks_mut(3)), |k, ((x, r), sums)| {
+            let at = k * BLOCK;
+            for (x, last) in x.iter_mut().zip(&last[at..]) {
+                *x = factor * last;
+            }
+            for ((r, b), ax) in r.iter_mut().zip(&b[at..]).zip(&ap[at..]) {
+                *r = b - factor * ax;
+            }
+            chunk_values(r, r, sums);
+        });
+        let residual = total(sums).sqrt();
         (residual < WARM_START_MAX_RATIO * size).then_some(residual)
     }
 }
@@ -179,7 +229,15 @@ fn conjugate_gradients(
     work: &mut Workspace,
     crew: Crew,
 ) -> End {
-    let Workspace { x, r, z, p, ap, .. } = work;
+    let Workspace {
+        x,
+        r,
+        z,
+        p,
+        ap,
+        sums,
+        ..
+    } = work;
     let mut end = End {
         steps: 0,
         residual: start,
@@ -188,10 +246,8 @@ fn conjugate_gradients(
     if start <= tol {
         return end;
     }
-    let large = x.len() > VECTOR_PIECE;
-    a.precondition(r, z, crew);
+    let mut rz = precondition(a, r, z, sums, crew);
     p.copy_from_slice(z);
-    let mut rz = dot(r, z, crew);
     loop {
         if end.steps == limit {
             end.stop = Stop::Steps;
@@ -201,29 +257,48 @@ fn conjugate_gradients(
         if !usable(rz) {
             return end;
         }
-        a.product(p, ap, crew);
-        let curvature = dot(p, ap, crew);
+        product(a, p, ap, crew);
+        let curvature = dot_on(p, ap, sums, crew);
         let alpha = rz / curvature;
         if !(usable(curvature) && alpha.is_finite()) {
             return end;
         }
         end.steps += 1;
-        crew.join(
-            large,
-            || update(x, p, crew, |x, p| x + alpha * p),
-            || update(r, ap, crew, |r, ap| r - alpha * ap),
-        );
-        end.residual = nrm2(r, crew);
+        let vectors = blocks(x).zip(blocks(r));
+        crew.each(vectors.zip(sums.chunks_mut(3)), |k, ((x, r), sums)| {
+            let at = k * BLOCK;
+            for (x, p) in x.iter_mut().zip(&p[at..]) {
+                *x += alpha * p;
+            }
+            for (r, ap) in r.iter_mut().zip(&ap[at..]) {
+                *r -= alpha * ap;
+            }
+            chunk_values(r, r, sums);
+        });
+        end.residual = total(sums).sqrt();
         if end.residual <= tol {
             end.stop = Stop::Converged;
             return end;
         }
-        a.precondition(r, z, crew);
-        let rz_new = dot(r, z, crew);
+        let rz_new = precondition(a, r, z, sums, crew);
         let beta = rz_new / rz;
-        update(p, z, crew, |p, z| z + beta * p);
+        crew.each(blocks(p), |k, p| {
+            for (p, z) in p.iter_mut().zip(&z[k * BLOCK..]) {
+                *p = z + beta * *p;
+            }
+        });
         rz = rz_new;
     }
+}
+
+/// `z = M^-1 r` and `r . z`.
+fn precondition(a: &dyn Spd, r: &[f64], z: &mut [f64], sums: &mut [f64], crew: Crew) -> f64 {
+    crew.each(blocks(z).zip(sums.chunks_mut(3)), |k, (z, sums)| {
+        let first = k * BLOCK;
+        a.precondition(r, first, z);
+        chunk_values(&r[first..], z, sums);
+    });
+    total(sums)
 }
 
 /// `A x = b` to a residual of `rtol ‖b‖`, with the number of steps.
@@ -243,7 +318,7 @@ pub(super) fn solve_pcg(
     if b.len() != n {
         return None;
     }
-    let size = nrm2(b, crew);
+    let size = dot(b, b).sqrt();
     if size == 0.0 {
         work.last.clear();
         return Some((vec![0.0; n], 0));
@@ -293,7 +368,7 @@ pub(super) fn solve_loosely(
     let mut work = Workspace::default();
     work.fit(b.len());
     work.start_at_zero(b);
-    let size = nrm2(b, crew);
+    let size = dot(b, b).sqrt();
     let end = conjugate_gradients(a, size, rtol * size, limit, &mut work, crew);
     let found = if end.stop == Stop::Breakdown && end.steps == 0 {
         work.z
@@ -307,40 +382,57 @@ fn finite(x: &[f64]) -> bool {
     x.iter().all(|v| v.is_finite())
 }
 
-/// `y = f(y, x)` for every entry.
-fn update(y: &mut [f64], x: &[f64], crew: Crew, f: impl Fn(f64, f64) -> f64 + Sync) {
-    crew.pieces(y, VECTOR_PIECE, |first, y| {
-        for (y, x) in y.iter_mut().zip(&x[first..]) {
-            *y = f(*y, *x);
-        }
-    });
+fn blocks(v: &mut [f64]) -> std::slice::ChunksMut<'_, f64> {
+    v.chunks_mut(BLOCK)
 }
 
 /// Dot product of two vectors of equal length.
-pub(super) fn dot(a: &[f64], b: &[f64], crew: Crew) -> f64 {
-    let (sum, lost) = dot_tree(a, b, crew);
+pub(super) fn dot(a: &[f64], b: &[f64]) -> f64 {
+    let chunk = |k: usize| {
+        let at = k * DOT_CHUNK..a.len().min((k + 1) * DOT_CHUNK);
+        crate::vecops::dot_slice(&a[at.clone()], &b[at])
+    };
+    let (sum, lost) = tree(0..a.len().div_ceil(DOT_CHUNK), &chunk);
     sum + lost
 }
 
-fn nrm2(a: &[f64], crew: Crew) -> f64 {
-    dot(a, a, crew).sqrt()
+/// [`dot`] with its chunk values in `sums`.
+fn dot_on(a: &[f64], b: &[f64], sums: &mut [f64], crew: Crew) -> f64 {
+    crew.each(sums.chunks_mut(3), |k, sums| {
+        let at = k * BLOCK;
+        chunk_values(&a[at..], &b[at..], sums);
+    });
+    total(sums)
 }
 
-/// The dot product as the sum of its chunk values and the rounding error of that
-/// sum. The tree splits at whole chunks, whatever the number of threads.
-fn dot_tree(a: &[f64], b: &[f64], crew: Crew) -> (f64, f64) {
-    if a.len() <= DOT_CHUNK {
-        return (crate::vecops::dot_slice(a, b), 0.0);
+/// The chunk values of a dot product, as many as `sums` has room for.
+fn chunk_values(a: &[f64], b: &[f64], sums: &mut [f64]) {
+    let chunks = a.chunks(DOT_CHUNK).zip(b.chunks(DOT_CHUNK));
+    for (sum, (a, b)) in sums.iter_mut().zip(chunks) {
+        *sum = crate::vecops::dot_slice(a, b);
     }
-    let half = a.len().div_ceil(DOT_CHUNK) / 2 * DOT_CHUNK;
-    let (a, b) = (a.split_at(half), b.split_at(half));
-    let (left, right) = crew.join(
-        half + a.1.len() > VECTOR_PIECE,
-        || dot_tree(a.0, b.0, crew),
-        || dot_tree(a.1, b.1, crew),
-    );
-    let (sum, lost) = rgsafemath_core::two_sum(left.0, right.0);
-    (sum, lost + (left.1 + right.1))
+}
+
+/// The dot product of the chunk values `sums`.
+fn total(sums: &[f64]) -> f64 {
+    let (sum, lost) = tree(0..sums.len(), &|k| sums[k]);
+    sum + lost
+}
+
+/// The sum of the chunk values and its rounding error. The tree depends on
+/// nothing but the number of chunks.
+fn tree(chunks: Range<usize>, value: &impl Fn(usize) -> f64) -> (f64, f64) {
+    match chunks.len() {
+        0 => (0.0, 0.0),
+        1 => (value(chunks.start), 0.0),
+        n => {
+            let half = chunks.start + n / 2;
+            let left = tree(chunks.start..half, value);
+            let right = tree(half..chunks.end, value);
+            let (sum, lost) = rgsafemath_core::two_sum(left.0, right.0);
+            (sum, lost + (left.1 + right.1))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -355,11 +447,57 @@ mod tests {
         let b: Vec<f64> = (0..100_000).map(|k| number(k + 31)).collect();
         let on = |threads| {
             let exec = Exec::new(Some(threads)).expect("threads");
-            exec.run(true, |crew| dot(&a, &b, crew)).to_bits()
+            let mut sums = vec![0.0; a.len().div_ceil(DOT_CHUNK)];
+            exec.run(threads, |crew| dot_on(&a, &b, &mut sums, crew))
         };
-        for threads in [2, 3, 8] {
-            assert_eq!(on(threads), on(1), "{threads} threads");
+        for threads in [1, 2, 3, 8] {
+            assert_eq!(on(threads).to_bits(), dot(&a, &b).to_bits(), "{threads}");
         }
-        assert_eq!(dot(&[], &[], Crew::ALONE), 0.0);
+        assert_eq!(dot(&[], &[]), 0.0);
+    }
+
+    #[test]
+    fn a_range_clears_its_still_coordinates() {
+        let still = [1, 4, 5, 9];
+        let cleared = |first: usize, len: usize| -> Vec<usize> {
+            struct Nothing;
+            impl Spd for Nothing {
+                fn order(&self) -> usize {
+                    10
+                }
+                fn piece(&self) -> usize {
+                    1
+                }
+                fn product(&self, _: &[f64], _: usize, _: &mut [f64]) {}
+                fn usable(&self) -> bool {
+                    true
+                }
+                fn precondition(&self, _: &[f64], _: usize, _: &mut [f64]) {}
+                fn stored_nonzeros(&self) -> usize {
+                    0
+                }
+                fn csr_bytes(&self) -> usize {
+                    0
+                }
+                fn to_dense(&self) -> Array2<f64> {
+                    Array2::zeros((10, 10))
+                }
+            }
+            let matrix = Restricted {
+                matrix: &Nothing,
+                still: &still,
+            };
+            let mut v = vec![1.0; len];
+            matrix.product(&[], first, &mut v);
+            (0..len)
+                .filter(|k| v[*k] == 0.0)
+                .map(|k| first + k)
+                .collect()
+        };
+        assert_eq!(cleared(0, 10), still);
+        assert_eq!(cleared(0, 4), [1]);
+        assert_eq!(cleared(4, 2), [4, 5]);
+        assert!(cleared(6, 3).is_empty());
+        assert_eq!(cleared(9, 1), [9]);
     }
 }

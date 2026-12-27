@@ -10,11 +10,12 @@ use std::ops::Range;
 use ndarray::Array2;
 
 use super::ExpPcKind;
-use super::exec::{Crew, rows_per_piece};
-use super::solve::{Spd, VECTOR_PIECE};
+use super::exec::{Exec, rows_per_piece};
+use super::solve::{BLOCK, Spd};
 
-/// Atoms in one diagonal block of the incomplete factorization.
-const IC_BLOCK_ATOMS: usize = 1024;
+/// Atoms in one diagonal block of the incomplete factorization, as many as a
+/// thread takes at a time.
+const IC_BLOCK_ATOMS: usize = BLOCK / 3;
 
 /// `(i, j, weight)` with `i < j`.
 pub(super) type BondRow = (usize, usize, f64);
@@ -43,7 +44,7 @@ impl ScalarCsr {
         anchors: &[AnchorRow],
         shift: f64,
         pc: ExpPcKind,
-        crew: Crew,
+        exec: &Exec,
     ) -> Self {
         let mut diag = vec![shift; atoms];
         let mut row_ptr = vec![0usize; atoms + 1];
@@ -87,11 +88,13 @@ impl ScalarCsr {
             factors: None,
         };
         if pc == ExpPcKind::BlockIc0 {
-            let factors = crew.map(atoms.div_ceil(IC_BLOCK_ATOMS), |block| {
+            let blocks = atoms.div_ceil(IC_BLOCK_ATOMS);
+            let factor = |block| {
                 let first = block * IC_BLOCK_ATOMS;
                 let rows = first..(first + IC_BLOCK_ATOMS).min(atoms);
                 Factor::new(&matrix, &diagonal, rows)
-            });
+            };
+            let factors = exec.run(blocks, |crew| crew.map(blocks, factor));
             matrix.factors = factors.into_iter().collect();
         }
         matrix
@@ -103,43 +106,39 @@ impl Spd for ScalarCsr {
         3 * self.diag.len()
     }
 
-    fn product(&self, x: &[f64], y: &mut [f64], crew: Crew) {
+    fn piece(&self) -> usize {
+        3 * rows_per_piece(self.diag.len(), 3 * self.val.len())
+    }
+
+    fn product(&self, x: &[f64], first: usize, y: &mut [f64]) {
         let x: &[[f64; 3]] = x.as_chunks().0;
         let y: &mut [[f64; 3]] = y.as_chunks_mut().0;
-        let rows = rows_per_piece(y.len(), 3 * self.val.len());
-        crew.pieces(y, rows, |first, y| {
-            for (row, y) in (first..).zip(y) {
-                let at = self.row_ptr[row]..self.row_ptr[row + 1];
-                let mut sum = [0.0; 3];
-                for (v, col) in self.val[at.clone()].iter().zip(&self.col_idx[at]) {
-                    for (s, x) in sum.iter_mut().zip(x[*col as usize]) {
-                        *s += v * x;
-                    }
+        for (row, y) in (first / 3..).zip(y) {
+            let at = self.row_ptr[row]..self.row_ptr[row + 1];
+            let mut sum = [0.0; 3];
+            for (v, col) in self.val[at.clone()].iter().zip(&self.col_idx[at]) {
+                for (s, x) in sum.iter_mut().zip(x[*col as usize]) {
+                    *s += v * x;
                 }
-                *y = sum;
             }
-        });
+            *y = sum;
+        }
     }
 
     fn usable(&self) -> bool {
         super::positive(&self.diag)
     }
 
-    fn precondition(&self, r: &[f64], z: &mut [f64], crew: Crew) {
-        let r: &[[f64; 3]] = r.as_chunks().0;
+    fn precondition(&self, r: &[f64], first: usize, z: &mut [f64]) {
+        let r: &[[f64; 3]] = r[first..].as_chunks().0;
         let z: &mut [[f64; 3]] = z.as_chunks_mut().0;
-        let Some(factors) = &self.factors else {
-            crew.pieces(z, VECTOR_PIECE / 3, |first, z| {
-                for ((z, r), d) in z.iter_mut().zip(&r[first..]).zip(&self.diag[first..]) {
-                    let inverse = 1.0 / d;
-                    *z = r.map(|v| v * inverse);
-                }
-            });
-            return;
-        };
-        crew.pieces(z, IC_BLOCK_ATOMS, |first, z| {
-            factors[first / IC_BLOCK_ATOMS].solve(&r[first..first + z.len()], z);
-        });
+        if let Some(factors) = &self.factors {
+            return factors[first / BLOCK].solve(r, z);
+        }
+        for ((z, r), d) in z.iter_mut().zip(r).zip(&self.diag[first / 3..]) {
+            let inverse = 1.0 / d;
+            *z = r.map(|v| v * inverse);
+        }
     }
 
     fn stored_nonzeros(&self) -> usize {
@@ -243,7 +242,8 @@ impl Factor {
         columns.zip(self.val[at].iter().map(|v| f64::from(*v)))
     }
 
-    /// `z = (L L^T)^-1 r` for the three components of every atom.
+    /// `z = (L L^T)^-1 r` for the three components of every atom of the block.
+    /// `r` begins with its first atom.
     fn solve(&self, r: &[[f64; 3]], z: &mut [[f64; 3]]) {
         for row in 0..z.len() {
             let mut rest = r[row];
@@ -278,7 +278,7 @@ mod tests {
             .map(|(i, j, r)| (i.min(j), i.max(j), weight(r)))
             .collect();
         pairs.sort_by_key(|(i, j, _)| (*i, *j));
-        ScalarCsr::assemble(atoms, &pairs, &[(2, weight(1.1))], 0.05, pc, Crew::ALONE)
+        ScalarCsr::assemble(atoms, &pairs, &[(2, weight(1.1))], 0.05, pc, &Exec::Serial)
     }
 
     #[test]
@@ -289,7 +289,7 @@ mod tests {
         let n = matrix.order();
         let x: Vec<f64> = (0..n).map(|i| ((i * 7) % 13) as f64 / 5.0 - 1.1).collect();
         let mut y = vec![0.0; n];
-        matrix.product(&x, &mut y, Crew::ALONE);
+        matrix.product(&x, 0, &mut y);
         for (i, y) in y.iter().enumerate() {
             let terms = || (0..n).map(|j| dense[(i, j)] * x[j]);
             let size: f64 = terms().map(f64::abs).sum();
@@ -325,7 +325,7 @@ mod tests {
         // The two triangular solves invert that product.
         let r: Vec<f64> = (0..120).map(|i| ((i * 5) % 9) as f64 - 4.0).collect();
         let mut z = vec![0.0; 120];
-        matrix.precondition(&r, &mut z, Crew::ALONE);
+        matrix.precondition(&r, 0, &mut z);
         for (i, r) in r.iter().enumerate() {
             let back: f64 = (0..40)
                 .map(|j| product[(i / 3, j)] * z[3 * j + i % 3])

@@ -478,7 +478,7 @@ impl Metric {
     fn moving<'v>(&self, v: impl Into<Cow<'v, [f64]>>) -> Cow<'v, [f64]> {
         let mut v = v.into();
         if !self.still.is_empty() && v.len() == self.dim() {
-            self.spd().clear(v.to_mut());
+            self.spd().clear(0, v.to_mut());
         }
         v
     }
@@ -499,16 +499,25 @@ impl Metric {
         self.spd().to_dense() * self.scale
     }
 
+    /// Threads that a product or a solve keeps busy. One below `gate` atoms.
+    fn hands(&self, gate: usize) -> usize {
+        if self.dim() / 3 < gate {
+            1
+        } else {
+            solve::hands(&self.spd())
+        }
+    }
+
     /// Runs `work` on the threads of the metric from `gate` atoms on.
-    fn run<R: Send>(&self, gate: usize, work: impl FnOnce(Crew) -> R + Send) -> R {
-        self.settings.exec.run(self.dim() / 3 >= gate, work)
+    fn run<R>(&self, gate: usize, work: impl FnOnce(Crew) -> R) -> R {
+        self.settings.exec.run(self.hands(gate), work)
     }
 
     /// `y = P x`. Both have the order of the matrix.
     pub(crate) fn product(&self, x: &[f64], y: &mut [f64]) {
         let (gate, _) = self.matrix.gates();
         let x = self.moving(x);
-        self.run(gate, |crew| self.spd().product(&x, y, crew));
+        self.run(gate, |crew| solve::product(&self.spd(), &x, y, crew));
         if self.scale != 1.0 {
             for v in y {
                 *v *= self.scale;
@@ -530,17 +539,17 @@ impl Metric {
     }
 
     pub(crate) fn solve_counted(&self, rhs: ArrayView1<f64>) -> Option<(Array1<f64>, usize)> {
-        let (_, gate) = self.matrix.gates();
-        self.run(gate, |crew| self.solve_on(rhs, crew))
+        self.solve_on(&self.settings.exec, rhs)
     }
 
-    /// One solve with the vectors of the metric. While another thread solves
-    /// with them, it takes new ones and starts from zero.
-    fn solve_on(&self, rhs: ArrayView1<f64>, crew: Crew) -> Option<(Array1<f64>, usize)> {
-        match self.work.try_lock() {
+    /// One solve on the threads of `exec` with the vectors of the metric. While
+    /// another thread solves with them, it takes new ones and starts from zero.
+    fn solve_on(&self, exec: &Exec, rhs: ArrayView1<f64>) -> Option<(Array1<f64>, usize)> {
+        let (_, gate) = self.matrix.gates();
+        exec.run(self.hands(gate), |crew| match self.work.try_lock() {
             Ok(mut work) => self.solve_in(rhs, self.settings.warm_start, &mut work, crew),
             Err(_) => self.solve_in(rhs, false, &mut Workspace::default(), crew),
-        }
+        })
     }
 
     fn solve_in(
@@ -669,10 +678,8 @@ impl Exp {
         r_nn: f64,
         settings: Settings,
     ) -> Result<Self> {
-        let many = positions.len() / 3 >= N_PAR_ASSEMBLE;
-        let graph = settings.exec.run(many, |crew| {
-            assemble_graph(positions, neighbours, params, lattice, mu, r_nn, crew)
-        })?;
+        let exec = &settings.exec;
+        let graph = assemble_graph(positions, neighbours, params, lattice, mu, r_nn, exec)?;
         Ok(Self::of_graph(graph, mu, r_nn, settings))
     }
 
@@ -693,14 +700,20 @@ impl Exp {
         r_nn: f64,
     ) -> Result<Vec<Self>> {
         let (settings, lattice) = (params.settings()?, params.lattice()?);
-        let large = images.iter().any(|(x, _)| x.len() / 3 >= N_PAR_ASSEMBLE);
-        let graphs = settings.exec.run(images.len() > 1 || large, |crew| {
-            let own = crew.share(images.len());
-            crew.map(images.len(), |k| {
-                let (positions, neighbours) = images[k];
-                assemble_graph(positions, neighbours, params, &lattice, mu, r_nn, own)
-            })
-        });
+        let own = settings.exec.share(images.len());
+        let graph = |k: usize| {
+            let (positions, neighbours) = images[k];
+            assemble_graph(positions, neighbours, params, &lattice, mu, r_nn, &own)
+        };
+        let atoms: usize = images.iter().map(|(x, _)| x.len() / 3).sum();
+        let hands = if atoms < N_PAR_ASSEMBLE {
+            1
+        } else {
+            images.len()
+        };
+        let graphs = settings
+            .exec
+            .run(hands, |crew| crew.map(images.len(), graph));
         let metric = |graph| Self::of_graph(graph, mu, r_nn, settings.clone());
         graphs.into_iter().map(|graph| graph.map(metric)).collect()
     }
@@ -720,11 +733,16 @@ impl Exp {
                 what: "batch metric and rhs counts differ",
             });
         }
-        let large = metrics.iter().any(|m| m.dim() / 3 >= N_PAR_EXP_SOLVE);
-        let solved = Exec::new(threads)?.run(metrics.len() > 1 || large, |crew| {
-            let own = crew.share(metrics.len());
-            crew.map(metrics.len(), |k| metrics[k].metric.solve_on(rhs[k], own))
-        });
+        let exec = Exec::new(threads)?;
+        let own = exec.share(metrics.len());
+        let solve = |k: usize| metrics[k].metric.solve_on(&own, rhs[k]);
+        let atoms: usize = metrics.iter().map(|m| m.dim() / 3).sum();
+        let hands = if atoms < N_PAR_EXP_SOLVE {
+            1
+        } else {
+            metrics.len()
+        };
+        let solved = exec.run(hands, |crew| crew.map(metrics.len(), solve));
         let solutions = solved.into_iter().map(|found| found.map(|(x, _)| x));
         Ok(solutions.collect())
     }
@@ -1356,6 +1374,15 @@ fn merge_directions(listed: &mut Vec<Entry>) {
     listed.truncate(kept);
 }
 
+/// Calls `f` with every one of `bonds`.
+fn for_each_bond<T: Send>(exec: &Exec, bonds: &mut [T], f: impl Fn(&mut T) + Sync) {
+    exec.run(bonds.len().div_ceil(PAIR_PIECE), |crew| {
+        crew.each(bonds.chunks_mut(PAIR_PIECE), |_, bonds| {
+            bonds.iter_mut().for_each(&f);
+        });
+    });
+}
+
 /// The bonds between two atoms by pair and length, one for every image, and the
 /// bonds to atoms outside of the vector. A bond that reaches `r_cut`, or whose
 /// length is not positive and finite, is left out.
@@ -1365,7 +1392,7 @@ fn bonds(
     neighbours: &Neighbours,
     lattice: &Lattice,
     r_cut: Option<f64>,
-    crew: Crew,
+    exec: &Exec,
 ) -> Result<(Vec<BondRow>, Vec<AnchorRow>)> {
     check_lists(neighbours)?;
     let near = |r: f64| r.is_finite() && r > 0.0 && !r_cut.is_some_and(|cut| r >= cut);
@@ -1400,10 +1427,8 @@ fn bonds(
         }
     }
     if !measured {
-        crew.pieces(&mut listed, PAIR_PIECE, |_, listed| {
-            for entry in listed {
-                entry.r = distance(positions, lattice, entry.i, entry.j);
-            }
+        for_each_bond(exec, &mut listed, |entry| {
+            entry.r = distance(positions, lattice, entry.i, entry.j);
         });
         listed.retain(|entry| near(entry.r));
     }
@@ -1423,7 +1448,8 @@ fn bonds(
     Ok((pairs, anchors))
 }
 
-/// `A` of the metric `P = A ⊗ I_3` at the scale `mu`.
+/// `A` of the metric `P = A ⊗ I_3` at the scale `mu`, on the threads of `exec`
+/// from [`N_PAR_ASSEMBLE`] atoms on.
 fn assemble_graph(
     positions: ArrayView1<f64>,
     neighbours: &Neighbours,
@@ -1431,7 +1457,7 @@ fn assemble_graph(
     lattice: &Lattice,
     mu: f64,
     r_nn: f64,
-    crew: Crew,
+    exec: &Exec,
 ) -> Result<ScalarCsr> {
     let refused = [
         (!positive(&[mu]), "mu is not positive"),
@@ -1448,15 +1474,16 @@ fn assemble_graph(
             what: "atom count exceeds u32 index range",
         });
     }
+    let exec = if natoms < N_PAR_ASSEMBLE {
+        &Exec::Serial
+    } else {
+        exec
+    };
     let r_cut = params.r_cut;
-    let (mut pairs, mut anchors) = bonds(natoms, positions, neighbours, lattice, r_cut, crew)?;
+    let (mut pairs, mut anchors) = bonds(natoms, positions, neighbours, lattice, r_cut, exec)?;
     // The weight of a bond takes the place of its length.
     let weight = |r: f64| weight(mu, params.a, r, r_nn);
-    crew.pieces(&mut pairs, PAIR_PIECE, |_, pairs| {
-        for (_, _, r) in pairs {
-            *r = weight(*r);
-        }
-    });
+    for_each_bond(exec, &mut pairs, |(_, _, r)| *r = weight(*r));
     for (_, r) in &mut anchors {
         *r = weight(*r);
     }
@@ -1469,7 +1496,7 @@ fn assemble_graph(
         same
     });
     let shift = mu * params.c_stab;
-    let graph = ScalarCsr::assemble(natoms, &pairs, &anchors, shift, params.pc, crew);
+    let graph = ScalarCsr::assemble(natoms, &pairs, &anchors, shift, params.pc, exec);
     Ok(graph)
 }
 
@@ -1495,8 +1522,8 @@ pub const N_PAR_EXP_SOLVE: usize = 1_000;
 /// thread.
 pub const N_PAR_ASSEMBLE: usize = 512;
 
-/// Dot product with the same bits for every number of threads, the one of the
-/// solves with a metric.
+/// Dot product as a solve with a metric takes it, on the calling thread. The
+/// bits are the ones of that solve on any number of threads.
 ///
 /// Every chunk of 1024 numbers is one compensated inner product. The chunk
 /// values are added with `two_sum` along one binary tree that splits at whole
@@ -1506,7 +1533,7 @@ pub fn dot(a: &[f64], b: &[f64]) -> f64 {
     if a.len() != b.len() {
         return 0.0;
     }
-    solve::dot(a, b, Crew::here())
+    solve::dot(a, b)
 }
 
 /// Spread of two directional curvatures, `max/min`.

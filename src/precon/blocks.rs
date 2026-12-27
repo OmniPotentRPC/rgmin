@@ -12,7 +12,7 @@ use std::mem::size_of_val;
 
 use ndarray::Array2;
 
-use super::exec::{Crew, rows_per_piece};
+use super::exec::rows_per_piece;
 use super::solve::Spd;
 use crate::error::{Error, Result};
 
@@ -331,38 +331,36 @@ impl Spd for Blocks {
         3 * self.diagonal.len()
     }
 
-    fn product(&self, x: &[f64], y: &mut [f64], crew: Crew) {
+    fn piece(&self) -> usize {
+        3 * rows_per_piece(self.diagonal.len(), 9 * self.val.len())
+    }
+
+    fn product(&self, x: &[f64], first: usize, y: &mut [f64]) {
         let x: &[[f64; 3]] = x.as_chunks().0;
         let y: &mut [[f64; 3]] = y.as_chunks_mut().0;
-        let rows = rows_per_piece(y.len(), 9 * self.val.len());
-        crew.pieces(y, rows, |first, y| {
-            for (s, y) in (first..).zip(y) {
-                let at = self.row_ptr[s]..self.row_ptr[s + 1];
-                *y = row_times(&self.val[at.clone()], &self.col[at], x);
-            }
-        });
+        for (s, y) in (first / 3..).zip(y) {
+            let at = self.row_ptr[s]..self.row_ptr[s + 1];
+            *y = row_times(&self.val[at.clone()], &self.col[at], x);
+        }
     }
 
     fn usable(&self) -> bool {
         self.inverses.is_some()
     }
 
-    fn precondition(&self, r: &[f64], z: &mut [f64], crew: Crew) {
+    fn precondition(&self, r: &[f64], first: usize, z: &mut [f64]) {
         let Some(inverses) = &self.inverses else {
             return;
         };
-        let r: &[[f64; 3]] = r.as_chunks().0;
+        let r: &[[f64; 3]] = r[first..].as_chunks().0;
         let z: &mut [[f64; 3]] = z.as_chunks_mut().0;
-        let atoms = rows_per_piece(z.len(), 9 * z.len());
-        crew.pieces(z, atoms, |first, z| {
-            for ((z, r), m) in z.iter_mut().zip(&r[first..]).zip(&inverses[first..]) {
-                *z = [
-                    m[0] * r[0] + m[1] * r[1] + m[2] * r[2],
-                    m[1] * r[0] + m[3] * r[1] + m[4] * r[2],
-                    m[2] * r[0] + m[4] * r[1] + m[5] * r[2],
-                ];
-            }
-        });
+        for ((z, r), m) in z.iter_mut().zip(r).zip(&inverses[first / 3..]) {
+            *z = [
+                m[0] * r[0] + m[1] * r[1] + m[2] * r[2],
+                m[1] * r[0] + m[3] * r[1] + m[4] * r[2],
+                m[2] * r[0] + m[4] * r[1] + m[5] * r[2],
+            ];
+        }
     }
 
     fn stored_nonzeros(&self) -> usize {
@@ -460,7 +458,7 @@ mod tests {
         let dense = full.to_dense();
         let x: Vec<f64> = (0..12).map(|i| ((i * 7) % 11) as f64 / 3.0 - 1.9).collect();
         let mut y = vec![0.0; 12];
-        full.product(&x, &mut y, Crew::ALONE);
+        full.product(&x, 0, &mut y);
         for (i, y) in y.iter().enumerate() {
             let terms = || (0..12).map(|j| dense[(i, j)] * x[j]);
             let size: f64 = terms().map(f64::abs).sum();
@@ -474,7 +472,7 @@ mod tests {
         let dense = full.to_dense();
         let r: Vec<f64> = (0..12).map(|i| 0.3 * i as f64 - 1.4).collect();
         let mut z = vec![0.0; 12];
-        full.precondition(&r, &mut z, Crew::ALONE);
+        full.precondition(&r, 0, &mut z);
         for i in 0..12 {
             let atom = 3 * (i / 3);
             let back: f64 = (atom..atom + 3).map(|j| dense[(i, j)] * z[j]).sum();
