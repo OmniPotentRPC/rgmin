@@ -46,7 +46,9 @@ pub struct DescriptorParams {
     /// select closed-form parameter-free OAS shrinkage.
     pub damping: f64,
     /// Optional energy scale \(\mu\). `None` estimates \(\mu_0\) on the first
-    /// refresh via the horizontal preconditioned descent Rayleigh quotient.
+    /// refresh via the horizontal preconditioned descent Rayleigh quotient. An
+    /// L-BFGS session takes the scale from its last step after that, see
+    /// [`crate::Solver::set_precon`].
     pub mu: Option<f64>,
     /// Rebuild threshold length scale in Angstrom, or `0.0` (default) to derive
     /// the physical nearest-neighbor scale \(r_{\mathrm{nn}}\) directly from
@@ -56,7 +58,8 @@ pub struct DescriptorParams {
     /// entries with \(|P_{ij}| \le \text{drop\_tol}\sqrt{P_{ii} P_{jj}}\)
     /// are omitted. Default \(\sqrt{\varepsilon_{\mathrm{mach}}}\).
     pub drop_tol: f64,
-    /// Re-estimate \(\mu\) whenever the metric is rebuilt. Default `false`.
+    /// Estimate \(\mu\) again whenever the matrix is new and the last step gives
+    /// no scale. Default `false`.
     pub recalc_mu: bool,
     /// Optional orthorhombic lattice lengths for periodic cells.
     pub lengths: Option<[f64; 3]>,

@@ -5,13 +5,11 @@
 * Exp, Lindh, and the bonded metric
 
 Three sparse symmetric positive definite matrices share one
-conjugate-gradient solver and one rebuild rule. A solve stops at a
-residual of 1e-8 relative to its right-hand side and starts from the
-last solution where that helps. Exp is preconditioned by an incomplete
-Cholesky factor. Lindh and the bonded metric are preconditioned by the
-inverses of their 3 by 3 diagonal blocks, because the stiff bonds of an
-atom couple its three coordinates. The matrix is held until the largest
-atomic move exceeds half the nearest-neighbour distance.
+conjugate-gradient solver and one rule for the matrix and its energy
+scale between the steps of a session. Exp is preconditioned by an
+incomplete Cholesky factor. Lindh and the bonded metric are
+preconditioned by the inverses of their 3 by 3 diagonal blocks, because
+the stiff bonds of an atom couple its three coordinates.
 
 ** Exp
 
@@ -25,12 +23,17 @@ The caller supplies the neighbour list. The weight on a pair is
 ~-μ c_ij I_3~. The diagonal is ~μ (C_stab + sum_j c_ij) I_3~ with
 ~C_stab = 0.1~. In a periodic cell ~c_ij~ is the sum over the images of
 the pair, so a supercell has the matrix of its cell. A list without
-distances gives every pair its nearest image. Because ~P = A ⊗ I_3~ is the Kronecker product of an
-~N × N~ scalar graph matrix ~A~ with ~I_3~, ~Exp~ stores ~A~ once in
-scalar CSR form (~2 E + N~ entries rather than ~3 (2 E + N)~) and
-applies each row to all three Cartesian components at once, which cuts
-CSR memory and matrix-vector bandwidth by ~3×~. The sums of a row run in
-a fixed order, so a product has the same bits on every host.
+distances gives every pair its nearest image. ~r_nn~ is the largest
+per-atom nearest-neighbour distance, where the own image of an atom is a
+neighbour too.
+
+Because ~P = A ⊗ I_3~ is the Kronecker product of an ~N × N~ scalar
+graph matrix ~A~ with ~I_3~, ~Exp~ stores ~A~ once in scalar CSR form
+(~2 E + N~ entries rather than ~3 (2 E + N)~) and applies each row to
+all three Cartesian components at once, which cuts CSR memory and
+matrix-vector bandwidth by ~3×~. The sums of a row run in a fixed order
+and the weights use one portable libm, so the matrix and a product have
+the same bits on every host.
 
 For ~μ > 0~ and ~C_stab > 0~, ~A~ has positive diagonal entries,
 nonpositive off-diagonal entries, and strict row-sum margin ~μ C_stab~,
@@ -46,19 +49,6 @@ J. Chem. Phys. 150, 094109 (2019), https://doi.org/10.1063/1.5064465),
 ~BlockIc0~ holds the full global IC(0) factor in a single block and
 cuts cold PCG iterations from 20, 25, and 36 down to 8, 9, and 12.
 
-~r_nn~ is the largest per-atom nearest-neighbour
-distance, where the own image of an atom is a neighbour too. ~μ~ is the Rayleigh quotient of a sine probe against this
-matrix at ~μ = 1~. The probe's shifted gradient is an extra force
-evaluation and is counted with the other force calls. ASE's
-~estimate_mu~ replaces a value below 1 with 1. rgmin keeps the
-quotient by default. That cap is in eV/Å², so it is not invariant
-under a change of energy or length unit. ~ExpParams::floor_mu~,
-~Solver::set_exp_mu_floor~ and ~rgmin_solver_set_exp_mu_floor~ opt
-into the cap for a finite estimate. A ratio that is not finite stays
-an error, and the session keeps the previous scale, or 1 if it has
-none. The pair weight and the sine probe
-use one portable libm, so those bits match on x86_64 and aarch64.
-
 ** Lindh
 
 Lindh, Bernhardsson, Karlström, and Malmqvist, Chem. Phys. Lett. 241,
@@ -66,9 +56,10 @@ Lindh, Bernhardsson, Karlström, and Malmqvist, Chem. Phys. Lett. 241,
 
 The matrix is a model Hessian, a sum of squares ~k (dq/dx) (dq/dx)^T~
 over the distances, the angles and the torsions of the bonded atoms.
-~with_dihedrals(false)~ leaves the torsions out. A pair at the distance ~r~ has the weight
-~ρ = exp(α (r_ref² - r²))~. The paper gives ~α~ and ~r_ref~ for every
-pair of element rows: H and He, Li to Ne, Na and heavier.
+~with_dihedrals(false)~ leaves the torsions out. A pair at the distance
+~r~ has the weight ~ρ = exp(α (r_ref² - r²))~. The paper gives ~α~ and
+~r_ref~ for every pair of element rows: H and He, Li to Ne, Na and
+heavier.
 
 | coordinate | force constant |
 |---+---|
@@ -153,9 +144,12 @@ is taken only for the covalent set.
 ** The solve
 
 A solve is preconditioned conjugate gradients. It stops when
-~||r||_2 <= rtol ||b||_2~, with ~DEFAULT_PRECON_RTOL = 1e-8~ unless
-~with_rtol~ sets another tolerance. A metric keeps the vectors of its
-solves, so a further solve allocates its result and nothing else. With
+~||r||_2 <= rtol ||b||_2~. In a session that finds the energy scale
+itself ~rtol~ is 1e-3, because the matrix is a model there and a closer
+solve with it saves no step. With a scale of the caller, and for a matrix
+outside of a session, it is ~DEFAULT_PRECON_RTOL = 1e-8~. ~with_rtol~
+sets another tolerance. A metric keeps the vectors of its solves, so a
+further solve allocates its result and nothing else. With
 ~with_warm_start(true)~, the default, a solve starts from the multiple
 of the last solution that is closest to the new one in the norm of ~P~,
 when that start leaves less than 95 % of the residual. A clone of a
@@ -193,13 +187,66 @@ scale. Installing ~P~ sets that scale to ~P^{-1}~, which is one
 application of the solve. The two-loop recurrence then runs in the
 Euclidean pair inner product, started from a Newton step in ~P~.
 
-Nonlinear CG and FIRE need the inner product that defines conjugacy
-and the velocity mix. Both use ~P~ itself: the search direction is
-~-P^{-1} g~, and the FIRE velocity is mixed with that direction. The
-same ~μ~ that scales ~P~ scales the direction, so the first trial step
-along it is order 1. Opening the line search at the control step
-(0.01 in the bench) spends several extrapolations climbing back to
-that step. The opening trial is Nocedal-Wright equation 3.60, and 1
-on the first iteration when a metric is installed. A rebuilt ~P~
-restarts the recurrence at steepest descent because the stored
-~P^{-1} g~ was formed with the old matrix.
+Nonlinear CG needs the inner product that defines conjugacy, and that is
+the one of ~P~. The search direction starts from ~-P^{-1} g~. The same
+~μ~ that scales ~P~ scales the direction, so the first trial step along
+it is order 1. Opening the line search at the control step (0.01 in the
+bench) spends several extrapolations climbing back to that step. The
+opening trial is Nocedal-Wright equation 3.60, and 1 on the first
+iteration when a metric is installed. A rebuilt ~P~ restarts the
+recurrence at steepest descent because the stored ~P^{-1} g~ was formed
+with the old matrix.
+
+FIRE 2.0 accelerates and mixes its velocity along ~P^{-1} F~, with
+lengths measured in ~P~, when ~Solver::set_fire_metric_kick(true)~ is set
+or ~FireVariant::Guenole2020~ is chosen. Without either it follows the
+raw force and leaves the metric unused. FIRE 1.0 accelerates along the
+raw force and mixes toward ~P^{-1} F~.
+
+** The matrix and the energy scale in a session
+
+The metric is ~μ P~. A model of the geometry gives the ratios of the
+stiffnesses, and the energy scale ~μ~ fits their size to the objective.
+~with_mu~ sets a scale that stays. Without it the session finds the
+scale, in a way that depends on the method.
+
+L-BFGS forms each direction anew from its pairs and from ~H_0~, so the
+matrix and the scale can change at every step. A session assembles the
+matrix at every point it steps from, because a stiff bond that has turned
+is soft along its old direction. The scale comes from the last step. With
+its displacement ~s~ and the change ~y~ of the gradient over it,
+
+#+begin_example
+μ = (yᵀ P⁻¹ y) / |sᵀ y|
+#+end_example
+
+(Oren and Luenberger, Management Science 20, 845 (1974),
+https://doi.org/10.1287/mnsc.20.5.845). This is the ratio of the length of
+~y~ to the length of ~s~ in the metric, over the cosine of the angle
+between them. The cosine counts as at least 0.1, because a step at right
+angles to its change of the gradient would show a scale without bound. A
+step of negative curvature gives the size of that curvature. One loose
+solve gives ~yᵀ P⁻¹ y~ to about 1e-3. The first step has no step before
+it, takes ~μ = 1~ and ends at the step cap. No part of this evaluates the
+objective.
+
+Exp with the distances of the caller is one matrix until the caller
+installs another list. The descriptor metric costs more than a step, so
+it stays until an atom has moved half its rebuild radius, and a probe
+gives its first scale.
+
+Nonlinear CG restarts in a new matrix, and FIRE mixes its velocity in the
+old one. These two, steepest descent and ODE12r therefore keep the matrix
+until an atom has moved half a nearest-neighbour distance, and find ~μ~
+once with a probe: the Rayleigh quotient of a sine displacement against
+the matrix at ~μ = 1~, equations 14 and 15 of Packwood et al. The gradient
+at the displaced point is an extra force evaluation and is counted with
+the other force calls. ~with_recalc_mu(true)~ assembles and probes at
+every step of any session.
+
+ASE's ~estimate_mu~ replaces a value below 1 with 1. rgmin keeps the
+estimate by default. That cap is in eV/Å², so it is not invariant under a
+change of energy or length unit. ~ExpParams::floor_mu~,
+~Solver::set_exp_mu_floor~ and ~rgmin_solver_set_exp_mu_floor~ opt into
+the cap for a finite estimate. An estimate that is not finite leaves the
+previous scale, or 1 if there is none.

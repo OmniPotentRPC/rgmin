@@ -4,8 +4,9 @@
 //! [`Lindh`] is the model Hessian of Lindh et al. 1995. [`Ff`] is the
 //! bonded reduced Hessian of Makri, Ortner, and Kermode 2019. All three
 //! are sparse symmetric positive definite matrices, inverted by
-//! preconditioned conjugate gradients and held between rebuilds by
-//! [`needs_rebuild`]. [`select_precon`] documents which one applies.
+//! preconditioned conjugate gradients. [`select_precon`] documents which one
+//! applies, and [`crate::Solver::set_precon`] when a session assembles them and
+//! how it finds their energy scale.
 //!
 //! [`Exp`] has the form `P = A ⊗ I_3` with one row of the symmetric
 //! M-matrix `A` for each atom. `A` is stored once and acts on the three
@@ -14,8 +15,7 @@
 //! of the diagonal blocks of 1024 atoms. [`Lindh`] and [`Ff`] are stored in
 //! 3 by 3 blocks, and the inverses of their diagonal blocks precondition
 //! them. A solve stops at a residual relative to its right-hand side
-//! ([`DEFAULT_PRECON_RTOL`]) and starts from the last solution where that
-//! helps.
+//! ([`ExpParams::rtol`]) and starts from the last solution where that helps.
 //!
 //! The pairs of the bonded metrics come from a cell list and are sorted by
 //! atom index and lattice shift. Each row of a product has its own sum, which
@@ -46,8 +46,9 @@
 //! `c_ij = exp(-A (r_ij / r_nn - 1))`, added up over the listed images of a
 //! pair, off-diagonal blocks `-μ c_ij I_3` (C order, xyz per atom), and
 //! diagonal `μ (C_stab + sum_j c_ij) I_3`. `r_nn` is the maximum of the
-//! per-atom nearest-neighbour distances. `μ` is equation (14), the Rayleigh
-//! quotient of the sine probe (15) against this matrix at `μ = 1`.
+//! per-atom nearest-neighbour distances. A probe of `μ` is equation (14), the
+//! Rayleigh quotient of the sine displacement (15) against this matrix at
+//! `μ = 1`.
 //!
 //! `P` is symmetric positive definite for `μ > 0` and `C_stab > 0`.
 
@@ -92,7 +93,7 @@ pub enum PreconSpec<'a> {
         positions: ArrayView1<'a, f64>,
         /// Caller neighbour list. Indices lie in `0..N`.
         neighbours: &'a Neighbours,
-        /// `μ` `None` estimates the scale on the next step.
+        /// `μ` `None` leaves the energy scale to the session.
         params: &'a ExpParams,
     },
     /// Lindh model Hessian.
@@ -103,7 +104,7 @@ pub enum PreconSpec<'a> {
         z: &'a [i32],
         /// Frozen atoms. Their indices are not free-atom indices.
         ghosts: &'a [Ghost],
-        /// `μ` `None` estimates the scale on the next step.
+        /// `μ` `None` leaves the energy scale to the session.
         params: &'a LindhParams,
     },
     /// Bonded metric. Unit constants are a geometric metric. The
@@ -113,7 +114,7 @@ pub enum PreconSpec<'a> {
         positions: ArrayView1<'a, f64>,
         /// Harmonic bonds and angles, Morse bonds, harmonic torsions.
         terms: FfTerms<'a>,
-        /// `μ` `None` estimates the scale on the next step.
+        /// `μ` `None` leaves the energy scale to the session.
         params: &'a FfParams,
     },
     /// Scale-normalized Riemannian descriptor pullback metric
@@ -253,14 +254,17 @@ pub struct ExpParams {
     pub a: f64,
     /// Diagonal stabilization `C_stab`. Must be positive.
     pub c_stab: f64,
-    /// Energy scale `μ`. `None` estimates it from the objective.
+    /// Energy scale `μ`. `None` leaves it to the session, see
+    /// [`crate::Solver::set_precon`].
     pub mu: Option<f64>,
     /// Nearest-neighbour distance. `None` takes it from the neighbour list, as
     /// [`nearest_neighbour_distance`] does, with the images of the cell.
     pub r_nn: Option<f64>,
     /// Drop pairs with `r >= r_cut`. `None` keeps every supplied pair.
     pub r_cut: Option<f64>,
-    /// Reestimate `μ` whenever the matrix is rebuilt.
+    /// Assemble the matrix and probe `μ` at every step, with one more gradient
+    /// each time. A supplied [`Self::mu`] then serves only until a probe gives a
+    /// scale.
     pub recalc_mu: bool,
     /// Edges of an orthorhombic cell along x, y and z. A nonpositive length
     /// leaves its axis open.
@@ -288,9 +292,9 @@ pub struct ExpParams {
     pub warm_start: bool,
     /// Inner preconditioner for the PCG solve on `P = A ⊗ I_3`.
     pub pc: ExpPcKind,
-    /// Worker threads for preconditioner assembly and PCG. `None` is serial
-    /// (`1` thread) unless called inside a multi-thread Rayon pool; `Some(1)`
-    /// forces serial execution.
+    /// Threads for the assembly and the solves, the calling one included.
+    /// `None` is serial, except inside of a Rayon pool, whose threads it takes.
+    /// `Some(1)` is always serial.
     pub threads: Option<usize>,
 }
 
@@ -1009,11 +1013,12 @@ pub fn max_atom_displacement(previous: ArrayView1<f64>, current: ArrayView1<f64>
     best
 }
 
-/// Whether `P` should be reassembled.
+/// Whether a matrix that is kept over several steps should be reassembled.
 ///
 /// Packwood et al. 2016 rebuild the exponential metric when the largest
 /// atomic move since the last assembly exceeds half the nearest-neighbour
 /// distance. Lindh and FF use the same rule. `scale` is that distance.
+/// [`crate::Solver::set_precon`] tells which sessions keep a matrix.
 /// A nonpositive or nonfinite scale, or a nonfinite displacement, rebuilds.
 #[must_use]
 pub fn needs_rebuild(max_atom_displacement: f64, scale: f64) -> bool {

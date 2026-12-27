@@ -1007,7 +1007,7 @@ pub struct Solver {
     precon: Option<Slot>,
     /// Optional worker-thread setting propagated to geometry preconditioners.
     precon_threads: Option<usize>,
-    /// The threads of that setting, for the Lindh start matrix.
+    /// The threads of that setting.
     precon_exec: Exec,
     /// Bumped when `P` is installed, cleared, or rebuilt.
     metric_epoch: u64,
@@ -1466,10 +1466,12 @@ impl Solver {
         StationaryPoint::from_report(report, self.solver_identity())
     }
 
-    /// Set the worker-thread count used by installed geometry preconditioners.
+    /// Set the number of threads that an installed geometry preconditioner may
+    /// use, the calling one included.
     ///
-    /// `1` (the default) runs preconditioner assembly and PCG serially.
-    /// `0` returns [`Error::Precon`].
+    /// `1` is serial. Without a call the preconditioner is serial too, except
+    /// where the session steps inside of a Rayon pool. There it takes the threads
+    /// of the pool. `0` returns [`Error::Precon`].
     pub fn set_threads(&mut self, threads: usize) -> Result<()> {
         self.precon_exec = Exec::new(Some(threads))?;
         self.precon_threads = Some(threads);
@@ -1491,10 +1493,30 @@ impl Solver {
 
     /// Install one geometry preconditioner.
     ///
-    /// L-BFGS takes \(H_0 = P^{-1}\). FIRE and nonlinear CG take `P`
-    /// as the metric. An index outside `0..dim/3` fails here.
-    /// [`ExpParams::mu`] `None`, and the same field on Lindh and FF,
-    /// defers the energy scale to the next [`Self::step`].
+    /// The metric is \(\mu P(x)\), a matrix of the geometry times an energy
+    /// scale. L-BFGS takes \(H_0 = (\mu P)^{-1}\). FIRE and nonlinear CG take
+    /// \(\mu P\) as the metric. Frozen coordinates are left out of `P`. An index
+    /// outside `0..dim/3` fails here.
+    ///
+    /// An L-BFGS session in Euclidean coordinates, without distance constraints
+    /// and without a level set, assembles `P` at every point it steps from. With
+    /// [`ExpParams::mu`] or the same field on Lindh and FF at `None` it takes
+    /// \(\mu = y^\top P^{-1} y / |s^\top y|\) from its last displacement `s` and
+    /// the change `y` of the gradient over it (Oren and Luenberger 1974,
+    /// <https://doi.org/10.1287/mnsc.20.5.845>). The first step takes
+    /// \(\mu = 1\), and the step cap limits it. The metric then costs no
+    /// evaluation of the objective. Where a capped or a geometry step is longer
+    /// than its cap, the session goes along the dogleg from the metric step to
+    /// the L-BFGS step.
+    ///
+    /// Every other session keeps `P` until an atom has moved half a
+    /// nearest-neighbour distance ([`crate::needs_rebuild`]). It finds `μ` at its
+    /// first step with one more gradient, the probe of [`crate::estimate_mu`].
+    ///
+    /// A `mu` of the caller stays as it is. `P` is the same at every point when
+    /// the pairs of [`Neighbours`] come with distances. The descriptor metric
+    /// keeps `P` for its own rebuild radius and probes its first scale in every
+    /// session.
     pub fn set_precon(&mut self, spec: PreconSpec<'_>) -> Result<()> {
         let slot = match spec {
             PreconSpec::Exp {
@@ -1670,10 +1692,8 @@ impl Solver {
 
     /// Install the Lindh model Hessian at `positions`.
     ///
-    /// `z` has one atomic number per free atom. `ghosts` are frozen
-    /// atoms. The matrix is held until the largest atomic move exceeds
-    /// half the nearest-neighbour distance, the same rule as
-    /// [`Self::set_exp`].
+    /// `z` has one atomic number per free atom. `ghosts` are frozen atoms.
+    /// See [`Self::set_precon`].
     pub fn set_lindh(
         &mut self,
         positions: ArrayView1<f64>,
@@ -1693,7 +1713,7 @@ impl Solver {
     ///
     /// The terms are harmonic bonds and angles, Morse bonds, and
     /// harmonic torsions. Unit force constants are a geometric metric.
-    /// The hold rule is the one used by [`Self::set_exp`].
+    /// See [`Self::set_precon`].
     pub fn set_ff(
         &mut self,
         positions: ArrayView1<f64>,
@@ -1771,10 +1791,14 @@ impl Solver {
         self.precon.as_ref()?.held().scale_after(at)
     }
 
-    /// Whether the installed Exp metric still applies at `positions`.
+    /// Whether the neighbour list of the installed exponential metric still
+    /// serves `positions`.
     ///
-    /// False when no exponential metric is installed, or when the
-    /// preconditioner's rebuild rule wants a new assembly and a new `μ`.
+    /// It does until an atom has moved half a nearest-neighbour distance from
+    /// where the list came in. A host that makes neighbour lists asks this before
+    /// a step and installs a new list when the answer is no. False without an
+    /// exponential metric, before its first step, and with
+    /// [`ExpParams::recalc_mu`].
     #[must_use]
     pub fn exp_holds(&self, positions: ArrayView1<f64>) -> bool {
         match &self.precon {

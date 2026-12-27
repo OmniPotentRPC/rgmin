@@ -29,10 +29,9 @@
 //! make `P` indefinite.
 //!
 //! [`Ff::assemble`] returns that sum at scale 1. The session multiplies
-//! it by `μ`. [`FfParams::mu`] `None` estimates `μ` with the sine-probe
-//! Rayleigh quotient shared with [`super::Exp`]. The matrix is
-//! symmetric positive definite for `c_stab > 0` and `μ > 0`. The solve
-//! and the rebuild rule are those of [`super::Lindh`].
+//! it by `μ`, see [`crate::Solver::set_precon`]. The matrix is symmetric
+//! positive definite for `c_stab > 0` and `μ > 0`. The solve is that of
+//! [`super::Lindh`].
 
 use ndarray::{Array1, ArrayView1};
 
@@ -113,7 +112,9 @@ pub struct FfTerms<'a> {
 #[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct FfParams {
-    /// Diagonal shift. Must be positive. Default `0.1`.
+    /// Diagonal shift, in the units of the bond curvatures. Must be positive.
+    /// Default `0.1`. Motions that no term resists, such as those of whole
+    /// molecules against each other, have no other stiffness in the matrix.
     pub c_stab: f64,
     /// Drop a term whose leg is at least this long. `None` keeps all.
     pub r_cut: Option<f64>,
@@ -123,9 +124,12 @@ pub struct FfParams {
     /// Lattice vectors in rows for the nearest image. A zero row leaves its
     /// axis open. Set this or [`Self::lengths`], not both.
     pub cell: Option<[[f64; 3]; 3]>,
-    /// Energy scale. `None` estimates it on the step that builds `P`.
+    /// Energy scale `μ`. `None` leaves it to the session, see
+    /// [`crate::Solver::set_precon`].
     pub mu: Option<f64>,
-    /// Reestimate `μ` whenever the matrix is rebuilt.
+    /// Assemble the matrix and probe `μ` at every step, with one more gradient
+    /// each time. A supplied [`Self::mu`] then serves only until a probe gives a
+    /// scale.
     pub recalc_mu: bool,
     /// Residual `||r||_2 / ||b||_2` at which a solve ends. `None` is 1e-3 in a
     /// session that finds the energy scale itself, where a closer solve with the
@@ -134,9 +138,9 @@ pub struct FfParams {
     pub rtol: Option<f64>,
     /// Reuse the previous PCG solution via Rayleigh projection when helpful.
     pub warm_start: bool,
-    /// Worker threads of the products and the PCG solve. `None` is serial
-    /// (`1` thread) unless called inside a multi-thread Rayon pool; `Some(1)`
-    /// forces serial execution.
+    /// Threads for the products and the solves, the calling one included.
+    /// `None` is serial, except inside of a Rayon pool, whose threads it takes.
+    /// `Some(1)` is always serial.
     pub threads: Option<usize>,
 }
 

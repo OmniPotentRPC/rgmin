@@ -30,9 +30,8 @@
 //! together with the bond and the strongest end on the other side.
 //!
 //! [`Lindh::assemble`] returns the model in eV and Å at scale 1, with
-//! `c_stab` on the diagonal. The session multiplies it by `μ`, which it
-//! takes from the caller, from its last step or from a probe
-//! ([`LindhParams::mu`]). `P` is symmetric positive definite for
+//! `c_stab` on the diagonal. The session multiplies it by `μ`, see
+//! [`crate::Solver::set_precon`]. `P` is symmetric positive definite for
 //! `c_stab > 0` and `μ > 0`. The solve is the conjugate gradient iteration
 //! shared with [`super::Exp`], preconditioned by the inverses of the 3 by 3
 //! diagonal blocks. The terms are added in the order of the atom numbers, so
@@ -567,9 +566,12 @@ pub struct LindhParams {
     /// Lattice vectors in rows, Å. A zero row leaves its axis open.
     /// Set this or [`Self::lengths`], not both.
     pub cell: Option<[[f64; 3]; 3]>,
-    /// Energy scale. `None` estimates it on the step that builds `P`.
+    /// Energy scale `μ`. `None` leaves it to the session, see
+    /// [`crate::Solver::set_precon`].
     pub mu: Option<f64>,
-    /// Reestimate `μ` whenever the matrix is rebuilt.
+    /// Assemble the matrix and probe `μ` at every step, with one more gradient
+    /// each time. A supplied [`Self::mu`] then serves only until a probe gives a
+    /// scale.
     pub recalc_mu: bool,
     /// Residual `||r||_2 / ||b||_2` at which a solve ends. `None` is 1e-3 in a
     /// session that finds the energy scale itself, where a closer solve with the
@@ -578,9 +580,9 @@ pub struct LindhParams {
     pub rtol: Option<f64>,
     /// Reuse the previous PCG solution via Rayleigh projection when helpful.
     pub warm_start: bool,
-    /// Worker threads of the products and the PCG solve. `None` is serial
-    /// (`1` thread) unless called inside a multi-thread Rayon pool; `Some(1)`
-    /// forces serial execution.
+    /// Threads for the products and the solves, the calling one included.
+    /// `None` is serial, except inside of a Rayon pool, whose threads it takes.
+    /// `Some(1)` is always serial.
     pub threads: Option<usize>,
 }
 
