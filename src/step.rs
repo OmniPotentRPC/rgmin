@@ -396,7 +396,8 @@ pub(crate) fn cap_displacement_atom(step: &Array1<f64>, cap: f64) -> Array1<f64>
 
 /// The step that ends where a path first has the length `cap`. The path leads
 /// along `inner` to its end and from there straight to the end of `outer`, as
-/// in the dogleg of Powell. `length` is the norm that the cap limits.
+/// in the dogleg of Powell. An `outer` that is not finite has no second leg.
+/// `length` is the norm that the cap limits.
 pub(crate) fn dogleg_to_cap(
     inner: Array1<f64>,
     outer: &Array1<f64>,
@@ -408,6 +409,9 @@ pub(crate) fn dogleg_to_cap(
         return inner * (cap / first);
     }
     let along = outer - &inner;
+    if along.iter().any(|v| !v.is_finite()) {
+        return inner;
+    }
     // A norm is convex along the second leg, so it passes the cap once.
     let (mut inside, mut beyond) = (0.0, 1.0);
     for _ in 0..40 {
@@ -418,11 +422,7 @@ pub(crate) fn dogleg_to_cap(
             beyond = part;
         }
     }
-    if inside > 0.0 {
-        inner + inside * along
-    } else {
-        inner
-    }
+    inner + inside * along
 }
 
 /// Largest `alpha` for which the step `alpha dir` obeys the cap in force:
