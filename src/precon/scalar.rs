@@ -89,7 +89,7 @@ impl ScalarCsr {
         };
         if pc == ExpPcKind::BlockIc0 {
             let blocks = atoms.div_ceil(IC_BLOCK_ATOMS);
-            let factor = |block| {
+            let factor = |block: usize| {
                 let first = block * IC_BLOCK_ATOMS;
                 let rows = first..(first + IC_BLOCK_ATOMS).min(atoms);
                 Factor::new(&matrix, &diagonal, rows)
