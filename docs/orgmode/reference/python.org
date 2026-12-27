@@ -44,7 +44,7 @@ a Hessian, so
 the polish itself is the C =rgmin_minimize_hess_opts= and
 =rgmin_minimize_hvp_opts= entries.
 
-=lindh_hessian(positions, numbers, *, cell=None, pbc=None, fixed=None, dihedrals=False, r_cut=None)=
+=lindh_hessian(positions, numbers, *, cell=None, pbc=None, fixed=None, dihedrals=True, r_cut=None)=
 returns the Lindh model Hessian of the free atoms, a symmetric
 =(3 n, 3 n)= array in eV/Å².
 =positions= has shape =(N, 3)= in Å and =numbers= holds N atomic numbers.
@@ -52,8 +52,10 @@ The rows of =cell= are the lattice vectors, and three numbers are the
 edges of an orthorhombic box. =pbc= says which axes repeat, for all three
 or for each. Omitted, every axis with a vector repeats.
 =fixed= is a boolean mask or the indices of atoms that do not move.
-=dihedrals= adds the torsions. With =r_cut= the bonds are the pairs below
-that distance, otherwise the pairs with a weight of at least 1e-3.
+~dihedrals=False~ leaves the torsions out. With =r_cut= the bonds are the
+pairs below that distance, otherwise the pairs with a weight of at least
+1e-3, and an angle or a torsion counts when the product of its weights is
+at least 3e-3.
 A wrong shape, a value that is not finite, and a periodic axis without a
 vector are =ValueError=. An index outside the atoms is =IndexError=.
 

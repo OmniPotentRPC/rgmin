@@ -743,6 +743,7 @@ public:
         raw_.exp_a = v;
         return *this;
     }
+    /// Torsions of the Lindh metric. They are on unless this turns them off.
     Precon& dihedrals(bool on) {
         raw_.dihedrals = on ? 1 : 0;
         return *this;

@@ -38,7 +38,7 @@ from ase.build import molecule
 from rgmin import lindh_hessian
 
 atoms = molecule("CH3CH2OH")
-hessian = lindh_hessian(atoms.positions, atoms.numbers, dihedrals=True)
+hessian = lindh_hessian(atoms.positions, atoms.numbers)
 #+end_src
 
 ~cell~ and ~pbc~ take the cell and the periodic axes of an ASE object. ~fixed~ is a mask or the indices of atoms that do not move: they act on the other atoms and have no rows in the matrix.

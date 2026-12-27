@@ -60,7 +60,7 @@ def lindh_hessian(
     cell: ArrayLike | None = None,
     pbc: ArrayLike | None = None,
     fixed: ArrayLike | None = None,
-    dihedrals: bool = False,
+    dihedrals: bool = True,
     r_cut: float | None = None,
 ) -> NDArray[numpy.float64]: ...
 

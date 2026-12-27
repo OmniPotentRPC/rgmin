@@ -4795,8 +4795,7 @@ fn c_abi_model_hessian_is_the_matrix_of_the_rust_metric() {
     let mut p = precon_blank(RGMIN_PRECON_LINDH);
     p.numbers = WATER_Z.as_ptr();
     p.natoms = 3;
-    p.dihedrals = 1;
-    let params = LindhParams::default().with_dihedrals(true);
+    let params = LindhParams::default();
     let of = |ghosts: &[Ghost], params: &LindhParams| {
         Lindh::hessian(x.view(), &WATER_Z, ghosts, params).unwrap()
     };
@@ -4825,7 +4824,12 @@ fn c_abi_model_hessian_is_the_matrix_of_the_rust_metric() {
     assert_eq!(hessian(&p, Some(&SLAB)), of(&ghosts, &in_cell));
     p.cell = [6.0, 0.0, 0.0];
     let boxed = params.with_lengths([6.0, 0.0, 0.0]);
-    assert_eq!(hessian(&p, None), of(&ghosts, &boxed));
+    let whole = hessian(&p, None);
+    assert_eq!(whole, of(&ghosts, &boxed));
+    p.dihedrals = 0;
+    let plain = hessian(&p, None);
+    assert_eq!(plain, of(&ghosts, &boxed.with_dihedrals(false)));
+    assert_ne!(plain, whole);
 
     let mut p = precon_blank(RGMIN_PRECON_FF);
     let bonds = [(0u32, 1u32, 5.0), (0, 2, 4.0)].map(|(i, j, k)| rgmin_bond_t { i, j, k });

@@ -59,7 +59,7 @@ def test_a_pair_is_a_spring_of_the_published_strength() -> None:
 
 
 def test_the_matrix_can_start_a_minimizer() -> None:
-    matrix = lindh_hessian(POSITIONS, NUMBERS, dihedrals=True)
+    matrix = lindh_hessian(POSITIONS, NUMBERS)
     assert matrix.shape == (21, 21)
     np.testing.assert_array_equal(matrix, matrix.T)
     values = np.linalg.eigvalsh(matrix)
@@ -71,42 +71,38 @@ def test_the_matrix_can_start_a_minimizer() -> None:
 
 
 def test_torsions_only_add_stiffness() -> None:
-    plain = lindh_hessian(POSITIONS, NUMBERS)
-    added = np.linalg.eigvalsh(
-        lindh_hessian(POSITIONS, NUMBERS, dihedrals=True) - plain
-    )
+    plain = lindh_hessian(POSITIONS, NUMBERS, dihedrals=False)
+    added = np.linalg.eigvalsh(lindh_hessian(POSITIONS, NUMBERS) - plain)
     assert added[0] > -1e-12 * np.linalg.norm(plain, 2)
     assert added[-1] > 1e-3
 
 
 def test_the_rows_follow_the_atoms() -> None:
     order = [5, 2, 0, 6, 3, 1, 4]
-    whole = lindh_hessian(POSITIONS, NUMBERS, dihedrals=True)
-    mixed = lindh_hessian(POSITIONS[order], np.array(NUMBERS)[order], dihedrals=True)
+    whole = lindh_hessian(POSITIONS, NUMBERS)
+    mixed = lindh_hessian(POSITIONS[order], np.array(NUMBERS)[order])
     rows = blocks(order)
     np.testing.assert_allclose(mixed, whole[np.ix_(rows, rows)], rtol=0, atol=1e-11)
 
 
 @pytest.mark.parametrize("cell", [None, CELL])
 def test_fixed_atoms_have_no_rows_and_still_act(cell: np.ndarray | None) -> None:
-    whole = lindh_hessian(POSITIONS, NUMBERS, cell=cell, dihedrals=True)
+    whole = lindh_hessian(POSITIONS, NUMBERS, cell=cell)
     fixed = [1, 4, 6]
     rows = blocks([0, 2, 3, 5])
     expect = whole[np.ix_(rows, rows)]
     mask = np.isin(np.arange(7), fixed)
     for given in (fixed, mask, mask.tolist(), np.array([-6, 4, -1])):
-        part = lindh_hessian(POSITIONS, NUMBERS, cell=cell, fixed=given, dihedrals=True)
+        part = lindh_hessian(POSITIONS, NUMBERS, cell=cell, fixed=given)
         np.testing.assert_allclose(part, expect, rtol=0, atol=1e-11)
     for nothing in ([], np.zeros(7, dtype=bool)):
-        same = lindh_hessian(
-            POSITIONS, NUMBERS, cell=cell, fixed=nothing, dihedrals=True
-        )
+        same = lindh_hessian(POSITIONS, NUMBERS, cell=cell, fixed=nothing)
         np.testing.assert_array_equal(same, whole)
 
 
 def test_only_the_named_axes_repeat() -> None:
     def matrix(**box: object) -> np.ndarray:
-        return lindh_hessian(POSITIONS, NUMBERS, dihedrals=True, **box)  # type: ignore[arg-type]
+        return lindh_hessian(POSITIONS, NUMBERS, **box)  # type: ignore[arg-type]
 
     alone = matrix()
     whole = matrix(cell=CELL)
@@ -125,7 +121,7 @@ def test_only_the_named_axes_repeat() -> None:
 
 
 def test_an_atom_may_be_named_by_any_of_its_images() -> None:
-    whole = lindh_hessian(POSITIONS, NUMBERS, cell=CELL, dihedrals=True)
+    whole = lindh_hessian(POSITIONS, NUMBERS, cell=CELL)
     moved = (
         POSITIONS
         + np.array(
@@ -141,7 +137,7 @@ def test_an_atom_may_be_named_by_any_of_its_images() -> None:
         )
         @ CELL
     )
-    again = lindh_hessian(moved, NUMBERS, cell=CELL, dihedrals=True)
+    again = lindh_hessian(moved, NUMBERS, cell=CELL)
     np.testing.assert_allclose(again, whole, rtol=0, atol=1e-10)
 
 

@@ -726,7 +726,8 @@ typedef struct rgmin_angle_t {
  *  the distance of each entry, which is then one image of a pair. Null
  *  measures every pair at the point of a step, to its nearest image in
  *  the cell. \c anchor_i bonds a free atom to a frozen atom at distance
- *  \c anchor_r. \c dihedrals nonzero adds the Lindh torsion term.
+ *  \c anchor_r. \c dihedrals nonzero adds the torsions of the Lindh
+ *  metric. \ref rgmin_precon_init sets it to 1.
  *
  *  Morse bonds and FF harmonic torsions are Rust-only
  *  (\c MorseTerm, \c DihedralTerm). They are not fields of this struct.

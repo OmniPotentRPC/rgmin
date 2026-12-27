@@ -19,9 +19,9 @@
 //! [`crate::lindh`]. It takes any number of lattice vectors. A pair is a
 //! bond for every image of its second atom that is close enough. A bend or
 //! a torsion is a chain of such bonds. It counts when at least one of its
-//! atoms is free and the product of its weights, which is its stiffness,
-//! reaches the threshold of a single bond. Straight angles bend in two
-//! planes, and a torsion fades where one of its legs lies on the axis, see
+//! atoms is free and the product of its weights, to which its stiffness is
+//! proportional, reaches a threshold. Straight angles bend in two planes, and
+//! a torsion fades where one of its legs lies on the axis, see
 //! [`super::geom`].
 //!
 //! The torsions about one bond are added together. The blocks of its two
@@ -55,9 +55,12 @@ pub(crate) const BOHR: f64 = 0.529177210903;
 /// eV.
 pub(crate) const HARTREE: f64 = 27.211386245988;
 const BOHR2: f64 = BOHR * BOHR;
-/// Least weight of a bond, and least product of the weights of the bonds in an
-/// angle and in a torsion, without a cutoff.
+/// Least weight of a bond without a cutoff.
 const RHO_MIN: f64 = 1e-3;
+/// Least product of the weights in an angle and in a torsion without a cutoff. A
+/// bend of that product has 0.012 eV/rad². For an atom 1 Å from the vertex that
+/// is an eighth of the default `c_stab`.
+const CHAIN_MIN: f64 = 3e-3;
 
 /// `α`, bohr⁻², by element row.
 pub(crate) const ALPHA: [[f64; 3]; 3] = [
@@ -545,18 +548,18 @@ pub struct Ghost {
 /// Parameters of the Lindh preconditioner.
 ///
 /// `c_stab` defaults to `0.1` eV/Å². `r_cut` `None` keeps a pair whose
-/// Lindh weight is at least `1e-3`. `angles` defaults on. `dihedrals`
-/// defaults off.
+/// Lindh weight is at least `1e-3`, and an angle or a torsion whose weights
+/// have a product of at least `3e-3`. `angles` and `dihedrals` default on.
 #[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct LindhParams {
     /// Diagonal shift, eV/Å². Must be positive.
     pub c_stab: f64,
-    /// Hard cutoff, Å. `None` uses the weight threshold.
+    /// Hard cutoff, Å. `None` uses the weight thresholds.
     pub r_cut: Option<f64>,
-    /// Include angle terms.
+    /// Include the angles.
     pub angles: bool,
-    /// Include the torsion term.
+    /// Include the torsions.
     pub dihedrals: bool,
     /// Edges of an orthorhombic cell along x, y and z, Å.
     /// A nonpositive component leaves that axis open.
@@ -598,7 +601,7 @@ impl Default for LindhParams {
             c_stab: 0.1,
             r_cut: None,
             angles: true,
-            dihedrals: false,
+            dihedrals: true,
             lengths: None,
             cell: None,
             mu: None,
@@ -642,7 +645,7 @@ impl LindhParams {
             energy: HARTREE,
             bond: RHO_MIN,
             leg: RHO_MIN,
-            chain: RHO_MIN,
+            chain: CHAIN_MIN,
             r_cut: self.r_cut,
             bends: self.angles,
             torsions: self.dihedrals,
@@ -1032,7 +1035,7 @@ mod tests {
         let sites = cluster();
         let open = Lattice::orthorhombic(None).expect("open");
         for (bends, torsions) in [(false, false), (true, false), (false, true), (true, true)] {
-            for chain in [0.0, RHO_MIN, 0.05, 0.5] {
+            for chain in [0.0, CHAIN_MIN, 0.05, 0.5] {
                 let model = Model {
                     energy: HARTREE,
                     bond: RHO_MIN,
@@ -1076,7 +1079,7 @@ mod tests {
         let open = Lattice::orthorhombic(None).expect("open");
         let blocks_with = |chain: f64| {
             let mut model = LindhParams::default().model(0.0).expect("model");
-            (model.chain, model.torsions) = (chain, true);
+            model.chain = chain;
             let (blocks, _) = assemble_model(&sites, 4, &open, &model).expect("model");
             blocks.stored_nonzeros() / 9
         };

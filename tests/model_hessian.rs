@@ -42,10 +42,6 @@ fn flat(atoms: &[Atom]) -> (Vec<i32>, Array1<f64>) {
     (numbers, positions)
 }
 
-fn torsions() -> LindhParams {
-    LindhParams::default().with_dihedrals(true)
-}
-
 fn lindh(atoms: &[Atom], params: &LindhParams) -> Array2<f64> {
     let (z, x) = flat(atoms);
     Lindh::hessian(x.view(), &z, &[], params).expect("model")
@@ -87,7 +83,10 @@ fn unit(a: [f64; 3]) -> [f64; 3] {
 fn the_numbering_only_permutes_the_matrix() {
     let order = [4, 8, 1, 6, 0, 7, 3, 5, 2];
     let mixed = order.map(|atom| RING[atom]);
-    let (plain, other) = (lindh(&RING, &torsions()), lindh(&mixed, &torsions()));
+    let (plain, other) = (
+        lindh(&RING, &LindhParams::default()),
+        lindh(&mixed, &LindhParams::default()),
+    );
     let expect = Array2::from_shape_fn(plain.dim(), |(r, c)| {
         plain[(3 * order[r / 3] + r % 3, 3 * order[c / 3] + c % 3)]
     });
@@ -96,14 +95,14 @@ fn the_numbering_only_permutes_the_matrix() {
 
 #[test]
 fn a_supercell_folds_back_to_the_matrix_of_its_cell() {
-    let single = lindh(&CONTENT, &torsions().with_cell(CELL));
+    let single = lindh(&CONTENT, &LindhParams::default().with_cell(CELL));
     let n = single.nrows();
     for axis in 0..3 {
         let mut atoms = CONTENT.to_vec();
         atoms.extend(CONTENT.map(|(z, at)| (z, sum(at, 1.0, CELL[axis]))));
         let mut cell = CELL;
         cell[axis] = cell[axis].map(|v| 2.0 * v);
-        let double = lindh(&atoms, &torsions().with_cell(cell));
+        let double = lindh(&atoms, &LindhParams::default().with_cell(cell));
         let folded = Array2::from_shape_fn((n, n), |(r, c)| double[(r, c)] + double[(r, c + n)]);
         assert!(apart(&single, &folded) < 1e-10, "axis {axis}");
     }
@@ -112,8 +111,8 @@ fn a_supercell_folds_back_to_the_matrix_of_its_cell() {
 #[test]
 fn frozen_atoms_leave_the_free_block_of_the_matrix() {
     let cases = [
-        (&RING[..], torsions()),
-        (&CONTENT[..], torsions().with_cell(CELL)),
+        (&RING[..], LindhParams::default()),
+        (&CONTENT[..], LindhParams::default().with_cell(CELL)),
     ];
     for (atoms, params) in cases {
         let all = lindh(atoms, &params);
@@ -137,14 +136,17 @@ fn the_choice_of_the_lattice_vectors_does_not_matter() {
     let lengths = [3.1, 3.3, 3.6];
     let square = [[3.1, 0.0, 0.0], [0.0, 3.3, 0.0], [0.0, 0.0, 3.6]];
     let sheared = [[3.1, 0.0, 0.0], [3.1, 3.3, 0.0], [-6.2, 3.3, 3.6]];
-    let expect = lindh(&CONTENT, &torsions().with_lengths(lengths));
-    assert_eq!(expect, lindh(&CONTENT, &torsions().with_cell(square)));
-    let other = lindh(&CONTENT, &torsions().with_cell(sheared));
+    let expect = lindh(&CONTENT, &LindhParams::default().with_lengths(lengths));
+    assert_eq!(
+        expect,
+        lindh(&CONTENT, &LindhParams::default().with_cell(square))
+    );
+    let other = lindh(&CONTENT, &LindhParams::default().with_cell(sheared));
     assert!(apart(&expect, &other) < 1e-10);
     // An atom that leaves the cell on one side enters it on the other.
     let mut moved = CONTENT;
     moved[2].1 = sum(sum(moved[2].1, 1.0, square[0]), -2.0, square[2]);
-    let other = lindh(&moved, &torsions().with_cell(square));
+    let other = lindh(&moved, &LindhParams::default().with_cell(square));
     assert!(apart(&expect, &other) < 1e-10);
 }
 
@@ -166,9 +168,11 @@ fn the_matrix_turns_with_the_molecule() {
             0.0
         }
     });
-    let expect = rotation.dot(&lindh(&RING, &torsions())).dot(&rotation.t());
+    let expect = rotation
+        .dot(&lindh(&RING, &LindhParams::default()))
+        .dot(&rotation.t());
     let turned = RING.map(|(z, at)| (z, turn(at)));
-    assert!(apart(&expect, &lindh(&turned, &torsions())) < 1e-10);
+    assert!(apart(&expect, &lindh(&turned, &LindhParams::default())) < 1e-10);
 }
 
 #[test]
@@ -189,7 +193,7 @@ fn a_straight_chain_resists_bending_and_turns_freely() {
         let angle = f64::from(hydrogen) * 120.0_f64.to_radians();
         atoms.push((1, sum(on_axis(-0.36), 1.03, around(angle))));
     }
-    let h = lindh(&atoms, &torsions());
+    let h = lindh(&atoms, &LindhParams::default());
     for k in 0..3 {
         let mut along = [0.0; 3];
         along[k] = 1.0;
@@ -224,7 +228,7 @@ fn the_matrix_follows_an_angle_through_a_straight_line() {
             (6, [1.5, 0.0, 0.0]),
             (1, [1.5 - 1.09 * angle.cos(), 1.09 * angle.sin(), 0.0]),
         ];
-        lindh(&atoms, &torsions())
+        lindh(&atoms, &LindhParams::default())
     };
     let mut most = 0.0_f64;
     let mut last = at(0);
@@ -408,17 +412,23 @@ fn an_input_without_a_matrix_is_refused() {
     let made = |x: &Array1<f64>, z: &[i32], params: &LindhParams| {
         Lindh::hessian(x.view(), z, &[], params).is_ok()
     };
-    assert!(made(&x, &z, &torsions()));
-    assert!(!made(&x, &z[1..], &torsions()));
-    assert!(!made(&x.slice(s![..11]).to_owned(), &z, &torsions()));
-    let both = torsions().with_cell(CELL).with_lengths([3.0; 3]);
+    assert!(made(&x, &z, &LindhParams::default()));
+    assert!(!made(&x, &z[1..], &LindhParams::default()));
+    assert!(!made(
+        &x.slice(s![..11]).to_owned(),
+        &z,
+        &LindhParams::default()
+    ));
+    let both = LindhParams::default()
+        .with_cell(CELL)
+        .with_lengths([3.0; 3]);
     assert!(!made(&x, &z, &both));
     let flat_cell = [CELL[0], CELL[1], sum(CELL[0], 2.0, CELL[1])];
-    assert!(!made(&x, &z, &torsions().with_cell(flat_cell)));
+    assert!(!made(&x, &z, &LindhParams::default().with_cell(flat_cell)));
     for wrong in [f64::NAN, f64::INFINITY] {
         let mut broken = x.clone();
         broken[4] = wrong;
-        assert!(!made(&broken, &z, &torsions()));
+        assert!(!made(&broken, &z, &LindhParams::default()));
         let bonds = [BondTerm { i: 0, j: 1, k: 1.0 }];
         let terms = FfTerms {
             bonds: &bonds,
@@ -439,8 +449,8 @@ fn hash<'a>(values: impl IntoIterator<Item = &'a f64>) -> u64 {
 
 #[test]
 fn the_matrix_has_the_same_bits_on_every_host() {
-    let open = hash(&lindh(&RING, &torsions()));
-    let narrow = hash(&lindh(&CONTENT, &torsions().with_cell(CELL)));
+    let open = hash(&lindh(&RING, &LindhParams::default()));
+    let narrow = hash(&lindh(&CONTENT, &LindhParams::default().with_cell(CELL)));
     let field = hash(&bonded(&CONTENT, WIDE));
     assert_eq!(
         [open, narrow, field],
@@ -457,7 +467,7 @@ fn the_matrix_has_the_same_bits_on_every_host() {
 fn the_solutions_have_the_same_bits_on_every_host() {
     let load = |n: usize| Array1::from_shape_fn(n, |i| ((17 * i) % 11) as f64 - 5.0);
     let (z, x) = flat(&RING);
-    let metric = Lindh::assemble(x.view(), &z, &[], &torsions()).expect("metric");
+    let metric = Lindh::assemble(x.view(), &z, &[], &LindhParams::default()).expect("metric");
     let lindh = hash(&metric.solve(load(x.len()).view()).expect("solution"));
 
     let (_, y) = flat(&CONTENT);

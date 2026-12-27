@@ -65,8 +65,8 @@ Lindh, Bernhardsson, Karlström, and Malmqvist, Chem. Phys. Lett. 241,
 423 (1995), https://doi.org/10.1016/0009-2614(95)00646-L.
 
 The matrix is a model Hessian, a sum of squares ~k (dq/dx) (dq/dx)^T~
-over the distances, the angles, and with ~dihedrals~ the torsions of
-the bonded atoms. A pair at the distance ~r~ has the weight
+over the distances, the angles and the torsions of the bonded atoms.
+~with_dihedrals(false)~ leaves the torsions out. A pair at the distance ~r~ has the weight
 ~ρ = exp(α (r_ref² - r²))~. The paper gives ~α~ and ~r_ref~ for every
 pair of element rows: H and He, Li to Ne, Na and heavier.
 
@@ -76,9 +76,12 @@ pair of element rows: H and He, Li to Ne, Na and heavier.
 | angle i j k | 0.15 ρ_ij ρ_jk hartree/rad² |
 | torsion i j k l | 0.005 ρ_ij ρ_jk ρ_kl hartree/rad² |
 
-A pair is a bond at a weight of at least 1e-3, or below ~r_cut~ when
-that is set. ~select_precon~ takes this metric for H, B, C, N, O, F,
-Si, P, S, and Cl only.
+A pair is a bond at a weight of at least 1e-3. An angle or a torsion
+counts when the product of its weights is at least 3e-3. A bend of that
+product has 0.012 eV/rad², which for an atom 1 Å from the vertex is an
+eighth of the default ~c_stab~. When ~r_cut~ is set, every pair below it
+is a bond and every chain of bonds counts. ~select_precon~ takes this
+metric for H, B, C, N, O, F, Si, P, S, and Cl only.
 
 In a periodic cell a pair is a bond for every image that is close
 enough, so a supercell has the matrix of its cell. A term counts when
@@ -114,7 +117,8 @@ image.
 
 Harmonic bonds and angles, Morse bonds, and harmonic torsions are the
 Rust terms. The C struct carries the harmonic bonds and angles. Morse
-and the FF torsion stay in Rust. The Lindh torsion is a separate flag.
+and the FF torsion stay in Rust. The flag ~dihedrals~ is the one of
+Lindh's torsions.
 Angles and torsions near a line follow the rules of the Lindh metric.
 There ASE leaves a straight angle without stiffness.
 

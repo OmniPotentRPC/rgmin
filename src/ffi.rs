@@ -7598,7 +7598,8 @@ pub struct rgmin_precon_t {
     pub angles: *const rgmin_angle_t,
     /// Angle count.
     pub nangles: usize,
-    /// Nonzero adds the Lindh torsion term.
+    /// Nonzero adds the torsions of the Lindh metric. [`rgmin_precon_init`]
+    /// sets 1.
     pub dihedrals: i32,
     /// [`RGMIN_GEOM_BULK`] and the three companions. AUTO only.
     pub geometry_kind: i32,
@@ -7889,8 +7890,8 @@ pub unsafe extern "C" fn rgmin_minimize_scg_with_options_sized(
 /// `cell` replaces the three lattice lengths.
 ///
 /// Morse bonds and FF harmonic torsions are not on this struct. They
-/// stay on [`crate::PreconSpec::Ff`]. Lindh's torsion term is
-/// `dihedrals`.
+/// stay on [`crate::PreconSpec::Ff`]. The torsions of Lindh's model
+/// are `dihedrals`.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct rgmin_bond_t {
@@ -7941,7 +7942,7 @@ fn precon_blank(kind: u32) -> rgmin_precon_t {
         nbonds: 0,
         angles: std::ptr::null(),
         nangles: 0,
-        dihedrals: 0,
+        dihedrals: 1,
         geometry_kind: 0,
     }
 }

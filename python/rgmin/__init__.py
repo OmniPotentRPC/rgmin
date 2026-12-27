@@ -121,7 +121,7 @@ def lindh_hessian(
     cell: Any = None,
     pbc: Any = None,
     fixed: Any = None,
-    dihedrals: bool = False,
+    dihedrals: bool = True,
     r_cut: float | None = None,
 ) -> np.ndarray:
     """Lindh model Hessian of the free atoms, in eV/A^2.
@@ -129,9 +129,10 @@ def lindh_hessian(
     ``positions`` has shape ``(N, 3)`` in Angstrom and ``numbers`` holds
     the N atomic numbers. The result is the symmetric ``(3 n, 3 n)`` matrix
     of the n free atoms, in their order. It is the sum of a harmonic term
-    for every bond and angle, and with ``dihedrals`` for every torsion, of
-    Lindh, Bernhardsson, Karlstrom and Malmqvist (1995). No eigenvalue is
-    negative beyond rounding, so the matrix can start a quasi-Newton method.
+    for every bond, angle and torsion of Lindh, Bernhardsson, Karlstrom and
+    Malmqvist (1995). ``dihedrals=False`` leaves the torsions out. No
+    eigenvalue is negative beyond rounding, so the matrix can start a
+    quasi-Newton method.
 
     The rows of ``cell`` are the lattice vectors, and three numbers are the
     edges of an orthorhombic box. ``pbc`` says which axes repeat, for all
@@ -140,7 +141,8 @@ def lindh_hessian(
     ``fixed`` is a boolean mask or the indices of atoms that do not move.
     They act on the free atoms and have no rows. With ``r_cut`` the bonds
     are the pairs below that distance in Angstrom. Omitted, they are the
-    pairs with a weight of at least 1e-3 in the model.
+    pairs with a weight of at least 1e-3 in the model, and an angle or a
+    torsion counts when the product of its weights is at least 3e-3.
 
     A wrong shape, a value that is not finite, and a periodic axis without
     a vector are ``ValueError``.

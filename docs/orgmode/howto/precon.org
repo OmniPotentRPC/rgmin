@@ -65,8 +65,9 @@ to change, and call ~rgmin_solver_set_precon~.
 A nonzero bond or angle count is the force field, and it applies
 only for a covalent molecule or cluster. Every index is checked
 against ~dim / 3~ in that call. Neighbour and anchor indices are
-~size_t~. Bond and angle indices are ~uint32_t~. Morse bonds and FF torsions are Rust-only. The Lindh torsion
-term is the ~dihedrals~ flag.
+~size_t~. Bond and angle indices are ~uint32_t~. Morse bonds and FF
+torsions are Rust-only. The torsions of the Lindh metric are on after
+~rgmin_precon_init~, and a zero in ~dihedrals~ leaves them out.
 
 #+begin_src cpp
 auto p = rgmin::Precon::lindh(numbers).cell(a, b, c);
@@ -128,12 +129,10 @@ negative beyond rounding.
 #+begin_src rust
 use rgmin::{Lindh, LindhParams};
 
-let params = LindhParams::default().with_dihedrals(true);
-let hessian = Lindh::hessian(x.view(), &z, &ghosts, &params)?;
+let hessian = Lindh::hessian(x.view(), &z, &ghosts, &LindhParams::default())?;
 #+end_src
 
 #+begin_src c
-p.dihedrals = 1;
 /* hessian holds n * n numbers, n = 3 * natoms. A null lattice is a molecule. */
 if (rgmin_precon_hessian(&p, lattice, x, n, hessian) != RGMIN_SUCCESS)
     fprintf(stderr, "%s\n", rgmin_last_error());
@@ -141,7 +140,7 @@ if (rgmin_precon_hessian(&p, lattice, x, n, hessian) != RGMIN_SUCCESS)
 
 #+begin_src cpp
 auto p = rgmin::Precon::lindh(numbers);
-std::vector<double> hessian = p.dihedrals(true).hessian(x);
+std::vector<double> hessian = p.hessian(x);
 #+end_src
 
 #+begin_src python
