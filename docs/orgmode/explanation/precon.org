@@ -245,8 +245,8 @@ the other force calls. ~with_recalc_mu(true)~ assembles and probes at
 every step of any session.
 
 ASE's ~estimate_mu~ replaces a value below 1 with 1. rgmin keeps the
-estimate by default. That cap is in eV/Å², so it is not invariant under a
-change of energy or length unit. ~ExpParams::floor_mu~,
-~Solver::set_exp_mu_floor~ and ~rgmin_solver_set_exp_mu_floor~ opt into
-the cap for a finite estimate. An estimate that is not finite leaves the
-previous scale, or 1 if there is none.
+estimate by default, because that floor is in eV/Å² and so depends on the
+units of energy and length. ~ExpParams::floor_mu~,
+~Solver::set_exp_mu_floor~ and ~rgmin_solver_set_exp_mu_floor~ turn it
+on. An estimate that is not finite leaves the previous scale, or 1 if
+there is none.

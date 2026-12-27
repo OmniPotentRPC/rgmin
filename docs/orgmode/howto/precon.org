@@ -28,15 +28,16 @@ available when the caller names them.
   Lindh on lj38 stopped at −164.88 against −167.77. Pt7 is the metal
   cluster below 100 atoms.
 
-Install the choice with one call. L-BFGS stores ~P^{-1}~ as ~H_0~.
-FIRE and nonlinear CG use ~P~ as the metric of the direction.
+Install the choice with one call. L-BFGS takes ~(μ P)^{-1}~ as ~H_0~,
+and nonlinear CG takes ~μ P~ as the metric of its direction. FIRE 2.0
+does so with ~Solver::set_fire_metric_kick(true)~ and leaves the metric
+unused without it.
 
 #+begin_src rust
 use rgmin::{ExpParams, ExpPcKind, Neighbours, PreconSpec, Solver};
 
 let params = ExpParams::default()
     .with_pc(ExpPcKind::BlockIc0)
-    .with_rtol(rgmin::DEFAULT_PRECON_RTOL)
     .with_warm_start(true)
     .with_threads(4);
 
@@ -48,16 +49,19 @@ solver.set_precon(PreconSpec::Exp {
 #+end_src
 
 ~set_exp~, ~set_lindh~, and ~set_ff~ are the same three arms.
-~Solver::set_threads~ sets a session-wide worker count inherited by
-preconditioners whose own ~threads~ field is ~None~ (~1~ is serial, the
-default). A system below the sizes ~N_PAR_*~ stays on one thread, where
-more of them cost time. For multi-image band drivers such as NEB (Makri, Ortner, and
-Kermode 2019), ~Exp::assemble_batch~ and ~Exp::solve_batch~ dispatch
-independent image assemblies and PCG solves across the configured
-threads in slice order. ~Exp::stored_nonzeros~ and ~Exp::csr_bytes~
-report the scalar-graph CSR size.
-~clear_precon~ drops the metric. ~precon_scale~ is the estimated ~μ~,
-or ~None~ until the sine probe has run.
+~Solver::set_threads~ sets the number of threads of a session, the
+calling one included, for every preconditioner whose own ~threads~ field
+is ~None~ (~1~ is serial, the default). A system below the sizes
+~N_PAR_*~ stays on one thread, where more of them cost time. For band
+drivers such as NEB (Makri, Ortner, and Kermode 2019),
+~Exp::assemble_batch~ and ~Exp::solve_batch~ share the threads among the
+images and return the results in slice order. ~Exp::stored_nonzeros~ and
+~Exp::csr_bytes~ report the size of the matrix.
+
+~clear_precon~ drops the metric. ~precon_scale~ is the energy scale ~μ~
+as the last step shows it, or ~None~ before a step has given it one. An
+L-BFGS session finds that scale without an extra force call.
+@@rst::doc:`../explanation/precon`@@ describes how.
 
 From C, start ~rgmin_precon_t~ from ~rgmin_precon_init~, set the fields
 to change, and call ~rgmin_solver_set_precon~.
@@ -77,10 +81,10 @@ solver.set_precon(p);
 The neighbour list for Exp is the caller's. An entry with a distance is
 one image of a pair. A list without distances is measured at every
 assembly, each pair to its nearest image. Lindh and the bonded
-metric find their own pairs. The bench's ~-ff~ arm
-uses unit bond curvatures and an angle curvature of 0.1. That is a
-bonded geometric metric rather than the parameterised field of Makri, Ortner,
-and Kermode 2019.
+metric find their own pairs. The bench's ~-ff~ arm uses unit bond
+curvatures and an angle curvature of 0.1. That is a bonded geometric
+metric rather than the parameterised field of Makri, Ortner, and
+Kermode 2019.
 
 ** Periodic cells and frozen atoms
 
@@ -113,10 +117,13 @@ rgmin_solver_set_precon_lattice(solver, &p, lattice);
 ~rgmin::Precon::lattice(rows)~ is the C++ form. Set the vectors or the
 box lengths, not both.
 
-Atoms that the optimizer does not move are the ghosts of the Lindh
-metric: ~Ghost~ in Rust, ~ghost_z~ and ~ghost_pos~ in C, ~Precon::ghosts~
-in C++. Their bonds, angles and torsions with the free atoms count, and
-the matrix is the free block of the matrix of all atoms.
+Frozen atoms take part in one of two ways. Coordinates that
+~Solver::set_frozen~ holds stay in the vector, and the session leaves
+them out of the matrix of every metric. Atoms that are not in the vector
+are the ghosts of the Lindh metric: ~Ghost~ in Rust, ~ghost_z~ and
+~ghost_pos~ in C, ~Precon::ghosts~ in C++. Their bonds, angles and
+torsions with the free atoms count. Both ways give the free block of the
+matrix of all atoms.
 
 ** The model Hessian as an array
 
@@ -156,8 +163,8 @@ pullback preconditioner (~PreconSpec::Descriptor~ / ~Solver::set_descriptor~)
 built from any ~rgdesc~ structural descriptor (SOAP, ACE, Morse pair, or
 inverse distance). By default (~DescriptorParams::default()~, ~damping = 0.0~),
 ~DescriptorPrecon~ applies parameter-free Oracle Approximating Shrinkage (OAS)
-on the horizontal subspace, embeds the rigid kernel at unit eigenvalue,
-triggers rebuilds from the physical nearest-neighbor distance scale, estimates
-initial curvature with a descent-direction Rayleigh-quotient probe, and pairs
-with metric-whitened Oren-Luenberger scaling
-~gamma_k = (s_k^T y_k) / (y_k^T P^{-1} y_k)~ inside L-BFGS.
+on the horizontal subspace, embeds the rigid kernel at unit eigenvalue, and
+triggers rebuilds from the physical nearest-neighbor distance scale. Its first
+energy scale is a Rayleigh quotient along the descent direction, which costs
+one gradient. After that an L-BFGS session takes the scale from its last step,
+as for the other metrics.

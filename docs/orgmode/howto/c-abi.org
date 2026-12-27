@@ -137,10 +137,12 @@ rgmin_solver_free(s);
 #+end_src
 
 ~rgmin_precon_init~ and ~rgmin_solver_set_precon~ install Exp, Lindh,
-the bonded metric, or the automatic choice. NaN ~mu~ estimates the
-energy scale on the next step. L-BFGS uses the matrix as H0. FIRE and
-nonlinear CG use it as a metric. ~rgmin_solver_clear_precon~ removes
-it. Morse bonds and FF torsions are Rust-only.
+the bonded metric, or the automatic choice. L-BFGS takes the inverse of
+the matrix as H0, and nonlinear CG takes the matrix as the metric of its
+direction. NaN ~mu~ leaves the energy scale to the session:
+@@rst::doc:`../explanation/precon`@@ says where it comes from.
+~rgmin_solver_clear_precon~ removes the matrix. Morse bonds and FF
+torsions are Rust-only.
 
 ~rgmin_solver_set_precon_lattice~ takes the same record with the
 lattice vectors of a periodic cell beside it. ~rgmin_precon_hessian~
@@ -164,16 +166,14 @@ https://doi.org/10.1063/1.2841941). The unit direction has length 1 in the manif
 ~rgmin_solver_create~ opens with ~energy~.
 Callbacks are arguments of each step, not stored on the handle.
 
-~rgmin_solver_set_exp~ installs the exponential preconditioner.
-~mu~ NaN estimates the energy scale on the next step.
-~rgmin_solver_exp_mu~ returns that scale, or NaN when none is
-installed. L-BFGS uses the factor as ~H0~. FIRE and nonlinear CG
-use it as the metric. ~rgmin_solver_clear_exp~ drops it.
-~abi_minor~ 28.
+~rgmin_solver_set_exp~ installs the exponential preconditioner, and
+~rgmin_solver_clear_exp~ drops it. ~mu~ NaN leaves the energy scale to
+the session. ~rgmin_solver_exp_mu~ returns that scale, or NaN without
+the preconditioner and before a step has given it a scale. ~abi_minor~ 28.
 
-~rgmin_solver_set_exp_mu_floor~ with nonzero ~on~ caps the next
-estimate at 1, as ASE ~Exp.estimate_mu~ does. A finite estimate below
-1 becomes 1, and zero ~on~ clears the floor. The default is off, and
+~rgmin_solver_set_exp_mu_floor~ with nonzero ~on~ raises an estimate
+below 1 to 1, as ASE ~Exp.estimate_mu~ does, and zero ~on~ clears the
+floor. The default is off, and
 ~rgmin_solver_set_exp~ or ~rgmin_solver_set_precon~ installs the
 preconditioner with the floor off. A null solver, or a solver with no
 exponential preconditioner, returns ~RGMIN_INVALID_PARAMETER~ and

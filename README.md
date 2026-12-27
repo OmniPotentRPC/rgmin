@@ -69,9 +69,11 @@ The [manifold guide](https://rgmin.rgoswami.me/howto/manifolds.html) lists the s
 - `Solver::set_fire_variant(FireVariant::Guenole2020)` selects FIRE 2.0.
   For quick-min use `QuickMinOptions::eon()` or `QuickMinOptions::per_atom()` with `Solver::set_quickmin_options`.
 - `Solver::set_precon` installs the exponential, Lindh or bonded metric.
-  L-BFGS takes it as the initial inverse Hessian. FIRE and nonlinear CG use it as the metric.
+  L-BFGS takes its inverse as the initial inverse Hessian, and nonlinear CG takes it as the metric of its direction.
   `select_precon` considers the system size, the elements in the Lindh tables and the availability of a force field.
   `Solver::set_exp` implements the exponential preconditioner of Packwood et al., J. Chem. Phys. 144, 164109 (2016).
+- `Lindh::hessian` is the model Hessian of Lindh et al., Chem. Phys. Lett. 241, 423 (1995), for a molecule or a periodic cell, with atoms free or fixed.
+  C has it as `rgmin_precon_hessian`, C++ as `rgmin::Precon::hessian` and Python as `rgmin.lindh_hessian`.
 
 ## Use C or C++
 

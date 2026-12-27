@@ -214,7 +214,8 @@ python3 docs/figures/architecture/draw_hourglass.py
 - =rgmin_solver_set_quickmin_variant= :: Quick-min options from C:
   =RGMIN_QUICKMIN_RGMIN=, =RGMIN_QUICKMIN_EON=,
   =RGMIN_QUICKMIN_PER_ATOM=. ABI minor 33.
-  =rgmin_solver_precon_scale= is =μ= after the sine probe.
+  =rgmin_solver_precon_scale= is the energy scale =μ= as the last step
+  shows it.
 - =select_precon= :: L-BFGS and CG: Exp at 100 atoms for bulk,
   surface, and a metal cluster (ASE ~PreconLBFGS~). Lindh for a
   covalent molecule or cluster up to ~N_LINDH~. Bonded metric when
@@ -223,7 +224,7 @@ python3 docs/figures/architecture/draw_hourglass.py
 
 | C kind | Rust | role |
 |---+---|---|
-| =RGMIN_PRECON_EXP= | =PreconSpec::Exp= | =H_0 = P^{-1}= for L-BFGS, metric for CG and FIRE |
+| =RGMIN_PRECON_EXP= | =PreconSpec::Exp= | =H_0 = (μ P)^{-1}= for L-BFGS, metric for CG |
 | =RGMIN_PRECON_LINDH= | =PreconSpec::Lindh= | model Hessian, same solve |
 | =RGMIN_PRECON_FF= | =PreconSpec::Ff= | bonded metric, harmonic terms on the C struct |
 | =RGMIN_PRECON_AUTO= | =select_precon= | the session method plus the how-to table |

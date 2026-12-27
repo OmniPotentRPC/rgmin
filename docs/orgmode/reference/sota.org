@@ -367,10 +367,10 @@ These four tokens share ~rgmin_solver_t~ and a fused =(f, g)=.
   The initial delay leaves the time step unchanged during the first
   delay window, and a clipped forward move rescales the stored velocity
   to the displacement actually taken.  More than 2,000 consecutive
-  non-positive-power steps terminate as a stalled solve. An installed
-  exponential preconditioner leaves that order in place and uses ~P~
-  as the metric: power is ~F · v~, and the kick and the mix use
-  ~P^{-1} F~.
+  non-positive-power steps terminate as a stalled solve.
+  ~set_fire_metric_kick(true)~ lets an installed geometry preconditioner
+  take part. The order stays, the power is ~F · v~, and the kick and the
+  mix use ~P^{-1} F~.
 - ~FirePreset::Guenole2020~ (~set_fire_preset~, opt-in) takes
   Guenole 2020 Table 1 (arXiv:1908.02038v4, page 7), the LAMMPS
   ~min_modify~ defaults: ~tmax~ 10 and ~tmin~ 0.02 times the start
