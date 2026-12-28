@@ -65,3 +65,8 @@ __pycache__/
 docs/build/
 # Written by sphinxcontrib-rust when it is installed.
 docs/source/crates/
+
+# Large generated references. The build checks docs/reference.sha256.
+/llms-full.txt
+/docs/orgmode/reference/public-api.org
+/docs/source/reference/public-api.rst

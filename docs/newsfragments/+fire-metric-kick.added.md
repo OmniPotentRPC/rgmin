@@ -1,0 +1,1 @@
+`Solver::set_fire_metric_kick` makes FIRE 2.0 kick and mix along the geometry metric image `P^{-1} F`. It is off by default, so the kick stays the raw force. A session that is not FIRE 2.0 returns `Error::NeedFire2`.

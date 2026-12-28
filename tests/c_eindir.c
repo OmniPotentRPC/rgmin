@@ -1,6 +1,6 @@
 /* A C caller of rgmin_minimize_eindir that links librgmin alone builds and
  * queries its objective through the eindir-core C ABI librgmin re-exports.
- * Each of those 13 functions is called here, so a build that hides one
+ * Each of those 21 functions is called here, so a build that hides one
  * fails to link. */
 
 #include <math.h>
@@ -57,6 +57,29 @@ eindir_status_t eindir_objective_grad(const eindir_objective_t *obj,
                                       const DLManagedTensorVersioned *x,
                                       DLManagedTensorVersioned *grad_out);
 int32_t eindir_objective_has_grad(const eindir_objective_t *obj);
+typedef struct eindir_objective_descriptor_t eindir_objective_descriptor_t;
+typedef struct eindir_try_objective_t eindir_try_objective_t;
+const eindir_objective_descriptor_t *eindir_objective_descriptor(const eindir_objective_t *obj);
+int32_t eindir_objective_descriptor_compatible(const eindir_objective_descriptor_t *actual,
+                                              const eindir_objective_descriptor_t *required);
+typedef int32_t (*eindir_try_eval_fn)(void *, const DLManagedTensorVersioned *, double *, char *,
+                                      size_t);
+typedef int32_t (*eindir_try_grad_fn)(void *, const DLManagedTensorVersioned *,
+                                      DLManagedTensorVersioned *, char *, size_t);
+eindir_try_objective_t *eindir_try_objective_new(size_t dim, const DLManagedTensorVersioned *bounds_low,
+                                                 const DLManagedTensorVersioned *bounds_high,
+                                                 eindir_try_eval_fn eval_fn, eindir_try_grad_fn grad_fn,
+                                                 void *user_data, void (*free_fn)(void *));
+void eindir_try_objective_free(eindir_try_objective_t *obj);
+size_t eindir_try_objective_dim(const eindir_try_objective_t *obj);
+int32_t eindir_try_objective_has_grad(const eindir_try_objective_t *obj);
+int32_t eindir_try_objective_eval(const eindir_try_objective_t *obj,
+                                  const DLManagedTensorVersioned *x, double *value_out,
+                                  char *message_out, size_t message_cap);
+int32_t eindir_try_objective_grad(const eindir_try_objective_t *obj,
+                                  const DLManagedTensorVersioned *x,
+                                  DLManagedTensorVersioned *grad_out, char *message_out,
+                                  size_t message_cap);
 #endif
 
 static const double *in(const DLManagedTensorVersioned *t) {
@@ -88,6 +111,20 @@ static eindir_status_t rosen_grad(void *user, const DLManagedTensorVersioned *x,
 
 static void mark_freed(void *user) { *(int *)user = 1; }
 
+static int32_t try_rosen_eval(void *user, const DLManagedTensorVersioned *x, double *value,
+                              char *message, size_t cap) {
+    (void)message;
+    (void)cap;
+    return rosen_eval(user, x, value) == EINDIR_SUCCESS ? 0 : 2;
+}
+
+static int32_t try_rosen_grad(void *user, const DLManagedTensorVersioned *x,
+                              DLManagedTensorVersioned *g, char *message, size_t cap) {
+    (void)message;
+    (void)cap;
+    return rosen_grad(user, x, g) == EINDIR_SUCCESS ? 0 : 2;
+}
+
 static int near(double got, double want) { return fabs(got - want) <= 1e-12 * (1.0 + fabs(want)); }
 
 int main(void) {
@@ -107,6 +144,8 @@ int main(void) {
     DLManagedTensorVersioned *thigh = rgmin_tensor_borrow_cpu_f64(high, 2);
     eindir_objective_t *objective;
     eindir_objective_t *value_only;
+    eindir_try_objective_t *tried;
+    char message[64];
     DLManagedTensorVersioned *t;
     DLManagedTensorVersioned *tg;
     rgmin_control_t ctrl = rgmin_control_default();
@@ -138,11 +177,21 @@ int main(void) {
     }
     objective = eindir_objective_new(2, tlow, thigh, rosen_eval, rosen_grad, &freed, mark_freed);
     value_only = eindir_objective_new(2, tlow, thigh, rosen_eval, NULL, NULL, NULL);
+    tried = eindir_try_objective_new(2, tlow, thigh, try_rosen_eval, try_rosen_grad, NULL, NULL);
     rgmin_tensor_free(tlow);
     rgmin_tensor_free(thigh);
-    if (objective == NULL || value_only == NULL) {
+    if (objective == NULL || value_only == NULL || tried == NULL) {
         fprintf(stderr, "eindir_objective_new: %s\n", eindir_last_error());
         return 7;
+    }
+    if (eindir_objective_descriptor(objective) != NULL ||
+        eindir_objective_descriptor_compatible(NULL, NULL) != 0) {
+        fprintf(stderr, "descriptor: %s\n", eindir_last_error());
+        return 15;
+    }
+    if (eindir_try_objective_dim(tried) != 2 || eindir_try_objective_has_grad(tried) != 1) {
+        fprintf(stderr, "try objective dim or has_grad is wrong\n");
+        return 16;
     }
 
     if (eindir_objective_dim(objective) != 2 || eindir_objective_has_grad(objective) != 1 ||
@@ -169,6 +218,13 @@ int main(void) {
         !near(grad[1], -88.0)) {
         fprintf(stderr, "eval %g grad %g %g\n", value, grad[0], grad[1]);
         return 10;
+    }
+    if (eindir_try_objective_eval(tried, t, &value, message, sizeof message) != 0 ||
+        !near(value, 24.2) ||
+        eindir_try_objective_grad(tried, t, tg, message, sizeof message) != 0 ||
+        !near(grad[0], -215.6) || !near(grad[1], -88.0)) {
+        fprintf(stderr, "try eval %g grad %g %g: %s\n", value, grad[0], grad[1], message);
+        return 17;
     }
     if (eindir_objective_grad(value_only, t, tg) != EINDIR_INVALID_PARAMETER ||
         strstr(eindir_last_error(), "no gradient") == NULL) {
@@ -200,6 +256,7 @@ int main(void) {
 
     eindir_objective_free(value_only);
     eindir_objective_free(objective);
+    eindir_try_objective_free(tried);
     if (!freed) {
         fprintf(stderr, "eindir_objective_free skipped the user destructor\n");
         return 14;

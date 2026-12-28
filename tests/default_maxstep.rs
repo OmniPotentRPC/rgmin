@@ -306,6 +306,7 @@ fn default_cap_bounds_the_first_step_of_every_cartesian_arm() {
         Method::polak_ribiere(),
         Method::fire(FireKind::V1),
         Method::QuickMin,
+        Method::MdMin,
         Method::Steepest,
         Method::adam(),
     ];
@@ -807,6 +808,8 @@ mod c_abi {
             noise_c: 0.0,
             require_convergence: 0,
             noise_eps_f: 0.0,
+            observer: None,
+            observer_user: std::ptr::null_mut(),
         }
     }
 

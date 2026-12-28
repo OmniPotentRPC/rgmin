@@ -1,0 +1,1 @@
+A capped L-BFGS step that clears its pairs after an eOn proposal that is too long or uphill now steps along the installed geometry inverse `P^{-1} F`. The scalar curvature is used only when no inverse is installed or its solve fails.

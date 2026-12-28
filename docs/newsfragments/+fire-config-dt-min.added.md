@@ -1,0 +1,1 @@
+`FireConfig::with_dt_min` sets the smallest time step of a FIRE session in `Solver::set_fire_config`. A caller that shortens the current step can then keep the floor of its opening step. Without it the floor stays as before: `0.02 * dt` on the Guenole 2020 preset, unchanged on the default preset.

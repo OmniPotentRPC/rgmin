@@ -245,7 +245,9 @@ pub enum StopNorm {
     Two,
     /// Largest Euclidean norm over consecutive `(x, y, z)` triples:
     /// ASE `fmax`, eOn `max_atom`, LAMMPS `max`. A trailing partial
-    /// triple counts as one atom.
+    /// triple counts as one atom. A session with a cell block
+    /// ([`crate::Solver::set_cell_block`]) takes the triples over the
+    /// atoms and the magnitude of each cell coordinate.
     MaxAtom,
     /// Largest absolute component: eOn `max_component`, LAMMPS `inf`.
     Inf,
@@ -280,6 +282,21 @@ impl StopNorm {
             }
         }
     }
+
+    /// [`Self::of`] with `[at, n)` read as cell coordinates, which
+    /// [`Self::MaxAtom`] counts one by one. The other norms do not group
+    /// coordinates, so a cell split leaves them as they are.
+    pub(crate) fn of_cells(self, g: ArrayView1<f64>, at: Option<usize>) -> f64 {
+        match at {
+            Some(at) if self == Self::MaxAtom && at <= g.len() => {
+                if g.iter().any(|v| !v.is_finite()) {
+                    return f64::INFINITY;
+                }
+                crate::cell::CellBlock { at, weight: 1.0 }.max_motion(g.len(), |k| g[k])
+            }
+            _ => self.of(g),
+        }
+    }
 }
 
 impl Control {
@@ -296,13 +313,17 @@ impl Control {
     /// [`crate::Report::grad_norm`].
     ///
     /// The flag on the report is set from that comparison. The default
-    /// leaves the report as `Ok`.
+    /// leaves the report as `Ok`, and so does an observer stop, which
+    /// keeps [`crate::StopReason::ObserverRequested`].
     pub(crate) fn maybe_not_converged(
         &self,
         mut report: crate::report::Report,
     ) -> crate::Result<crate::report::Report> {
         report.converged = self.converged(report.grad_norm);
-        if self.require_convergence && !report.converged {
+        if self.require_convergence
+            && !report.converged
+            && report.stop_reason() != crate::StopReason::ObserverRequested
+        {
             Err(crate::Error::NotConverged(Box::new(report)))
         } else {
             Ok(report)
@@ -313,7 +334,8 @@ impl Control {
     /// still above [`Self::gtol`].
     ///
     /// The default is off. Noise floor, step tolerance, a spent budget,
-    /// a failed line search, and an unmet polish then stay `Ok`. When on,
+    /// a failed line search, and an unmet polish then stay `Ok`. An
+    /// observer stop stays `Ok` either way. When on,
     /// a driver that can prove its next iteration repeats the last,
     /// because the step took no move and no state changed, ends with
     /// [`crate::StopReason::StepTolerance`] in place of the rest of the

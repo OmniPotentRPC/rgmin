@@ -8,7 +8,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 extern "C" int32_t scale_h0(void* user, double const* v, double* out, std::size_t n) {
@@ -516,6 +519,9 @@ static_assert(XTS_STOP_EVAL_BUDGET == RGMIN_STOP_EVAL_BUDGET,
 static_assert(XTS_STOP_MACHINE_PRECISION == RGMIN_STOP_MACHINE_PRECISION,
               "XTS_STOP_MACHINE_PRECISION aliases RGMIN_STOP_MACHINE_PRECISION");
 static_assert(XTS_STOP_MACHINE_PRECISION == 8, "machine precision is stop 8");
+static_assert(XTS_STOP_OBSERVER == RGMIN_STOP_OBSERVER,
+              "XTS_STOP_OBSERVER aliases RGMIN_STOP_OBSERVER");
+static_assert(XTS_STOP_OBSERVER == 10, "observer stop is stop 10");
 
 rgmin_status_t bowl_eval(void* /*user*/, DLManagedTensorVersioned const* x, double* value) {
     double const* p = data(x);
@@ -702,8 +708,10 @@ eindir_status_t rose_eindir_grad(void* /*user*/, DLManagedTensorVersioned const*
 // one-shots do: a spent budget is a report until the flag is set, then
 // an exception.
 int eindir_unmet() {
-    double low[2] = {-HUGE_VAL, -HUGE_VAL};
-    double high[2] = {HUGE_VAL, HUGE_VAL};
+    // eindir-core 0.8 rejects a non-finite bound. Three L-BFGS steps stay
+    // inside this box.
+    double low[2] = {-1.0e6, -1.0e6};
+    double high[2] = {1.0e6, 1.0e6};
     DLManagedTensorVersioned* tlow = rgmin::borrow_cpu_f64(low, 2);
     DLManagedTensorVersioned* thigh = rgmin::borrow_cpu_f64(high, 2);
     eindir_objective_t* objective = eindir_objective_new(
@@ -1107,27 +1115,27 @@ static int cg_probe_option() {
 }
 
 int sr1_hessian_update_rank_one() {
-    rgmin_status_t (*const sr1)(int64_t, double*, const double*, const double*) =
-        rgmin_sr1_hessian_update;
-    rgmin_status_t (*const alias)(int64_t, double*, const double*, const double*) =
-        xts_sr1_hessian_update;
-    if (sr1 == nullptr || alias == nullptr) {
-        std::fprintf(stderr, "cxx sr1 symbol missing\n");
-        return 81;
-    }
-    double h[9] = {1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0};
-    double const s[3] = {1.0, 0.0, 0.0};
-    double const y[3] = {2.0, 1.0, 0.5};
-    double const want[9] = {2.0, 1.0, 0.5, 1.0, 2.0, 0.5, 0.5, 0.5, 1.25};
-    rgmin_status_t const rc = sr1(3, h, s, y);
-    if (rc != RGMIN_SUCCESS) {
-        std::fprintf(stderr, "cxx sr1 rank-one rc %d\n", static_cast<int>(rc));
-        return 81;
-    }
-    for (int i = 0; i < 9; ++i) {
-        if (h[i] != want[i]) {
-            std::fprintf(stderr, "cxx sr1 hand %d got %g want %g\n", i, h[i], want[i]);
+    using Update = rgmin_status_t (*)(int64_t, double*, const double*, const double*);
+    const Update updates[] = {rgmin_sr1_hessian_update, xts_sr1_hessian_update};
+    for (Update sr1 : updates) {
+        if (sr1 == nullptr || sr1 != updates[0]) {
+            std::fprintf(stderr, "cxx sr1 symbol or alias mismatch\n");
             return 81;
+        }
+        double h[9] = {1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0};
+        double const s[3] = {1.0, 0.0, 0.0};
+        double const y[3] = {2.0, 1.0, 0.5};
+        double const want[9] = {2.0, 1.0, 0.5, 1.0, 2.0, 0.5, 0.5, 0.5, 1.25};
+        rgmin_status_t const rc = sr1(3, h, s, y);
+        if (rc != RGMIN_SUCCESS) {
+            std::fprintf(stderr, "cxx sr1 rank-one rc %d\n", static_cast<int>(rc));
+            return 81;
+        }
+        for (int i = 0; i < 9; ++i) {
+            if (h[i] != want[i]) {
+                std::fprintf(stderr, "cxx sr1 hand %d got %g want %g\n", i, h[i], want[i]);
+                return 81;
+            }
         }
     }
     double kept[4] = {0.0, 0.0, 0.0, 7.5};
@@ -1192,6 +1200,25 @@ int lbfgs_curvature_helpers() {
 }
 
 int main() {
+    static_assert(!std::is_copy_constructible<rgmin::TensorHandle>::value, "one owner");
+    static_assert(std::is_nothrow_move_constructible<rgmin::TensorHandle>::value, "move");
+    double borrowed[] = {3.0, -5.0};
+    {
+        rgmin::TensorHandle first(rgmin::borrow_cpu_f64(borrowed, 2));
+        rgmin::TensorHandle second(std::move(first));
+        if (first || !second || data(second.get()) != borrowed) return 51;
+        data(second.get())[1] = 4.0;
+    }
+    if (borrowed[0] != 3.0 || borrowed[1] != 4.0) return 52;
+    rgmin_eigenpair_t pair{};
+    try {
+        rgmin::lowest_eigenpairs(diag3_hvp, nullptr, borrowed, borrowed, borrowed, borrowed,
+                                std::numeric_limits<std::size_t>::max(), 2, nullptr, nullptr,
+                                &pair);
+        return 53;
+    } catch (std::invalid_argument const& e) {
+        if (std::string(e.what()) != "rgmin_lowest_eigenpairs: bad block") return 54;
+    }
     int probe = cg_probe_option();
     if (probe != 0) return probe;
     int kept = cg_probe_rejection_keeps_the_probe();
@@ -1283,7 +1310,10 @@ int main() {
     rgmin::Solver fire2(rgmin::Method::Fire2, stop_ctrl, 2);
     rgmin::Solver steep(rgmin::Method::GromacsSteep, stop_ctrl, 2);
     if (stopper.set_fire_abc(true) != 1 ||
+        stopper.set_fire_config(0.1, 1.0, 5, 1.1, 0.5, 0.1, 0.99) != 0 ||
+        steep.set_fire_config(0.1, 1.0, 20, 1.1, 0.5, 0.25, 0.99) != 1 ||
         fire2.set_fire_preset(RGMIN_FIRE_PRESET_GUENOLE2020) != 0 ||
+        fire2.set_fire_config(0.1, 1.0, 20, 1.1, 0.5, 0.0, 0.99) != 0 ||
         fire2.set_fire_abc(true) != 0 ||
         steep.set_gromacs_steep(0.5, 8) != 0 ||
         stopper.set_gromacs_steep(0.5, 8) != 1) {
@@ -1321,12 +1351,16 @@ int main() {
                   "GromacsLbfgs keeps the C enumerator");
     static_assert(XTS_GROMACS_LBFGS == RGMIN_GROMACS_LBFGS,
                   "xts.h aliases the GROMACS L-BFGS selector");
+    static_assert(static_cast<int>(rgmin::Method::MdMin) == RGMIN_MDMIN,
+                  "MdMin keeps the C enumerator");
+    static_assert(XTS_MDMIN == RGMIN_MDMIN, "xts.h aliases the MDMin selector");
     if (rgmin::method_from_name("eon-cg") != rgmin::Method::EonCg ||
         rgmin::method_from_name("polak-ribiere-plus") != rgmin::Method::PolakRibierePlus ||
         rgmin::method_from_name("gromacs-steep") != rgmin::Method::GromacsSteep ||
         rgmin::method_from_name("gromacs-cg") != rgmin::Method::GromacsCg ||
         rgmin::method_from_name("rcg") != rgmin::Method::Rcg ||
-        rgmin::method_from_name("gromacs-lbfgs") != rgmin::Method::GromacsLbfgs) {
+        rgmin::method_from_name("gromacs-lbfgs") != rgmin::Method::GromacsLbfgs ||
+        rgmin::method_from_name("mdmin") != rgmin::Method::MdMin) {
         std::fprintf(stderr, "method_from_name missed a public method\n");
         return 6;
     }

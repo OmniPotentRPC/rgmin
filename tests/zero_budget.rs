@@ -90,6 +90,7 @@ fn first_order() -> Vec<Method> {
         Method::Bb,
         Method::QuickMin,
         Method::Ode12r,
+        Method::MdMin,
         Method::diis(),
         Method::NewtonCg,
         Method::NewtonPcg,
@@ -278,6 +279,8 @@ mod capi {
             noise_c: 0.0,
             require_convergence: 0,
             noise_eps_f: 0.0,
+            observer: None,
+            observer_user: std::ptr::null_mut(),
         }
     }
 
@@ -314,6 +317,7 @@ mod capi {
             grad_fn: Some(eindir_grad),
             user_data: std::ptr::null_mut(),
             free_fn: None,
+            descriptor: std::ptr::null(),
         };
         let st = unsafe {
             let xt = rgmin_tensor_borrow_cpu_f64(x.as_mut_ptr(), N);
@@ -372,6 +376,7 @@ mod capi {
             RGMIN_QUICKMIN,
             RGMIN_DIIS,
             RGMIN_ODE12R,
+            RGMIN_MDMIN,
             RGMIN_NEWTON_CG,
         ];
         let cases: Vec<(Entry, rgmin_method_t)> = plain

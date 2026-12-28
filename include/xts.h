@@ -26,6 +26,7 @@
 #define XTS_STOP_ENERGY_TOLERANCE RGMIN_STOP_ENERGY_TOLERANCE
 #define XTS_STOP_EVAL_BUDGET RGMIN_STOP_EVAL_BUDGET
 #define XTS_STOP_MACHINE_PRECISION RGMIN_STOP_MACHINE_PRECISION
+#define XTS_STOP_OBSERVER RGMIN_STOP_OBSERVER
 
 #define XTS_ABI_VERSION_MAJOR RGMIN_ABI_VERSION_MAJOR
 #define XTS_ABI_VERSION_MINOR RGMIN_ABI_VERSION_MINOR
@@ -37,6 +38,8 @@ typedef rgmin_method_t xts_method_t;
 typedef rgmin_conjugacy_t xts_conjugacy_t;
 typedef rgmin_control_t xts_control_t;
 typedef rgmin_report_t xts_report_t;
+typedef rgmin_observer_action_t xts_observer_action_t;
+typedef rgmin_observer_fn xts_observer_fn;
 typedef rgmin_eval_fn xts_eval_fn;
 typedef rgmin_grad_fn xts_grad_fn;
 typedef rgmin_hess_fn xts_hess_fn;
@@ -94,6 +97,7 @@ typedef rgmin_constraints_t xts_constraints_t;
 #define XTS_GROMACS_CG RGMIN_GROMACS_CG
 #define XTS_RCG RGMIN_RCG
 #define XTS_GROMACS_LBFGS RGMIN_GROMACS_LBFGS
+#define XTS_MDMIN RGMIN_MDMIN
 
 #define XTS_CONJUGACY_FLETCHER_REEVES RGMIN_CONJUGACY_FLETCHER_REEVES
 #define XTS_CONJUGACY_POLAK_RIBIERE RGMIN_CONJUGACY_POLAK_RIBIERE
@@ -148,6 +152,7 @@ typedef rgmin_constraints_t xts_constraints_t;
 #define xts_solver_set_gromacs_cg rgmin_solver_set_gromacs_cg
 #define xts_solver_set_gromacs_lbfgs rgmin_solver_set_gromacs_lbfgs
 #define xts_solver_set_stop_norm rgmin_solver_set_stop_norm
+#define xts_solver_set_cell_block rgmin_solver_set_cell_block
 #define xts_solver_set_error_on_unmet rgmin_solver_set_error_on_unmet
 #define xts_solver_set_backward_polish rgmin_solver_set_backward_polish
 #define xts_solver_set_require_convergence rgmin_solver_set_require_convergence
@@ -161,6 +166,7 @@ typedef rgmin_constraints_t xts_constraints_t;
 #define xts_minimize_eindir_opts rgmin_minimize_eindir_opts
 #define xts_solver_set_fire_preset rgmin_solver_set_fire_preset
 #define xts_solver_set_fire_abc rgmin_solver_set_fire_abc
+#define xts_solver_set_fire_config rgmin_solver_set_fire_config
 #define xts_solver_set_fire_cap_two_step_overshoot rgmin_solver_set_fire_cap_two_step_overshoot
 #define xts_solver_set_lbfgs_capped rgmin_solver_set_lbfgs_capped
 #define xts_solver_set_lbfgs_scaled rgmin_solver_set_lbfgs_scaled
