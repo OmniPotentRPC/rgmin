@@ -908,7 +908,9 @@ int32_t rgmin_solver_set_fire_preset(rgmin_solver_t *solver, rgmin_fire_preset_t
 int32_t rgmin_solver_set_fire_abc(rgmin_solver_t *solver, int32_t on);
 /** FIRE integrator parameters. Clears the velocity and keeps the
  *  two-step overshoot cap. On GUENOLE2020 the time-step floor becomes
- *  0.02 dt; a supplied dt_max is kept. \c dt and \c dt_max are finite
+ *  0.02 dt; a supplied dt_max is kept. On a session that has stepped,
+ *  parameters that restate the preset and its cap with a shorter \c dt
+ *  keep the floor of the opening step. \c dt and \c dt_max are finite
  *  and positive with \c dt <= \c dt_max. \c f_inc is finite and greater
  *  than 1. \c f_dec and \c f_alpha are in (0, 1). \c alpha is in
  *  [0, 1), so zero is accepted. \c n_min must not exceed PTRDIFF_MAX.
