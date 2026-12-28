@@ -91,6 +91,13 @@ pub struct FireConfig {
     pub dt: f64,
     /// Time-step cap.
     pub dt_max: f64,
+    /// Time-step floor. A shrink that would pass it keeps `dt`.
+    ///
+    /// With `None`, the default, [`FirePreset::Guenole2020`] takes
+    /// `0.02 dt`, or keeps its floor when a session that has stepped
+    /// gets Table 1 with the same cap and a shorter `dt`.
+    /// [`FirePreset::Default`] keeps the floor it has.
+    pub dt_min: Option<f64>,
     /// Downhill steps before `dt` grows.
     pub n_min: usize,
     /// `dt` growth factor.
@@ -111,6 +118,7 @@ pub struct FireConfig {
 with_setters!(FireConfig {
     with_dt => dt: val f64,
     with_dt_max => dt_max: val f64,
+    with_dt_min => dt_min: opt f64,
     with_n_min => n_min: val usize,
     with_f_inc => f_inc: val f64,
     with_f_dec => f_dec: val f64,
@@ -126,6 +134,7 @@ impl FireConfig {
         Self {
             dt: 0.1,
             dt_max: 1.0,
+            dt_min: None,
             n_min: 5,
             f_inc: 1.1,
             f_dec: 0.5,
@@ -202,6 +211,9 @@ pub struct FireState {
     n_neg_max: usize,
     /// Integration steps since the last cold start of the preset integrator.
     steps: usize,
+    /// Whether this state has taken a step. A cold start and
+    /// [`Self::set_preset`] keep it.
+    stepped: bool,
     /// Delay before growing `dt`. For [`FirePreset::Guenole2020`] this is
     /// `N_delay`.
     pub n_min: usize,
@@ -254,6 +266,7 @@ impl FireState {
             n_neg: 0,
             n_neg_max: 2_000,
             steps: 0,
+            stepped: false,
             n_min: 5,
             f_inc: 1.1,
             f_dec: 0.5,
@@ -303,7 +316,9 @@ impl FireState {
     pub fn set_preset(&mut self, preset: FirePreset) {
         let abc = self.abc;
         let mix_pre_kick = self.mix_pre_kick;
+        let stepped = self.stepped;
         *self = Self::new(self.kind, self.vel.len(), self.dt_start);
+        self.stepped = stepped;
         self.abc = abc;
         self.mix_pre_kick = mix_pre_kick;
         self.preset = preset;
@@ -333,15 +348,25 @@ impl FireState {
     /// greater than 1, an `f_dec` or `f_alpha` outside (0, 1), or an
     /// `alpha` outside [0, 1) is left as it was. Zero `alpha` is applied.
     /// A finite positive `dt` on [`FirePreset::Guenole2020`] sets the
-    /// floor to `0.02` times that step. [`FirePreset::Default`] keeps
-    /// its floor. A finite positive `dt_max` replaces the cap.
+    /// floor to `0.02` times that step. On a state that has stepped, a
+    /// config that restates Table 1 and the cap of the opening step only
+    /// shortens the current step, so the floor stays.
+    /// [`FirePreset::Default`] keeps its floor. A finite positive
+    /// `dt_min` is the floor on both. A finite positive `dt_max`
+    /// replaces the cap.
     pub fn apply_config(&mut self, config: &FireConfig) {
         if config.dt.is_finite() && config.dt > 0.0 {
             self.dt = config.dt;
             self.dt_start = config.dt;
-            if self.preset == FirePreset::Guenole2020 {
+            if self.preset == FirePreset::Guenole2020 && !self.shortens_table_1(config) {
                 self.dt_min = 0.02 * self.dt_start;
             }
+        }
+        if let Some(floor) = config.dt_min
+            && floor.is_finite()
+            && floor > 0.0
+        {
+            self.dt_min = floor;
         }
         if config.dt_max.is_finite() && config.dt_max > 0.0 {
             self.dt_max = config.dt_max;
@@ -366,6 +391,27 @@ impl FireState {
         self.n_pos = 0;
         self.n_neg = 0;
         self.steps = 0;
+    }
+
+    /// Whether this state has stepped and `config` is Table 1 for its
+    /// opening step with a shorter current step.
+    ///
+    /// Table 1 has `dt_max = 10 dt0` and `dt_min = 0.02 dt0`, so a cap of
+    /// 500 floors says that both still come from one `dt0`.
+    fn shortens_table_1(&self, config: &FireConfig) -> bool {
+        self.stepped
+            && config.n_min == 20
+            && config.f_inc == 1.1
+            && config.f_dec == 0.5
+            && config.alpha == 0.25
+            && config.f_alpha == 0.99
+            && config.dt < 0.1 * config.dt_max
+            && (config.dt_max - 500.0 * self.dt_min).abs() <= 1.0e-12 * config.dt_max
+    }
+
+    /// Time-step floor.
+    pub(crate) fn dt_min(&self) -> f64 {
+        self.dt_min
     }
 
     #[cfg(feature = "capi")]
@@ -635,6 +681,7 @@ pub fn fire_displacement_into(state: &mut FireState, force: &Array1<f64>, dx: &m
             mix_toward(state, force, mix);
             abc_correct(state);
             state.steps += 1;
+            state.stepped = true;
         }
         FireKind::V1 => {
             for i in 0..state.vel.len() {
@@ -750,6 +797,7 @@ where
             mix_toward(state, steepest, mix);
             abc_correct(state);
             state.steps += 1;
+            state.stepped = true;
             &state.vel * state.dt
         }
         FireKind::V1 => {
@@ -933,6 +981,7 @@ pub fn fire2_displacement_metric(
         None => state.pre_kick_euclid(steepest),
     };
     ext.steps += 1;
+    state.stepped = true;
     crate::vecops::axpy(state.dt, steepest.view(), &mut state.vel);
     mix_toward(state, steepest, mix);
     dx.scaled_add(state.dt, &state.vel);

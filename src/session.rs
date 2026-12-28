@@ -125,6 +125,13 @@ fn validate_fire_config(config: &FireConfig) -> Result<()> {
             what: "fire config dt must not exceed dt_max",
         });
     }
+    if let Some(floor) = config.dt_min
+        && !(floor.is_finite() && floor > 0.0 && floor <= config.dt)
+    {
+        return Err(Error::InvalidControl {
+            what: "fire config dt_min must be finite, positive and at most dt",
+        });
+    }
     if !config.f_inc.is_finite() || config.f_inc <= 1.0 {
         return Err(Error::InvalidControl {
             what: "fire config f_inc must be finite and > 1",
@@ -8468,20 +8475,25 @@ impl Solver {
     /// [`Error::InvalidControl`] and leaves the session as it was.
     /// [`FireConfig::cap_two_step_overshoot`] is applied as given.
     /// On [`FirePreset::Guenole2020`] the floor is `0.02 * dt`, including
-    /// the published schedule. A `dt_max` from `config` is the cap.
+    /// the published schedule, unless `config` has a `dt_min`. That one
+    /// is finite, positive and at most `dt`. A `dt_max` from `config` is
+    /// the cap. On a session that has stepped, a `config` that restates
+    /// Table 1 and the cap in place, ten times the opening step, only
+    /// shortens the current step: the floor stays at `0.02` times the
+    /// opening step, also after [`Self::forget`].
     pub fn set_fire_config(&mut self, config: FireConfig) -> Result<()> {
         validate_fire_config(&config)?;
-        let guenole = match &mut self.inner {
+        let floor = match &mut self.inner {
             Inner::Fire(state) => {
                 state.apply_config(&config);
-                state.preset() == FirePreset::Guenole2020
+                (state.preset() == FirePreset::Guenole2020).then(|| state.dt_min())
             }
             _ => return Err(Error::NeedFire),
         };
         self.control.istep = config.dt;
         self.istep = config.dt;
-        if guenole && let Some(ext) = &mut self.fire2 {
-            ext.dt_min = 0.02 * config.dt;
+        if let (Some(floor), Some(ext)) = (floor, &mut self.fire2) {
+            ext.dt_min = floor;
         }
         Ok(())
     }
@@ -10275,6 +10287,40 @@ mod tests {
     }
 
     #[test]
+    fn fire_config_keeps_a_given_time_step_floor() {
+        let short = FireConfig::ase()
+            .with_dt(0.03125)
+            .with_dt_max(10.0)
+            .with_dt_min(0.02)
+            .with_n_min(0)
+            .with_alpha(0.25)
+            .with_f_dec(0.5);
+        let obj = Oracle::unbounded(2, |x: ArrayView1<f64>| (x.dot(&x), 2.0 * &x));
+        let mut preset = fire_solver(FireKind::V2);
+        preset.set_fire_preset(FirePreset::Guenole2020).unwrap();
+        preset.set_fire_config(short).unwrap();
+        // Half of the step would pass the floor, so the step stays.
+        preset.step(&obj, &mut array![1.0, 0.5]).unwrap();
+        assert_eq!(fire_state(&preset).dt, 0.03125);
+        preset.set_fire_config(short.with_dt_min(None)).unwrap();
+        preset.step(&obj, &mut array![1.0, 0.5]).unwrap();
+        assert_eq!(fire_state(&preset).dt, 0.015625);
+
+        let mut published = fire_solver(FireKind::V2);
+        published.set_fire_variant(FireVariant::Guenole2020);
+        published.set_fire_config(short).unwrap();
+        assert_eq!(published.fire2.as_ref().unwrap().dt_min, 0.02);
+
+        for bad in [f64::NAN, 0.0, -0.1, f64::INFINITY, 0.0625] {
+            let err = preset
+                .set_fire_config(short.with_dt_min(bad))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("dt_min"), "{bad}: {err}");
+        }
+    }
+
+    #[test]
     fn fire_config_rejects_nan_zero_one_and_inf() {
         let mut solver = fire_solver(FireKind::V1);
         for bad in [f64::NAN, 0.0, -0.1, f64::INFINITY, f64::NEG_INFINITY] {
@@ -10402,6 +10448,62 @@ mod tests {
             }
             assert_ne!(x, start, "{kind:?} did not move");
         }
+    }
+
+    #[test]
+    fn a_stepped_session_keeps_the_floor_when_table_1_is_restated() {
+        let table_1 = |dt: f64, cap: f64| {
+            FireConfig::ase()
+                .with_dt(dt)
+                .with_dt_max(cap)
+                .with_n_min(20)
+                .with_alpha(0.25)
+        };
+        let obj = Oracle::unbounded(2, |x: ArrayView1<f64>| (x.dot(&x), 2.0 * &x));
+        // A host that shortens the step after a retreat: forget, the
+        // opening step, the preset, then the short step.
+        let retreat = |solver: &mut Solver, opening: f64, config: FireConfig| {
+            solver.forget();
+            solver
+                .set_fire_config(FireConfig::ase().with_dt(opening).with_dt_max(1.0e3))
+                .unwrap();
+            solver.set_fire_preset(FirePreset::Guenole2020).unwrap();
+            solver.set_fire_config(config).unwrap();
+        };
+        for opening in [0.2, 0.1, 1.0 / 3.0] {
+            let cap = 10.0 * opening;
+            let mut solver = fire_solver(FireKind::V2);
+            // Before the first step every config sets a start step.
+            retreat(&mut solver, opening, table_1(0.05, cap));
+            assert_eq!(fire_state(&solver).dt_min(), 0.02 * 0.05);
+
+            solver.step(&obj, &mut array![1.0, 0.5]).unwrap();
+            for short in [0.05, 0.025] {
+                retreat(&mut solver, opening, table_1(short, cap));
+                assert_eq!(fire_state(&solver).dt, short);
+                assert_eq!(fire_state(&solver).dt_min(), 0.02 * opening);
+            }
+            // Another cap, another coefficient or a longer step is a new
+            // start step.
+            for config in [
+                table_1(0.05, 9.0 * opening),
+                table_1(0.05, cap).with_n_min(5),
+                table_1(0.05, cap).with_alpha(0.1),
+                table_1(1.5 * opening, cap),
+            ] {
+                retreat(&mut solver, opening, config);
+                assert_eq!(fire_state(&solver).dt_min(), 0.02 * config.dt);
+            }
+        }
+
+        let mut published = fire_solver(FireKind::V2);
+        published.set_fire_variant(FireVariant::Guenole2020);
+        let floor = |solver: &Solver| solver.fire2.as_ref().unwrap().dt_min;
+        published.step(&obj, &mut array![1.0, 0.5]).unwrap();
+        published.set_fire_config(table_1(0.05, 1.0)).unwrap();
+        assert_eq!(floor(&published), 0.02 * 0.1);
+        published.set_fire_config(table_1(0.05, 2.0)).unwrap();
+        assert_eq!(floor(&published), 0.02 * 0.05);
     }
 
     #[test]
