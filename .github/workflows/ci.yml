@@ -230,6 +230,10 @@ jobs:
   lammps:
     name: LAMMPS min_style rgmin (${{ matrix.lammps }})
     runs-on: ubuntu-latest
+    env:
+      # The cell comparison needs three ranks in both the native and
+      # Valgrind runs, even when Open MPI sees only two slots.
+      RGMIN_LAMMPS_MPIRUN: mpirun --oversubscribe
     strategy:
       fail-fast: false
       matrix:
@@ -273,14 +277,13 @@ jobs:
             -D Python3_EXECUTABLE="$(which python)"
           cmake --build build-lammps
       - run: python -m pip install -q pytest
-      - name: Plugin tests (1, 2 and 4 MPI ranks)
+      - name: Plugin tests (1, 2, 3 and 4 MPI ranks)
         run: |
           export LAMMPS_POTENTIALS="$HOME/lammps/potentials"
-          export RGMIN_LAMMPS_MPIRUN="mpirun --oversubscribe"
           ctest --test-dir build-lammps --output-on-failure
       # Memcheck exits 99 on an uninitialised read, and the tests require
-      # exit 0. The rank tests stay native.
-      - name: Single-rank plugin tests under valgrind
+      # exit 0. The rank-count sweep runs in the native step.
+      - name: Plugin tests and three-rank cell comparison under Valgrind
         if: matrix.lammps == 'stable_22Jul2025_update2'
         run: |
           set -euo pipefail
