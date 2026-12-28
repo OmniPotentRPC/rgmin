@@ -23,7 +23,8 @@ sphinxcontrib-bibtex = ">=2.6, <3"
 [feature.docs.tasks]
 docs-readme = { cmd = "pandoc --sandbox -f org -t gfm --wrap=preserve README.org -o README.md" }
 render-performance = "python docs/render_performance.py"
-docbld = { cmd = "sphinx-build -b html -n -W --keep-going docs/source docs/build", depends-on = ["render-performance"] }
+docs-inventory = "python scripts/generate_docs_inventory.py --build"
+docbld = { cmd = "sphinx-build -b html -n -W --keep-going docs/source docs/build", depends-on = ["render-performance", "docs-inventory"] }
 docs-build = { depends-on = ["docbld"] }
 
 [feature.gate]
