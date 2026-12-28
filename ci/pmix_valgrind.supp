@@ -1,0 +1,14 @@
+# Valgrind Memcheck suppressions for OpenMPI 5 / PMIx 2 in CI.
+#
+# Ubuntu's /usr/share/openmpi/openmpi-valgrind.supp suppresses OPAL/BTL writev
+# padding bytes, but does not cover libpmix's pmix_ptl_base_send_handler on
+# Ubuntu 24.04. No rgmin or LAMMPS frame sits on this stack; it runs on PMIx's
+# background libevent thread.
+{
+   pmix_ptl_base_send_handler_writev
+   Memcheck:Param
+   writev(vector[...])
+   fun:writev
+   fun:pmix_ptl_base_send_handler
+   obj:*/libevent_core*.so*
+}
