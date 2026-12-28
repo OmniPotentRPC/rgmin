@@ -14,11 +14,9 @@ The =conf= feature is not required for that program.
 
 * Build and link
 The =fortran= feature is off by default in the top-level =meson.build=.
-Build the C ABI library with Cargo.
-Then configure meson with the Fortran feature enabled.
+Meson invokes Cargo for the C ABI and installs both libraries in the same prefix.
 
 #+begin_src sh
-cargo build --locked --features capi
 meson setup build -Dfortran=enabled -Drgmin_features=capi --buildtype=debug --prefix "$PWD/dist" --libdir=lib
 meson compile -C build
 meson install -C build
@@ -26,6 +24,7 @@ meson install -C build
 
 The install layout under =--prefix= contains:
 
+- =<libdir>/librgmin.so= on Linux or =<libdir>/librgmin.dylib= on macOS provides the C ABI.
 - =<libdir>/librgmin_fortran.a= is the compiled Fortran wrapper archive.
 - Module files are =rgmin_ffi.mod=, =rgmin.mod= and =rgmin_capnp.mod=.
 - Those files are installed under =<includedir>/rgmin/fortran/=.
@@ -42,8 +41,7 @@ Compile =fortran/rgmin_highs.f90= after those two.
 Compile them directly alongside the consumer sources.
 =ci/fortran_abi.sh= does that for =flang= and =ifx=.
 It does so when those compilers are on =PATH=.
-=librgmin= is built by cargo, not by the Fortran objects.
-The command is =cargo build --locked --features capi=.
+For a direct build without Meson, run =cargo build --locked --features capi= for =librgmin=.
 =rgmin_control_from_capnp= is exported only with =capi= and =conf=.
 A program that uses =rgmin_capnp= must link that library.
 All three build-system integrations reference the library.

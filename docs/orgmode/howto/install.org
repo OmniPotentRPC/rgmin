@@ -169,24 +169,29 @@ meson setup build -Drgmin:rgmin_features=capi
 meson compile -C build
 #+end_src
 
-A build of the repository itself makes ~librgmin.so~ and ~librgmin.a~:
+A standalone build installs the shared library, the C and C++ headers and ~rgmin.pc~.
+The static archive stays in the build tree. To check both languages against a local installation, run
 
 #+begin_src bash
-meson setup build
+meson setup build --prefix "$PWD/dist" --libdir=lib -Dpkgconfig.relocatable=true
 meson compile -C build
 meson install -C build
+sh tests/cinstall/check-prefix.sh "$PWD/dist"
+export PKG_CONFIG_PATH="$PWD/dist/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+pkg-config --cflags --libs rgmin
+pkg-config --variable=highs rgmin
 #+end_src
 
-~meson install~ installs the shared library only, with no headers or pkg-config file.
-Use cargo-c for a full install.
+The last command prints ~1~ when this build includes HiGHS and ~0~ otherwise.
+A program that uses the installed library needs the shared library directory on the loader's search path.
+A parent Meson project can instead use ~rgmin_dep~ without installing files from the subproject.
 
 ** Fortran
 
 The Fortran 2008 bindings are off by default.
-Build the C ABI library with Cargo, then enable the Meson ~fortran~ option:
+Meson builds the C ABI library with Cargo when you enable ~fortran~.
 
 #+begin_src bash
-cargo build --locked --features capi
 meson setup build -Dfortran=enabled -Drgmin_features=capi
 meson compile -C build
 meson install -C build
