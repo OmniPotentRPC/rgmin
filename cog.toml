@@ -14,11 +14,13 @@ pre_bump_hooks = [
   "uv run -q https://raw.githubusercontent.com/stackhands/.github/77b2459c70fae932514bb7d581046b78b79a94bc/tools/release/prepare.py {{version}}",
   "python3 scripts/sync_header_version.py",
   "pandoc --sandbox -f org -t gfm --wrap=preserve README.org -o README.md",
+  "python3 scripts/generate_docs_inventory.py --write",
 ]
 post_bump_hooks = [
   "python3 scripts/sync_header_version.py --check",
   "python3 scripts/check_lock_versions.py",
   "python3 scripts/check_changelog.py",
+  "python3 scripts/generate_docs_inventory.py --check",
 ]
 
 [commit_types]

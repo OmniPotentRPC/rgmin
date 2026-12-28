@@ -9,6 +9,7 @@ and ``RGMIN_LAMMPS_RUNNER`` prefixes every ``lmp`` run, such as with valgrind.
 
 from __future__ import annotations
 
+import itertools
 import math
 import os
 import sys
@@ -156,11 +157,12 @@ def test_etol_stops_before_ftol_with_fewer_iterations(tmp_path, modify):
 def test_fire_large_etol_waits_past_the_delay(tmp_path):
     """A loose ``etol`` still waits out FIRE's delay.
 
-    ``min_style fire`` in rgmin uses ``n_min`` of 5, and the energy test
-    stays off until the power has been positive for longer than that.
-    The plugin used to apply ``minimize etol`` on every moved step, so
-    ``etol`` 0.1 stopped on the first step of this rattled cell. The
-    count of iterations separates that behaviour from a delay.
+    ``min_style fire`` in rgmin uses LAMMPS's default ``delaystep`` of
+    20 (``n_min`` of 20), and the energy test stays off until the power
+    has been positive for longer than that. The plugin used to apply
+    ``minimize etol`` on every moved step, so ``etol`` 0.1 stopped on
+    the first step of this rattled cell. The count of iterations
+    separates that behaviour from a delay.
     """
     res = rgmin(
         tmp_path,
@@ -173,7 +175,7 @@ def test_fire_large_etol_waits_past_the_delay(tmp_path):
     )
     assert res.returncode == 0, res.error or res.log[-2000:]
     assert res.stop == "energy tolerance", res.stop
-    assert res.iterations > 5, res.iterations
+    assert res.iterations > 20, res.iterations
 
 
 def test_etol_zero_leaves_the_run_unchanged(tmp_path):
@@ -205,6 +207,52 @@ def test_maxeval_and_maxiter(tmp_path):
     assert res.pe == res.thermo[-1][1]
 
 
+def test_fire2_keyword_mapping_changes_the_run(tmp_path):
+    base = rgmin(tmp_path / "base", "cu-sia-vac", "min_modify method fire2", thermo=1)
+    tuned = rgmin(
+        tmp_path / "tuned",
+        "cu-sia-vac",
+        "min_modify method fire2 delaystep 8 dtgrow 1.2 dtshrink 0.4 alpha0 0.2 alphashrink 0.97 tmax 6.0",
+        thermo=1,
+    )
+    assert_converged(base)
+    assert_converged(tuned)
+    assert (tuned.iterations, tuned.evaluations) != (base.iterations, base.evaluations)
+
+
+def test_fire_keyword_mapping_changes_the_run(tmp_path):
+    base = rgmin(tmp_path / "base", "cu-sia-vac", "min_modify method fire")
+    tuned = rgmin(
+        tmp_path / "tuned",
+        "cu-sia-vac",
+        "min_modify method fire delaystep 3 dtgrow 1.3 dtshrink 0.4 alpha0 0.2 alphashrink 0.95 tmax 6.0",
+    )
+    assert_converged(base)
+    assert_converged(tuned)
+    assert (tuned.iterations, tuned.evaluations) != (base.iterations, base.evaluations)
+
+
+def test_fire2_default_keywords_keep_the_base_trajectory(tmp_path):
+    base = rgmin(tmp_path / "base", "cu-sia-vac", "min_modify method fire2", thermo=1)
+    defaults = rgmin(
+        tmp_path / "defaults",
+        "cu-sia-vac",
+        (
+            "min_modify method fire2 delaystep 20 dtgrow 1.1 dtshrink 0.5 "
+            "alpha0 0.25 alphashrink 0.99 tmax 10.0"
+        ),
+        thermo=1,
+    )
+    assert_converged(base)
+    assert_converged(defaults)
+    assert (base.iterations, base.evaluations, base.pe, base.thermo) == (
+        defaults.iterations,
+        defaults.evaluations,
+        defaults.pe,
+        defaults.thermo,
+    )
+
+
 def test_thermo_norm_yes(tmp_path):
     extra = "thermo_modify norm yes\n"
     ref = reference(tmp_path, "cu-vac", extra=extra)
@@ -214,6 +262,101 @@ def test_thermo_norm_yes(tmp_path):
     assert abs(res.pe - ref.pe) <= ETOL_REL * abs(ref.pe), (res.pe, ref.pe)
     total = rgmin(tmp_path / "total", "cu-vac")
     assert abs(res.pe * 255 - total.pe) <= ETOL_REL * abs(total.pe)
+
+
+BOX_RELAX = "fix relax all box/relax iso 0.0\n"
+BOX_VMAX = 0.001
+BOX_DOF = {"iso": 1, "aniso": 3, "tri": 6}
+BOX_PRINT = (
+    "thermo_style custom step pe vol pxx pyy pzz pxy pxz pyz\nrun 0\n"
+    'print "RGMIN_BOX vol $(vol:%.17g) pxx $(pxx:%.17g) pyy $(pyy:%.17g) pzz $(pzz:%.17g)'
+    ' pxy $(pxy:%.17g) pxz $(pxz:%.17g) pyz $(pyz:%.17g)"\n'
+)
+# fextra is about 1e-3 eV per bar of residual stress in these 108-atom
+# cells, so |F| < FTOL leaves every component under 1e-2 bar.
+BOX_PRESS = 1e-2
+# Both styles stop on the same strain-free crystal; the residual stress
+# leaves the volume within B / |P| ~ 1e-8 of it.
+BOX_VOL_REL = 1e-7
+
+
+def box_relax(mode: str, target: str = "0.0") -> str:
+    return f"fix relax all box/relax {mode} {target} vmax {BOX_VMAX!r}\n"
+
+
+def box_state(res: systems.Result) -> dict[str, float]:
+    words = res.log.split("RGMIN_BOX ")[1].split("\n")[0].split()
+    return {k: float(v) for k, v in zip(words[::2], words[1::2])}
+
+
+def box_run(tmp_path: Path, system: str, style: str, extra: str, modify: str = "", **kw):
+    text = systems.deck(
+        system, style, modify, extra=extra, plugin=PLUGIN if style == "rgmin" else None, **kw
+    )
+    return systems.run(LMP, text + BOX_PRINT, tmp_path)
+
+
+def assert_same_cell(res: systems.Result, ref: systems.Result, press: dict[str, float]) -> None:
+    got, want = box_state(res), box_state(ref)
+    for key in ("pxx", "pyy", "pzz", "pxy", "pxz", "pyz"):
+        assert abs(got[key] - press.get(key, 0.0)) < BOX_PRESS, (key, got[key])
+    assert abs(got["vol"] - want["vol"]) <= BOX_VOL_REL * want["vol"], (got["vol"], want["vol"])
+    assert abs(res.pe - ref.pe) <= ETOL_REL * abs(ref.pe), (res.pe, ref.pe)
+
+
+@pytest.mark.parametrize(
+    ("system", "mode"),
+    [("cu-strained", "iso"), ("cu-strained", "aniso"), ("cu-strained-tri", "tri")],
+)
+@pytest.mark.parametrize(
+    "modify", ["", "min_modify method bb", "min_modify method lbfgs linesearch wolfe"]
+)
+def test_box_relax_matches_cg(tmp_path, system, mode, modify):
+    ref = box_run(tmp_path / "cg", system, "cg", box_relax(mode))
+    assert_converged(ref)
+    res = box_run(tmp_path / "rgmin", system, "rgmin", box_relax(mode), modify)
+    assert_converged(res)
+    assert f"rgmin: {BOX_DOF[mode]} box coordinates" in res.log
+    assert_same_cell(res, ref, {})
+
+
+def test_box_relax_on_three_ranks(tmp_path):
+    extra = box_relax("tri")
+    ref = box_run(tmp_path / "cg", "cu-strained-tri", "cg", extra)
+    text = systems.deck("cu-strained-tri", "rgmin", extra=extra, plugin=PLUGIN) + BOX_PRINT
+    res = systems.run(LMP, text, tmp_path / "rgmin", nprocs=3)
+    assert_converged(ref)
+    assert_converged(res)
+    assert_same_cell(res, ref, {})
+
+
+def test_box_relax_deviatoric_target_resets_the_reference(tmp_path):
+    # A non-hydrostatic target with nreset makes fix box/relax move its
+    # reference cell during the run (Modify::min_reset_ref).
+    extra = "fix relax all box/relax x 0.0 y 0.0 z 5000.0 couple none nreset 20 vmax 0.001\n"
+    ref = box_run(tmp_path / "cg", "cu-strained", "cg", extra)
+    res = box_run(tmp_path / "rgmin", "cu-strained", "rgmin", extra)
+    assert_converged(ref)
+    assert_converged(res)
+    assert_same_cell(res, ref, {"pzz": 5000.0})
+
+
+def test_box_relax_steps_the_cell_at_most_vmax(tmp_path):
+    extra = box_relax("iso") + "group one id 1\ndump cell one atom 1 cell.dump\n"
+    res = box_run(tmp_path, "cu-strained", "rgmin", extra)
+    assert_converged(res)
+    lines = (tmp_path / "cell.dump").read_text().splitlines()
+    lengths = [
+        float(lines[i + 1].split()[1]) - float(lines[i + 1].split()[0])
+        for i, line in enumerate(lines)
+        if line.startswith("ITEM: BOX BOUNDS")
+    ]
+    steps = [abs(b - a) for a, b in itertools.pairwise(lengths)]
+    # fix box/relax measures ds in units of the box of the run's start
+    assert max(steps) <= BOX_VMAX * lengths[0] * (1 + 1e-9), max(steps)
+    shrink = (lengths[0] - lengths[-1]) / lengths[0]
+    assert shrink > 0.02, shrink
+    assert len(steps) >= shrink / BOX_VMAX
 
 
 def test_second_minimize_starts_converged(tmp_path):
@@ -237,8 +380,23 @@ def test_second_minimize_starts_converged(tmp_path):
         ("min_modify method fire linesearch wolfe", "", "linesearch wolfe needs"),
         ("min_modify abcfire yes", "", "abcfire yes needs min_modify method fire2"),
         ("min_modify line backtrack", "", "does not take min_modify line"),
-        ("min_modify method fire2 tmax 4.0", "", "keeps the Guenole 2020 FIRE parameters"),
-        ("", "fix relax all box/relax iso 0.0\n", "fix box/relax"),
+        ("min_modify method fire", BOX_RELAX, "use min_modify method lbfgs, sd or bb"),
+        ("min_modify method fire2", BOX_RELAX, "use min_modify method lbfgs, sd or bb"),
+        ("min_modify trust 0.1", BOX_RELAX, "min_modify trust does not bound the box step"),
+        ("min_modify dmax 0.0", BOX_RELAX, "needs min_modify dmax > 0 with fix box/relax"),
+        ("min_modify delaystep -1", "", "min_modify delaystep must be non-negative"),
+        ("min_modify method fire delaystep -1", "", "min_modify delaystep must be non-negative"),
+        ("min_modify method fire2 delaystep -1", "", "min_modify delaystep must be non-negative"),
+        ("min_modify tmin 0.01", "", "min_modify tmin is unsupported"),
+        ("min_modify halfstepback no", "", "min_modify halfstepback is unsupported"),
+        ("min_modify initialdelay no", "", "min_modify initialdelay is unsupported"),
+        ("min_modify vdfmax 10", "", "min_modify vdfmax is unsupported"),
+        ("min_modify integrator verlet", "", "min_modify integrator is unsupported"),
+        ("min_modify method fire2 tmin 0.01", "", "min_modify tmin is unsupported"),
+        ("min_modify method fire2 halfstepback no", "", "min_modify halfstepback is unsupported"),
+        ("min_modify method fire2 initialdelay no", "", "min_modify initialdelay is unsupported"),
+        ("min_modify method fire2 vdfmax 10", "", "min_modify vdfmax is unsupported"),
+        ("min_modify method fire2 integrator verlet", "", "min_modify integrator is unsupported"),
     ],
 )
 def test_errors(tmp_path, modify, extra, message):

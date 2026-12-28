@@ -84,6 +84,15 @@ an entry told that size reads the fields through ~require_convergence~,
 writes the whole report, and leaves ~noise_eps_f~ at its default 0.
 ~rgmin_control_init~ fills any of the three layouts.
 
+Layout revision 8, at ~abi_minor~ 81, adds ~observer~ and
+~observer_user~ after ~noise_eps_f~. ~RGMIN_CONTROL_REVISION7_SIZE~ is
+the revision 7 struct: an entry told that size reads the fields through
+~noise_eps_f~, writes the whole report, and leaves ~observer~ null.
+~RGMIN_STOP_OBSERVER~ is the stop a host observer requests. The
+one-shot, Hessian, Hessian-vector, eindir, SCG and Riemannian L-BFGS
+entries call a non-null ~observer~. ~rgmin_solver_create~ does not.
+~rgmin_control_init~ also fills this layout.
+
 ~noise_eps_f~ is the noise of the objective value, and a value that is
 not positive leaves the test off. With ~c~ the factor ~noise_c~, a line
 search that finds no trial whose decrease clears ~c * noise_eps_f~
@@ -198,6 +207,12 @@ eOn ~max_move~ is 0.2 Å
 (https://henkelmanlab.org/eon/optimizer.html); the schema field
 ~OptimizerOptions.maxMove~ is 0.2 at ~4be157d4~
 (https://github.com/TheochemUI/eOn/blob/4be157d43265af6b1140aaac0e52e42add62693f/schema/eon_params.capnp).
+
+~rgmin_solver_set_cell_block(s, at, maxmove)~ reads ~[at, dim)~ as cell coordinates.
+The per-atom cap and ~RGMIN_STOP_NORM_MAX_ATOM~ then count each of them on its own, and the cap bounds each by ~maxmove~.
+It returns ~RGMIN_INVALID_PARAMETER~ when ~at~ is not a multiple of 3 or lies past ~dim~, and on a null session.
+A successful call clears a stale error.
+@@rst::doc:`session`@@ describes the block. It is ~abi_minor~ 80.
 
 ** One-shot
 
@@ -565,6 +580,22 @@ auto report = rgmin::minimize_fn(eval, grad, user, x, ctrl,
 ~<xts/optimize.hpp>~ keeps the same names under ~xts::optimize~ for old hosts.
 xtensor callers include ~xts/xtensor.hpp~, which adapts ~xt::xarray~ to
 the same ~rgmin_minimize~ entry. There is no solver in the header.
+
+For a borrowed CPU vector, keep the doubles alive and at a fixed address
+until the last solver call. The descriptor has a separate lifetime.
+
+#+begin_src cpp
+#include <rgmin/optimize.hpp>
+#include <vector>
+
+std::vector<double> xyz{1.0, 0.0, 0.0};
+rgmin::TensorHandle point{rgmin::borrow_cpu_f64(xyz.data(), xyz.size())};
+#+end_src
+
+Check ~point~ before passing ~point.get()~ to a C function. Moving the
+handle transfers ownership of the descriptor. Destroying it releases
+the descriptor once. The vector still owns all three doubles. Resizing
+the vector while the solver uses the pointer can invalidate that pointer.
 
 ** Manifold
 

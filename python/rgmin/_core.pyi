@@ -78,6 +78,8 @@ class Method(enum.IntEnum):
 
     GROMACS_LBFGS = 31
 
+    MDMIN = 32
+
     PolakRibiere = 0
 
     FletcherReeves = 1
@@ -134,6 +136,8 @@ class Method(enum.IntEnum):
 
     GromacsLbfgs = 31
 
+    MdMin = 32
+
 class Stop(enum.IntEnum):
     """
     Why a step or a run ended. Members are UPPER_SNAKE. CamelCase names are aliases of the same values.
@@ -159,6 +163,8 @@ class Stop(enum.IntEnum):
 
     MACHINE_PRECISION = 8
 
+    OBSERVER = 10
+
     Tolerance = 0
 
     NoiseFloor = 1
@@ -178,6 +184,8 @@ class Stop(enum.IntEnum):
     EvalBudget = 7
 
     MachinePrecision = 8
+
+    Observer = 10
 
 class Report:
     """Result of one optimizer step or of ``minimize``."""
@@ -261,9 +269,45 @@ class Solver:
         One Newton, RFO, or dogleg step. ``hessian(x)`` returns an ``(n, n)`` matrix.
         """
 
-def minimize(f_and_grad: Callable[[NDArray[numpy.float64]], tuple[float, NDArray[numpy.float64]]], x0: NDArray[numpy.float64], method: object, **kwargs) -> tuple[Report, NDArray[numpy.float64]]:
+    def forget(self) -> None:
+        """
+        Drop the method memory. The next step starts from the point it is given.
+        """
+
+    def pair_count(self) -> int:
+        """Stored L-BFGS pairs."""
+
+    def push_pair(self, s: object, y: object) -> None:
+        """
+        Store one L-BFGS pair ``(s, y)``. Each vector must be a C-contiguous float64 array of length ``dim``; any other dtype or layout raises ``TypeError``. A pair the curvature gate rejects is declined.
+        """
+
+    def set_maxmove(self, cap: float) -> None:
+        """Euclidean step cap. A negative or infinite value clears every cap."""
+
+    def set_atom_maxmove(self, cap: float) -> None:
+        """Per-atom step cap. A non-positive value clears it."""
+
+    def set_lbfgs_scaled(self, cap: float) -> None:
+        """ASE length control. A non-positive cap restores 0.2."""
+
+    def set_fixed_h0(self, h0: float) -> None:
+        """
+        Initial inverse-Hessian scale on BFGS or L-BFGS. A non-positive or non-finite value is refused.
+        """
+
+    def set_fire_config(self, dt: float, dt_max: float, n_min: int, f_inc: float, f_dec: float, alpha: float, f_alpha: float) -> None:
+        """FIRE integrator parameters. The velocity is cleared."""
+
+    def set_fire_preset(self, name: str) -> None:
+        """FIRE 2.0 parameter set. ``guenole2020`` is Table 1 of Guenole 2020."""
+
+    def set_fire_abc(self, on: bool) -> None:
+        """ABC-FIRE on a FIRE 2.0 session."""
+
+def minimize(f_and_grad: Callable[[NDArray[numpy.float64]], tuple[float, NDArray[numpy.float64]]], x0: NDArray[numpy.float64], method: object, *, callback: Callable[[object], object] | None = None, **kwargs) -> tuple[Report, NDArray[numpy.float64]]:
     """
-    Minimize ``f_and_grad`` in place and return ``(report, x)``. ``require_convergence=True`` raises ``NotConverged``, a ``RuntimeError`` that carries the terminal ``Report`` as ``.report``, when the gradient norm is still above ``gtol``. ``error_on_unmet=True`` raises ``StopUnmetError``, a ``RuntimeError`` that carries the ``Report`` as ``.report``, when the stop is ``BUDGET``, ``LINE_SEARCH``, ``LINE_SEARCH_ROUNDING``, ``MACHINE_PRECISION``, ``POLISH_UNMET``, or ``EVAL_BUDGET``. ``backward_polish`` is stored on the session and is not used by this step loop, which does not form a Hessian.
+    Minimize ``f_and_grad`` in place and return ``(report, x)``. ``callback``, when given, is called after each accepted iterate with an object carrying ``x``, ``fun``, ``nit``, ``grad_norm`` and ``step_length``. Raising ``StopIteration`` from it ends the run with ``Stop.OBSERVER``. ``require_convergence=True`` raises ``NotConverged``, a ``RuntimeError`` that carries the terminal ``Report`` as ``.report``, when the gradient norm is still above ``gtol`` and the stop is not ``OBSERVER``. ``error_on_unmet=True`` raises ``StopUnmetError``, a ``RuntimeError`` that carries the ``Report`` as ``.report``, when the stop is ``BUDGET``, ``LINE_SEARCH``, ``LINE_SEARCH_ROUNDING``, ``MACHINE_PRECISION``, ``POLISH_UNMET``, or ``EVAL_BUDGET``. ``backward_polish`` is stored on the session and is not used by this step loop, which does not form a Hessian.
     """
 
 def backward_error_floor(value: float, x: object) -> float:

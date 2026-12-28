@@ -39,9 +39,11 @@
 use crate::vecops::Dot2;
 use ndarray::{Array1, ArrayView1};
 
+use crate::StopReason;
 use crate::control::Control;
 use crate::error::{Error, Result};
 use crate::linesearch::{LineSearch, LineSearchOptions};
+use crate::observer::IterationObserver;
 use crate::qn::solve_spd;
 use crate::report::Report;
 use crate::step::{
@@ -319,6 +321,9 @@ fn max_atom_slice(step: &[f64]) -> f64 {
     let mut max_atom = 0.0;
     let mut i = 0;
     let n = step.len();
+    if let Some(cell) = crate::cell::active(n) {
+        return cell.max_motion(n, |k| step[k]);
+    }
     while i + 3 <= n {
         let r2 = crate::vecops::dot_slice(&step[i..i + 3], &step[i..i + 3]);
         if r2 > max_atom * max_atom {
@@ -1445,7 +1450,8 @@ impl Lbfgs {
                 }
                 if uphill || (distance >= max_atom && !self.keep_long) {
                     self.forget_txn(txn);
-                    let step = self.apply_cap(&(h0 * &force), max_atom);
+                    let seeded = self.seeded_force(&force, h0);
+                    let step = self.apply_cap(&seeded, max_atom);
                     self.work.assign(&step);
                     Some(true)
                 } else {
@@ -1766,15 +1772,23 @@ impl Lbfgs {
         }
     }
 
-    /// `work = cap(h0 * force)`.
-    fn prepare_force_cap(&mut self, g: ArrayView1<f64>, h0: f64, max_atom: f64) {
-        let n = g.len();
-        self.ensure_work(n);
-        if let (Some(w), Some(gv)) = (self.work.as_slice_mut(), g.as_slice()) {
-            for i in 0..n {
-                w[i] = h0 * -gv[i];
-            }
+    /// `P^{-1} force` when that solve succeeds, otherwise `h0 * force`.
+    ///
+    /// An installed geometry inverse is `H0`. The scalar curvature is
+    /// the substitute used when no inverse is installed or the solve fails.
+    fn seeded_force(&self, force: &Array1<f64>, h0: f64) -> Array1<f64> {
+        match self.exp_apply(force.view()) {
+            Some(pre) => pre,
+            None => h0 * force,
         }
+    }
+
+    /// `work = cap(H0 force)`. The installed inverse replaces `h0`.
+    fn prepare_force_cap(&mut self, g: ArrayView1<f64>, h0: f64, max_atom: f64) {
+        let force = g.mapv(|v| -v);
+        let seeded = self.seeded_force(&force, h0);
+        self.ensure_work(g.len());
+        self.work.assign(&seeded);
         self.cap_work(max_atom);
     }
 
@@ -2626,8 +2640,23 @@ impl Lbfgs {
     where
         O: DifferentiableObjective<f64> + ?Sized,
     {
+        self.minimize_objective_observed(obj, init, control, linesearch, None)
+    }
+
+    /// [`Self::minimize_objective`] with an optional per-iteration observer.
+    pub fn minimize_objective_observed<O>(
+        &mut self,
+        obj: &O,
+        init: impl Into<Array1<f64>>,
+        control: &Control,
+        linesearch: LineSearch,
+        observer: Option<&mut dyn IterationObserver>,
+    ) -> Result<Report>
+    where
+        O: DifferentiableObjective<f64> + ?Sized,
+    {
         crate::stop::counted(obj, control, |obj| {
-            self.objective_counted(obj, init, control, linesearch)
+            self.objective_counted(obj, init, control, linesearch, observer)
         })
     }
 
@@ -2637,6 +2666,7 @@ impl Lbfgs {
         init: impl Into<Array1<f64>>,
         control: &Control,
         linesearch: LineSearch,
+        mut observer: Option<&mut dyn IterationObserver>,
     ) -> Result<Report>
     where
         O: DifferentiableObjective<f64> + ?Sized,
@@ -2655,13 +2685,14 @@ impl Lbfgs {
         let start = pos.clone();
         let mut stops = crate::stop::StopRules::from_start(value);
         let track = control.etol.is_some() || control.max_evals.is_some();
+        let keep_before = track || observer.is_some();
 
         for step in 0..control.maxiter {
             let gnorm = l2(&grad);
             if let Some(status) = control.halt(gnorm, grad.len()) {
                 return control.deliver(one_shot_report(value, pos, step, gnorm, status));
             }
-            let before = track.then(|| pos.clone());
+            let before = keep_before.then(|| pos.clone());
             let outcome = self.step_objective_with_direction(
                 obj,
                 &mut pos,
@@ -2686,7 +2717,32 @@ impl Lbfgs {
                 ));
             }
             let moved = before
-                .is_none_or(|before| crate::stop::bounded_step_moved(obj.bounds(), &before, &pos));
+                .as_ref()
+                .is_none_or(|before| crate::stop::bounded_step_moved(obj.bounds(), before, &pos));
+            if moved && observer.is_some() {
+                let step_length = before.as_ref().map_or(0.0, |before| {
+                    crate::observer::separation(before.view(), pos.view())
+                });
+                if crate::observer::request_stop(
+                    &mut observer,
+                    step,
+                    pos.view(),
+                    value,
+                    l2(&grad),
+                    step_length,
+                ) {
+                    return control.deliver(
+                        one_shot_report(
+                            value,
+                            pos,
+                            step + 1,
+                            l2(&grad),
+                            crate::report::Status::ObserverStop,
+                        )
+                        .with_stop_reason(StopReason::ObserverRequested),
+                    );
+                }
+            }
             if let Some(status) =
                 crate::stop::stop_after(&mut stops, control, obj, value, moved, &grad)
             {

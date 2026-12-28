@@ -28,8 +28,8 @@ use crate::error::{Error, Result};
 use crate::fire::{
     Fire2Extras, FireConfig, FireKind, FireMix, FirePreparation, FirePreset, FireState, FireTrace,
     FireVariant, fire_abc_clipped, fire_after_v1_metric, fire_clip_components,
-    fire_displacement_into, fire_move_clipped, fire_prepare_v2, fire_rescale_velocity,
-    fire2_displacement_metric, guenole2020,
+    fire_displacement_into, fire_displacement_metric, fire_move_clipped, fire_prepare_v2,
+    fire_rescale_velocity, fire2_displacement_metric, guenole2020,
 };
 use crate::gpmin::{GpMin, GpMinConfig};
 use crate::gromacs::{
@@ -102,6 +102,65 @@ const GROMACS_CG_LINESEARCH: LineSearch = LineSearch::Wolfe {
     maxiter: crate::gromacs::GROMACS_CG_WOLFE_MAXITER,
 };
 
+fn validate_fire_config(config: &FireConfig) -> Result<()> {
+    // A negative C `int` widened to `size_t` lands above `isize::MAX`. It
+    // would read as a delay no run reaches, so refuse it instead.
+    if isize::try_from(config.n_min).is_err() {
+        return Err(Error::InvalidControl {
+            what: "fire config n_min must not exceed the largest signed size",
+        });
+    }
+    if !config.dt.is_finite() || config.dt <= 0.0 {
+        return Err(Error::InvalidControl {
+            what: "fire config dt must be finite and positive",
+        });
+    }
+    if !config.dt_max.is_finite() || config.dt_max <= 0.0 {
+        return Err(Error::InvalidControl {
+            what: "fire config dt_max must be finite and positive",
+        });
+    }
+    if config.dt > config.dt_max {
+        return Err(Error::InvalidControl {
+            what: "fire config dt must not exceed dt_max",
+        });
+    }
+    if let Some(floor) = config.dt_min
+        && !(floor.is_finite() && floor > 0.0 && floor <= config.dt)
+    {
+        return Err(Error::InvalidControl {
+            what: "fire config dt_min must be finite, positive and at most dt",
+        });
+    }
+    if !config.f_inc.is_finite() || config.f_inc <= 1.0 {
+        return Err(Error::InvalidControl {
+            what: "fire config f_inc must be finite and > 1",
+        });
+    }
+    // Ordered comparisons are false for NaN, and infinities sit outside
+    // (0, 1), so this rejects non-finite values as well as the closed
+    // endpoints. `x <= 0 || x >= 1` would accept NaN.
+    if !(0.0 < config.f_dec && config.f_dec < 1.0) {
+        return Err(Error::InvalidControl {
+            what: "fire config f_dec must be finite and in (0, 1)",
+        });
+    }
+    // [0, 1). Zero is LAMMPS min_modify alpha0 0. The mix multiplies by
+    // alpha, and a reset writes alpha_start back, so zero does not grow.
+    // `alpha < 0.0 || alpha >= 1.0` would accept NaN.
+    if !(0.0..1.0).contains(&config.alpha) {
+        return Err(Error::InvalidControl {
+            what: "fire config alpha must be finite and in [0, 1)",
+        });
+    }
+    if !(0.0 < config.f_alpha && config.f_alpha < 1.0) {
+        return Err(Error::InvalidControl {
+            what: "fire config f_alpha must be finite and in (0, 1)",
+        });
+    }
+    Ok(())
+}
+
 #[derive(Clone)]
 struct GromacsLbfgsPoint {
     alpha: f64,
@@ -163,6 +222,30 @@ fn preconditioned(
         mask.clear(&mut z);
     }
     Ok(z)
+}
+
+/// rgmin FIRE displacement.
+///
+/// With `metric_kick`, FIRE 2.0 and a geometry metric kick and mix along
+/// `steepest` (`P^{-1} F`). Otherwise the kick and the mix use the raw
+/// force, which is the default. FIRE 1.0 keeps the raw kick either way.
+/// With no metric the raw integrator is unchanged.
+fn fire_default_displacement(
+    state: &mut FireState,
+    precon: &Option<Slot>,
+    raw: &Array1<f64>,
+    steepest: &Array1<f64>,
+    metric_kick: bool,
+) -> Array1<f64> {
+    if metric_kick && precon.is_some() && matches!(state.kind, FireKind::V2) {
+        fire_displacement_metric(state, raw, steepest, |vel| {
+            fire_mix(precon, vel, raw, steepest)
+        })
+    } else {
+        let mut dx = Array1::zeros(state.vel.len());
+        fire_displacement_into(state, raw, &mut dx);
+        dx
+    }
 }
 
 /// Remove rigid motion at the anchor stored on `ws`.
@@ -898,6 +981,8 @@ pub struct Solver {
     #[cfg(feature = "highs")]
     equalities: Vec<(Vec<(usize, f64)>, f64)>,
     last_pos: Option<Array1<f64>>,
+    // A rejected dogleg trial changes the radius but leaves the centre intact.
+    dogleg_retry: Option<Box<Array2<f64>>>,
     last_value: f64,
     last_grad: Array1<f64>,
     last_egrad: Array1<f64>,
@@ -927,6 +1012,8 @@ pub struct Solver {
     geometry_step: Option<bool>,
     /// Geometry metric. `None` leaves every method unchanged.
     precon: Option<Slot>,
+    /// Optional worker-thread setting propagated to geometry preconditioners.
+    precon_threads: Option<usize>,
     /// Bumped when `P` is installed, cleared, or rebuilt.
     metric_epoch: u64,
     /// Times NLCG replaced a non-descent direction with steepest descent.
@@ -941,6 +1028,8 @@ pub struct Solver {
     tangent: TangentModel,
     /// Norm compared with [`Control::gtol`]. Starts as [`Control::stop_norm`].
     stop_norm: StopNorm,
+    /// First cell coordinate and the cell cap of [`Self::set_cell_block`].
+    cell_block: Option<(usize, f64)>,
     /// Holonomic distance constraints. `None` is the unconstrained step.
     constraints: Option<Arc<DistanceConstraints>>,
     /// Optional level-set constraint \(g(x) = c\).
@@ -951,6 +1040,9 @@ pub struct Solver {
     eon_log: Option<Vec<drive::EonFeat>>,
     /// Whether per-step FIRE tracing is active.
     fire_trace_on: bool,
+    /// FIRE 2.0 kicks along `P^{-1} F` when a geometry metric is installed.
+    /// Off by default, so the kick stays the raw force.
+    fire_metric_kick: bool,
     /// Recorded per-step trace of a FIRE session.
     fire_trace: Vec<FireTrace>,
     /// Ratio test on a capped two-loop fill. Off by default.
@@ -984,14 +1076,15 @@ pub struct Solver {
 /// Methods added after the constraint stepper's match was written.
 enum Overlay {
     None,
-    QuickMin(QuickMinState, QuickMinSession),
-    Ode12r(crate::ode12r::Ode12rState),
-    Diis(DiisState),
-    GromacsSteep(GromacsSteep),
+    QuickMin(Box<QuickMinState>, Box<QuickMinSession>),
+    Ode12r(Box<crate::ode12r::Ode12rState>),
+    MdMin(Box<crate::mdmin::MdMinState>),
+    Diis(Box<DiisState>),
+    GromacsSteep(Box<GromacsSteep>),
     GpMin(Option<Box<GpMin>>),
-    GromacsCg(GromacsCg),
-    Rcg(crate::rcg::RcgMemory),
-    GromacsLbfgs(GromacsLbfgs),
+    GromacsCg(Box<GromacsCg>),
+    Rcg(Box<crate::rcg::RcgMemory>),
+    GromacsLbfgs(Box<GromacsLbfgs>),
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -1187,6 +1280,7 @@ impl Solver {
             #[cfg(feature = "highs")]
             equalities: Vec::new(),
             last_pos: None,
+            dogleg_retry: None,
             last_value: 0.0,
             last_grad: Array1::zeros(dim),
             last_egrad: Array1::zeros(0),
@@ -1201,6 +1295,7 @@ impl Solver {
             geometry_lbfgs_stiff: None,
             geometry_step: None,
             precon: None,
+            precon_threads: None,
             metric_epoch: 0,
             nlcg_descent_fallbacks: 0,
             cg_probe: None,
@@ -1208,11 +1303,13 @@ impl Solver {
             refused: false,
             tangent: TangentModel::default(),
             stop_norm,
+            cell_block: None,
             constraints: None,
             level_set: None,
             brief: false,
             eon_log: None,
             fire_trace_on: false,
+            fire_metric_kick: false,
             fire_trace: Vec::new(),
             trust: false,
             trust_delta: 0.0,
@@ -1233,12 +1330,14 @@ impl Solver {
             inner,
         };
         solver.overlay = match &method {
-            Method::QuickMin => {
-                Overlay::QuickMin(QuickMinState::new(dim, istep), QuickMinSession::new(istep))
-            }
-            Method::Ode12r => Overlay::Ode12r(crate::ode12r::Ode12rState::new(istep)),
-            Method::Diis { memory } => Overlay::Diis(DiisState::new(*memory)),
-            Method::GromacsSteep => Overlay::GromacsSteep(GromacsSteep::new(istep)),
+            Method::QuickMin => Overlay::QuickMin(
+                Box::new(QuickMinState::new(dim, istep)),
+                Box::new(QuickMinSession::new(istep)),
+            ),
+            Method::Ode12r => Overlay::Ode12r(Box::new(crate::ode12r::Ode12rState::new(istep))),
+            Method::MdMin => Overlay::MdMin(Box::new(crate::mdmin::MdMinState::new(dim, istep))),
+            Method::Diis { memory } => Overlay::Diis(Box::new(DiisState::new(*memory))),
+            Method::GromacsSteep => Overlay::GromacsSteep(Box::new(GromacsSteep::new(istep))),
             Method::GpMin => {
                 let state = match GpMin::new(GpMinConfig::default(), dim) {
                     Ok(gp) => Some(Box::new(gp)),
@@ -1246,11 +1345,11 @@ impl Solver {
                 };
                 Overlay::GpMin(state)
             }
-            Method::GromacsCg => Overlay::GromacsCg(GromacsCg::new()),
-            Method::Rcg { beta, transport } => {
-                Overlay::Rcg(crate::rcg::RcgMemory::new(*beta, *transport, istep))
-            }
-            Method::GromacsLbfgs => Overlay::GromacsLbfgs(GromacsLbfgs::new(dim)),
+            Method::GromacsCg => Overlay::GromacsCg(Box::default()),
+            Method::Rcg { beta, transport } => Overlay::Rcg(Box::new(crate::rcg::RcgMemory::new(
+                *beta, *transport, istep,
+            ))),
+            Method::GromacsLbfgs => Overlay::GromacsLbfgs(Box::new(GromacsLbfgs::new(dim))),
             _ => Overlay::None,
         };
         if matches!(method, Method::Rcg { .. }) {
@@ -1263,21 +1362,22 @@ impl Solver {
             );
         }
         solver.apply_default_atom_cap();
+        solver.sync_mdmin_cap();
         solver
     }
 
     /// [`Method::installs_default_atom_cap`] for the arm this session runs.
     fn installs_default_atom_cap(&self) -> bool {
-        if matches!(self.overlay, Overlay::Rcg(_)) {
+        if matches!(&self.overlay, Overlay::Rcg(_)) {
             return false;
         }
         match &self.inner {
             Inner::Bfgs { .. } => Method::Bfgs.installs_default_atom_cap(),
             Inner::Dogleg { .. } => Method::Dogleg.installs_default_atom_cap(),
             Inner::Fire(state) => Method::Fire { kind: state.kind }.installs_default_atom_cap(),
-            Inner::Steepest if matches!(self.overlay, Overlay::GromacsSteep(_)) => false,
-            Inner::Steepest if matches!(self.overlay, Overlay::GromacsLbfgs(_)) => false,
-            Inner::Nlcg { .. } if matches!(self.overlay, Overlay::GromacsCg(_)) => false,
+            Inner::Steepest if matches!(&self.overlay, Overlay::GromacsSteep(_)) => false,
+            Inner::Steepest if matches!(&self.overlay, Overlay::GromacsLbfgs(_)) => false,
+            Inner::Nlcg { .. } if matches!(&self.overlay, Overlay::GromacsCg(_)) => false,
             // The remaining arms install the cap. A method added to the
             // exception list in [`Method::installs_default_atom_cap`]
             // needs an arm here.
@@ -1310,6 +1410,7 @@ impl Solver {
         if self.steps == 0 {
             self.reset_sr_radius();
         }
+        self.sync_mdmin_cap();
     }
 
     /// Family used by [`crate::select_precon`] when the caller asks for auto.
@@ -1319,10 +1420,10 @@ impl Solver {
     /// as `H0` when the geometry asks for a matrix.
     #[must_use]
     pub fn optimizer_family(&self) -> crate::OptimizerFamily {
-        if matches!(self.overlay, Overlay::Ode12r(_)) || matches!(self.inner, Inner::Fire(_)) {
+        if matches!(&self.overlay, Overlay::Ode12r(_)) || matches!(self.inner, Inner::Fire(_)) {
             crate::OptimizerFamily::Fire
         } else if matches!(self.inner, Inner::Nlcg { .. })
-            || matches!(self.overlay, Overlay::Rcg(_))
+            || matches!(&self.overlay, Overlay::Rcg(_))
         {
             crate::OptimizerFamily::Cg
         } else {
@@ -1377,6 +1478,43 @@ impl Solver {
         StationaryPoint::from_report(report, self.solver_identity())
     }
 
+    /// Set the worker-thread count used by installed geometry preconditioners.
+    ///
+    /// `1` (the default) runs preconditioner assembly and PCG serially.
+    /// `0` returns [`Error::Precon`].
+    pub fn set_threads(&mut self, threads: usize) -> Result<()> {
+        if threads == 0 {
+            return Err(Error::Precon {
+                what: "thread count is zero",
+            });
+        }
+        self.precon_threads = Some(threads);
+        if let Some(slot) = &mut self.precon {
+            slot.set_threads(Some(threads))?;
+            let matrix = slot.metric().cloned();
+            #[cfg(feature = "descriptor")]
+            let scaled = matches!(slot, Slot::Descriptor(_));
+            if let Inner::Lbfgs(solver) = &mut self.inner {
+                #[cfg(feature = "descriptor")]
+                if scaled {
+                    solver.set_h0_scaled(matrix);
+                    return Ok(());
+                }
+                solver.set_h0(matrix);
+            }
+        }
+        Ok(())
+    }
+
+    /// Configured preconditioner worker-thread count (`1` when unset).
+    #[must_use]
+    pub fn threads(&self) -> usize {
+        if let Some(t) = self.precon_threads {
+            return t;
+        }
+        1
+    }
+
     /// Install one geometry preconditioner.
     ///
     /// L-BFGS takes \(H_0 = P^{-1}\). FIRE and nonlinear CG take `P`
@@ -1391,7 +1529,11 @@ impl Solver {
                 params,
             } => {
                 self.require_precon_dim(positions.len())?;
-                Slot::Exp(crate::precon::ExpState::new(positions, neighbours, params)?)
+                let mut eff = params.clone();
+                if eff.threads.is_none() {
+                    eff.threads = self.precon_threads;
+                }
+                Slot::Exp(crate::precon::ExpState::new(positions, neighbours, &eff)?)
             }
             PreconSpec::Lindh {
                 positions,
@@ -1400,9 +1542,11 @@ impl Solver {
                 params,
             } => {
                 self.require_precon_dim(positions.len())?;
-                Slot::Lindh(crate::precon::LindhState::new(
-                    positions, z, ghosts, params,
-                )?)
+                let mut eff = params.clone();
+                if eff.threads.is_none() {
+                    eff.threads = self.precon_threads;
+                }
+                Slot::Lindh(crate::precon::LindhState::new(positions, z, ghosts, &eff)?)
             }
             PreconSpec::Ff {
                 positions,
@@ -1410,7 +1554,11 @@ impl Solver {
                 params,
             } => {
                 self.require_precon_dim(positions.len())?;
-                Slot::Ff(crate::precon::FfState::new(positions, terms, params)?)
+                let mut eff = params.clone();
+                if eff.threads.is_none() {
+                    eff.threads = self.precon_threads;
+                }
+                Slot::Ff(crate::precon::FfState::new(positions, terms, &eff)?)
             }
             #[cfg(feature = "descriptor")]
             PreconSpec::Descriptor {
@@ -1421,13 +1569,17 @@ impl Solver {
                 params,
             } => {
                 self.require_precon_dim(positions.len())?;
-                Slot::Descriptor(crate::precon::DescriptorState::new(
+                let mut state = crate::precon::DescriptorState::new(
                     descriptor,
                     positions,
                     atomic_numbers,
                     cell,
                     params,
-                )?)
+                )?;
+                if let Some(t) = self.precon_threads {
+                    state.set_threads(Some(t))?;
+                }
+                Slot::Descriptor(state)
             }
             #[cfg(feature = "descriptor")]
             PreconSpec::DescriptorBand {
@@ -1439,14 +1591,18 @@ impl Solver {
                 params,
             } => {
                 self.require_precon_dim(positions.len())?;
-                Slot::Descriptor(crate::precon::DescriptorState::for_images(
+                let mut state = crate::precon::DescriptorState::for_images(
                     descriptor,
                     positions,
                     images,
                     atomic_numbers,
                     cell,
                     params,
-                )?)
+                )?;
+                if let Some(t) = self.precon_threads {
+                    state.set_threads(Some(t))?;
+                }
+                Slot::Descriptor(state)
             }
         };
         self.install_slot(slot);
@@ -1559,19 +1715,34 @@ impl Solver {
 
     /// Install a neighbour list whose geometry arrives on the next step.
     #[cfg(feature = "capi")]
-    pub(crate) fn set_exp_deferred(&mut self, state: crate::precon::ExpState) {
+    pub(crate) fn set_exp_deferred(&mut self, mut state: crate::precon::ExpState) {
+        if state.threads().is_none()
+            && let Some(t) = self.precon_threads
+        {
+            let _ = state.set_threads(Some(t));
+        }
         self.install_slot(Slot::Exp(state));
     }
 
     /// Install a Lindh list whose geometry arrives on the next step.
     #[cfg(feature = "capi")]
-    pub(crate) fn set_lindh_deferred(&mut self, state: crate::precon::LindhState) {
+    pub(crate) fn set_lindh_deferred(&mut self, mut state: crate::precon::LindhState) {
+        if state.threads().is_none()
+            && let Some(t) = self.precon_threads
+        {
+            let _ = state.set_threads(Some(t));
+        }
         self.install_slot(Slot::Lindh(state));
     }
 
     /// Install an FF list whose geometry arrives on the next step.
     #[cfg(feature = "capi")]
-    pub(crate) fn set_ff_deferred(&mut self, state: crate::precon::FfState) {
+    pub(crate) fn set_ff_deferred(&mut self, mut state: crate::precon::FfState) {
+        if state.threads().is_none()
+            && let Some(t) = self.precon_threads
+        {
+            let _ = state.set_threads(Some(t));
+        }
         self.install_slot(Slot::Ff(state));
     }
 
@@ -1598,6 +1769,18 @@ impl Solver {
     #[must_use]
     pub fn precon_scale(&self) -> Option<f64> {
         self.precon.as_ref().and_then(Slot::scale)
+    }
+
+    /// Whether the installed Exp metric still applies at `positions`.
+    ///
+    /// False when no exponential metric is installed, or when the
+    /// preconditioner's rebuild rule wants a new assembly and a new `μ`.
+    #[must_use]
+    pub fn exp_holds(&self, positions: ArrayView1<f64>) -> bool {
+        match &self.precon {
+            Some(Slot::Exp(state)) => state.hold(positions),
+            _ => false,
+        }
     }
 
     fn refresh_exp<O>(&mut self, obj: &O, x: &Array1<f64>, grad: &Array1<f64>) -> Result<()>
@@ -1822,7 +2005,7 @@ impl Solver {
             || self.level_set.is_some()
             || self.constraints.is_some()
             || equalities
-            || !matches!(self.overlay, Overlay::None)
+            || !matches!(&self.overlay, Overlay::None)
             || self.has_coordinate_box()
         {
             return refuse(
@@ -1880,7 +2063,9 @@ impl Solver {
     /// A positive finite value is the step limit and the per-atom default
     /// stays off, unless [`Self::set_atom_maxmove`] was called. Zero and
     /// NaN keep the defaults. A negative or infinite value turns every cap
-    /// off, the per-atom default included.
+    /// off, the per-atom cap included whether it is the default or one set
+    /// by [`Self::set_atom_maxmove`]. An L-BFGS session that steps with the
+    /// eOn cap returns to [`crate::EON_MAX_MOVE`].
     pub fn set_maxmove(&mut self, maxmove: f64) {
         // A negative or infinite value is stored so that the per-atom
         // default stays off; every length read takes only a positive
@@ -1890,7 +2075,22 @@ impl Solver {
         } else {
             Some(maxmove)
         };
+        let off = self
+            .control
+            .maxmove
+            .is_some_and(|cap| cap < 0.0 || cap.is_infinite());
+        if off {
+            self.atom_maxmove_set = false;
+        }
         self.apply_default_atom_cap();
+        if off && let Inner::Lbfgs(solver) = &mut self.inner {
+            match &mut solver.step {
+                LbfgsStep::Capped { max_atom } | LbfgsStep::Scaled { max_atom } => {
+                    *max_atom = crate::EON_MAX_MOVE;
+                }
+                LbfgsStep::Wolfe => {}
+            }
+        }
     }
 
     /// Per-atom length of the eOn or scaled L-BFGS step.
@@ -1990,6 +2190,42 @@ impl Solver {
         }
         if self.steps == 0 {
             self.reset_sr_radius();
+        }
+        self.sync_mdmin_cap();
+    }
+
+    /// Copy the session per-atom cap onto an MDMin stepper. `None` leaves
+    /// that displacement unscaled.
+    fn sync_mdmin_cap(&mut self) {
+        if let Overlay::MdMin(state) = &mut self.overlay {
+            state.maxstep = self.atom_maxmove;
+        }
+    }
+
+    /// ASE 3.29 ODE12r: `rtol` and the extrapolate-3 step length. The
+    /// opening step is then taken from the force infinity norm. A
+    /// non-positive or non-finite `rtol` is refused, and so is a session
+    /// that is not ODE12r.
+    pub fn configure_ode12r_ase(&mut self, rtol: f64) -> Result<()> {
+        if !(rtol.is_finite() && rtol > 0.0) {
+            return Err(Error::Ode12r {
+                what: "rtol must be finite and positive",
+            });
+        }
+        match &mut self.overlay {
+            Overlay::Ode12r(state) => {
+                let applied = state.configure_ase(rtol);
+                if applied {
+                    Ok(())
+                } else {
+                    Err(Error::Ode12r {
+                        what: "rtol must be finite and positive",
+                    })
+                }
+            }
+            _ => Err(Error::Ode12r {
+                what: "ASE settings apply to an ODE12r session",
+            }),
         }
     }
 
@@ -2720,7 +2956,7 @@ impl Solver {
             if gromacs_max_atom {
                 max_atom_norm_stable(g)
             } else {
-                self.stop_norm.of(g)
+                self.stop_norm_of(g)
             }
         };
         if self.box_stationarity()
@@ -3193,9 +3429,9 @@ impl Solver {
     /// Every other method reads the horizontal gradient, as it did.
     fn tangent_grad(&mut self, x: &Array1<f64>, raw: &Array1<f64>) -> Result<Array1<f64>> {
         let horizontal = self.horizontal_grad(x, raw);
-        let Overlay::Rcg(_) = self.overlay else {
+        if !matches!(&self.overlay, Overlay::Rcg(_)) {
             return Ok(horizontal);
-        };
+        }
         let Some(set) = self.constraints.clone() else {
             return Ok(horizontal);
         };
@@ -3222,7 +3458,7 @@ impl Solver {
     /// A start with no such point in the box is [`Error::OffManifold`], and
     /// `x` is left as it was.
     fn enter_start(&self, bounds: &eindir_core::Bounds<f64>, x: &mut Array1<f64>) -> Result<()> {
-        let rcg = matches!(self.overlay, Overlay::Rcg(_));
+        let rcg = matches!(&self.overlay, Overlay::Rcg(_));
         let off = || Error::OffManifold {
             kind: self.manifold.as_str(),
         };
@@ -3245,9 +3481,9 @@ impl Solver {
     /// for a point that keeps every bond. The other methods enter the set
     /// in their constraint stepper. On an error `x` is left as it was.
     fn rcg_enter_bonds(&self, x: &mut Array1<f64>) -> Result<()> {
-        let Overlay::Rcg(_) = self.overlay else {
+        if !matches!(&self.overlay, Overlay::Rcg(_)) {
             return Ok(());
-        };
+        }
         let Some(set) = self.constraints.as_deref() else {
             return Ok(());
         };
@@ -3396,7 +3632,7 @@ impl Solver {
             .zip(had.iter())
             .any(|(a, b)| a.to_bits() != b.to_bits())
         {
-            self.last_pos = None;
+            self.forget_point();
             self.rebase_gromacs_lbfgs();
             self.remember(x, value, &grad);
         }
@@ -3515,8 +3751,26 @@ impl Solver {
         }
     }
 
+    fn forget_point(&mut self) {
+        self.last_pos = None;
+        self.dogleg_retry = None;
+    }
+
+    fn plain_dogleg(&self) -> bool {
+        matches!(self.inner, Inner::Dogleg { .. })
+            && self.manifold == ManifoldKind::Euclidean
+            && self.chart.is_none()
+            && self.frozen.is_none()
+            && self.constraints.is_none()
+            && self.level_set.is_none()
+            && !self.has_equalities()
+            && !self.has_coordinate_box()
+            && self.cell_layout().is_none()
+    }
+
     fn remember(&mut self, x: &Array1<f64>, value: f64, grad: &Array1<f64>) {
         self.last_pos = Some(x.clone());
+        self.dogleg_retry = None;
         self.last_value = value;
         self.last_grad = grad.clone();
         self.last_egrad = Array1::zeros(0);
@@ -3642,7 +3896,7 @@ impl Solver {
     /// for [`Control::etol`] belongs to the old oracle and is dropped.
     pub fn forget_evaluation(&mut self) {
         self.geometry_lbfgs_stiff = None;
-        self.last_pos = None;
+        self.forget_point();
         self.stops.reset();
         match &mut self.overlay {
             Overlay::QuickMin(_, session) => session.forget_last(),
@@ -3750,7 +4004,7 @@ impl Solver {
     pub fn rebase(&mut self) {
         self.istep = self.control.istep;
         self.e_hist.clear();
-        self.last_pos = None;
+        self.forget_point();
         self.stops.reset();
         self.lbfgs_burdakov = self.lbfgs_burdakov_init;
         self.lbfgs_plateau = crate::lbfgs_plateau::RepeatedAcceptedStep::new();
@@ -3768,7 +4022,7 @@ impl Solver {
         self.geometry_lbfgs_stiff = None;
         self.istep = self.control.istep;
         self.e_hist.clear();
-        self.last_pos = None;
+        self.forget_point();
         self.stops.reset();
         self.lbfgs_burdakov = self.lbfgs_burdakov_init;
         self.lbfgs_plateau = crate::lbfgs_plateau::RepeatedAcceptedStep::new();
@@ -3962,6 +4216,17 @@ impl Solver {
     where
         O: DifferentiableObjective<f64> + ?Sized,
     {
+        if let Some(cell) = self.cell_layout() {
+            let _cells = crate::cell::enter(Some(cell));
+            return self.step_charted(&crate::cell::Unscoped(obj), x);
+        }
+        self.step_charted(obj, x)
+    }
+
+    fn step_charted<O>(&mut self, obj: &O, x: &mut Array1<f64>) -> Result<Report>
+    where
+        O: DifferentiableObjective<f64> + ?Sized,
+    {
         if let Some(d) = self.chart.clone() {
             return self.in_chart(&d, obj, x, |s, obj, z| s.step_plain(obj, z));
         }
@@ -4101,7 +4366,7 @@ impl Solver {
     /// GROMACS L-BFGS direction formed at the old point is stale.
     #[cfg(feature = "highs")]
     fn forget_clipped_start(&mut self) {
-        self.last_pos = None;
+        self.forget_point();
         self.rebase_gromacs_lbfgs();
     }
 
@@ -4121,7 +4386,7 @@ impl Solver {
         self.check_ase_search()?;
         // Riemannian CG retracts through the bond set itself. The
         // constraint stepper's match does not know that overlay.
-        if self.constraints.is_some() && !matches!(self.overlay, Overlay::Rcg(_)) {
+        if self.constraints.is_some() && !matches!(&self.overlay, Overlay::Rcg(_)) {
             return self.constrained_step(x, |s, x| s.step_constrained(obj, x));
         }
         if matches!(self.inner, Inner::NewtonCg { .. } | Inner::NewtonPcg { .. }) {
@@ -4155,8 +4420,21 @@ impl Solver {
         self.step_with_equalities(obj, x, Self::step_first_order)
     }
 
-    /// One Newton / RFO iteration. Hessian is rebuilt at the current `x`.
+    /// Take one second-order step. Dogleg keeps the Hessian across a radius
+    /// reduction at an unchanged Cartesian point. Call [`Self::forget_evaluation`]
+    /// before a retry if the objective changes at fixed coordinates.
     pub fn step_hess<O>(&mut self, obj: &O, x: &mut Array1<f64>) -> Result<Report>
+    where
+        O: HessianObjective + ?Sized,
+    {
+        if let Some(cell) = self.cell_layout() {
+            let _cells = crate::cell::enter(Some(cell));
+            return self.step_hess_charted(&crate::cell::Unscoped(obj), x);
+        }
+        self.step_hess_charted(obj, x)
+    }
+
+    fn step_hess_charted<O>(&mut self, obj: &O, x: &mut Array1<f64>) -> Result<Report>
     where
         O: HessianObjective + ?Sized,
     {
@@ -4244,6 +4522,17 @@ impl Solver {
     /// [`Self::step_hess`] does the same unless a level set is active, where
     /// it multiplies the supplied dense Hessian.
     pub fn step_hvp<O>(&mut self, obj: &O, x: &mut Array1<f64>) -> Result<Report>
+    where
+        O: HessianVector + ?Sized,
+    {
+        if let Some(cell) = self.cell_layout() {
+            let _cells = crate::cell::enter(Some(cell));
+            return self.step_hvp_charted(&crate::cell::Unscoped(obj), x);
+        }
+        self.step_hvp_charted(obj, x)
+    }
+
+    fn step_hvp_charted<O>(&mut self, obj: &O, x: &mut Array1<f64>) -> Result<Report>
     where
         O: HessianVector + ?Sized,
     {
@@ -4876,7 +5165,13 @@ impl Solver {
                     solver.forget_txn(&mut txn);
                 }
                 let force = grad.mapv(|v| -v);
-                let step = self.shape_step(x, cap_displacement_atom(&(h0 * &force), cap));
+                let seeded = match &self.inner {
+                    Inner::Lbfgs(solver) => solver
+                        .exp_apply(force.view())
+                        .unwrap_or_else(|| h0 * &force),
+                    _ => h0 * &force,
+                };
+                let step = self.shape_step(x, cap_displacement_atom(&seeded, cap));
                 let step = match self.tangent_displacement(&grad, step) {
                     Ok(Some(step)) => step,
                     Ok(None) => {
@@ -5390,7 +5685,18 @@ impl Solver {
             }
             _ => return self.step_first_order(obj, x),
         };
-        let cached = self.same_last_x(x);
+        let retry = self.dogleg_retry.take();
+        let cached = if retry.is_some() {
+            self.plain_dogleg()
+                && self.last_pos.as_ref().is_some_and(|p| {
+                    p.len() == x.len()
+                        && p.iter()
+                            .zip(x.iter())
+                            .all(|(a, b)| a.to_bits() == b.to_bits())
+                })
+        } else {
+            self.same_last_x(x)
+        };
         if !cached {
             *x = obj.bounds().clip(x.view());
         }
@@ -5414,12 +5720,15 @@ impl Solver {
         {
             return self.report_or_escape(obj, x, value, grad);
         }
-        let mut hess = obj.hessian(x.view());
+        let mut hess = match retry {
+            Some(hess) if cached => *hess,
+            _ => obj.hessian(x.view()),
+        };
         if let Some(mask) = self.frozen_mask(hess.nrows()) {
             mask.hold_hessian(&mut hess);
         }
         if matches!(self.inner, Inner::Dogleg { .. }) {
-            return self.step_dogleg(obj, x, value, grad, &hess);
+            return self.step_dogleg(obj, x, value, grad, hess);
         }
         #[cfg(feature = "highs")]
         if self.highs {
@@ -5774,7 +6083,7 @@ impl Solver {
         x: &mut Array1<f64>,
         value: f64,
         grad: Array1<f64>,
-        state: &mut GromacsLbfgs,
+        state: &mut Box<GromacsLbfgs>,
     ) -> Result<Report>
     where
         O: DifferentiableObjective<f64> + ?Sized,
@@ -5782,18 +6091,20 @@ impl Solver {
         // Stationarity reads the overlay. Put the state back for that
         // read, then take it out again so the rest of the step can
         // mutate it without aliasing `self`.
-        let norm_of =
-            |solver: &mut Self, state: &mut GromacsLbfgs, at: &Array1<f64>, g: &Array1<f64>| {
-                let held = std::mem::replace(state, GromacsLbfgs::new(solver.dim));
-                solver.overlay = Overlay::GromacsLbfgs(held);
-                let norm = solver.stationarity_norm(at, g);
-                if let Overlay::GromacsLbfgs(held) =
-                    std::mem::replace(&mut solver.overlay, Overlay::None)
-                {
-                    *state = held;
-                }
-                norm
-            };
+        let norm_of = |solver: &mut Self,
+                       state: &mut Box<GromacsLbfgs>,
+                       at: &Array1<f64>,
+                       g: &Array1<f64>| {
+            let held = std::mem::replace(state, Box::new(GromacsLbfgs::new(solver.dim)));
+            solver.overlay = Overlay::GromacsLbfgs(held);
+            let norm = solver.stationarity_norm(at, g);
+            if let Overlay::GromacsLbfgs(held) =
+                std::mem::replace(&mut solver.overlay, Overlay::None)
+            {
+                *state = held;
+            }
+            norm
+        };
 
         // The horizontal gradient is already zero on a frozen coordinate,
         // and `project_vec` clears one that a rigid mode would write back.
@@ -5837,8 +6148,10 @@ impl Solver {
             self.remember(x, value, &grad);
             // `finish` also reads the overlay for nothing but the stored
             // norm, which was measured with the overlay in place.
-            self.overlay =
-                Overlay::GromacsLbfgs(std::mem::replace(state, GromacsLbfgs::new(self.dim)));
+            self.overlay = Overlay::GromacsLbfgs(std::mem::replace(
+                state,
+                Box::new(GromacsLbfgs::new(self.dim)),
+            ));
             let report = self.finish(value, x, &grad, norm, Status::MachinePrecision);
             if let Overlay::GromacsLbfgs(held) = std::mem::replace(&mut self.overlay, Overlay::None)
             {
@@ -5922,7 +6235,7 @@ impl Solver {
                     self.remember(x, value, &grad);
                     self.overlay = Overlay::GromacsLbfgs(std::mem::replace(
                         state,
-                        GromacsLbfgs::new(self.dim),
+                        Box::new(GromacsLbfgs::new(self.dim)),
                     ));
                     let report = self.finish(value, x, &grad, norm, Status::MachinePrecision);
                     if let Overlay::GromacsLbfgs(held) =
@@ -5936,8 +6249,10 @@ impl Solver {
                 self.steps += 1;
                 let norm = norm_of(self, state, x, &grad);
                 self.remember(x, value, &grad);
-                self.overlay =
-                    Overlay::GromacsLbfgs(std::mem::replace(state, GromacsLbfgs::new(self.dim)));
+                self.overlay = Overlay::GromacsLbfgs(std::mem::replace(
+                    state,
+                    Box::new(GromacsLbfgs::new(self.dim)),
+                ));
                 let report = self.finish(value, x, &grad, norm, Status::Iterating);
                 if let Overlay::GromacsLbfgs(held) =
                     std::mem::replace(&mut self.overlay, Overlay::None)
@@ -5963,7 +6278,10 @@ impl Solver {
             .control
             .classify(grad_norm, self.free_len(obj.bounds()));
         self.remember(x, accepted.value, &accepted.gradient);
-        self.overlay = Overlay::GromacsLbfgs(std::mem::replace(state, GromacsLbfgs::new(self.dim)));
+        self.overlay = Overlay::GromacsLbfgs(std::mem::replace(
+            state,
+            Box::new(GromacsLbfgs::new(self.dim)),
+        ));
         let report = self.finish(accepted.value, x, &accepted.gradient, grad_norm, status);
         if let Overlay::GromacsLbfgs(held) = std::mem::replace(&mut self.overlay, Overlay::None) {
             *state = held;
@@ -6051,8 +6369,9 @@ impl Solver {
             }
         }
 
-        let Overlay::GromacsCg(mut cg_state) = self.overlay else {
-            unreachable!("GROMACS cg overlay");
+        let mut cg_state = match &self.overlay {
+            Overlay::GromacsCg(state) => **state,
+            _ => unreachable!("GROMACS cg overlay"),
         };
         self.refresh_exp(obj, x, &grad)?;
         let z_now = preconditioned(&self.precon, self.frozen.as_deref(), &grad)?;
@@ -6154,7 +6473,7 @@ impl Solver {
         };
         let opening_rounds_away = opening_trial == *x;
         if opening_rounds_away && cg_state.is_steepest_direction() {
-            self.overlay = Overlay::GromacsCg(cg_state);
+            self.overlay = Overlay::GromacsCg(Box::new(cg_state));
             let norm = self.stationarity_norm(x, &grad);
             self.remember(x, value, &grad);
             return Ok(self.finish(value, x, &grad, norm, Status::MachinePrecision));
@@ -6268,7 +6587,7 @@ impl Solver {
             }
         }
         if !t.moved {
-            self.overlay = Overlay::GromacsCg(cg_state);
+            self.overlay = Overlay::GromacsCg(Box::new(cg_state));
             if !probe
                 .saw_finite_trial
                 .load(std::sync::atomic::Ordering::Relaxed)
@@ -6353,7 +6672,7 @@ impl Solver {
                 *prev_gd = gd_unit;
             }
         }
-        self.overlay = Overlay::GromacsCg(cg_state);
+        self.overlay = Overlay::GromacsCg(Box::new(cg_state));
         self.remember(x, new_value, &new_grad);
         let grad_norm = self.stationarity_norm(x, &new_grad);
         let mut status = self
@@ -6371,7 +6690,7 @@ impl Solver {
         x: &mut Array1<f64>,
         value: f64,
         grad: Array1<f64>,
-        hess: &ndarray::Array2<f64>,
+        hess: Array2<f64>,
     ) -> Result<Report>
     where
         O: HessianObjective + ?Sized,
@@ -6400,7 +6719,7 @@ impl Solver {
         // tangent, the trial is the retracted tangent step, and the ratio
         // compares the energy there with the tangent model.
         let curved = !self.manifold.is_flat();
-        let mut dir = self.dogleg_point(x, hess, &grad, radius);
+        let mut dir = self.dogleg_point(x, &hess, &grad, radius);
         self.kill_at(x, &mut dir);
         if let Some(mask) = self.frozen_mask(dir.len()) {
             mask.clear(&mut dir);
@@ -6442,7 +6761,7 @@ impl Solver {
         if !crate::step::finite(ft, gt.view()) {
             return Err(crate::step::non_finite());
         }
-        let pred = self.dogleg_pred(hess, &grad, &p);
+        let pred = self.dogleg_pred(&hess, &grad, &p);
         let rho = reduction_ratio(value - ft, pred);
         // No displacement cap: the boundary length is the step after the
         // box clip, as before. With a cap, the dogleg length is the one
@@ -6462,6 +6781,9 @@ impl Solver {
             self.report_or_escape(obj, x, ft, gt)
         } else {
             self.remember(x, value, &grad);
+            if self.plain_dogleg() {
+                self.dogleg_retry = Some(Box::new(hess));
+            }
             self.steps += 1;
             self.report_or_escape(obj, x, value, grad)
         }
@@ -6480,7 +6802,7 @@ impl Solver {
         self.check_manifold(x.len())?;
         self.note_bounds(obj.bounds());
         let cached = self.same_last_x(x);
-        let rcg = matches!(self.overlay, Overlay::Rcg(_));
+        let rcg = matches!(&self.overlay, Overlay::Rcg(_));
         let externally_moved = !cached && self.last_pos.is_some();
         if !cached {
             if x.iter().any(|v| !v.is_finite()) {
@@ -6550,16 +6872,16 @@ impl Solver {
         if let Some(status) = self.control.halt(gnorm, self.free_len(obj.bounds())) {
             return Ok(self.finish(value, x, &grad, gnorm, status));
         }
-        if matches!(self.overlay, Overlay::GromacsSteep(_)) {
+        if matches!(&self.overlay, Overlay::GromacsSteep(_)) {
             return self.gromacs_steep_step(obj, x, value, grad);
         }
-        if matches!(self.overlay, Overlay::GpMin(_)) {
+        if matches!(&self.overlay, Overlay::GpMin(_)) {
             return self.gpmin_step(obj, x, value, grad);
         }
-        if matches!(self.overlay, Overlay::GromacsCg(_)) {
+        if matches!(&self.overlay, Overlay::GromacsCg(_)) {
             return self.gromacs_cg_step(obj, x, value, grad);
         }
-        if matches!(self.overlay, Overlay::GromacsLbfgs(_)) {
+        if matches!(&self.overlay, Overlay::GromacsLbfgs(_)) {
             return self.gromacs_lbfgs_step(obj, x, value, grad);
         }
         self.refresh_exp(obj, x, &grad)?;
@@ -6805,7 +7127,7 @@ impl Solver {
         // gradient is not yet horizontal. A flat manifold keeps the
         // ambient difference and does not pay for a transport.
         let mut bb_from: Option<(Array1<f64>, Array1<f64>)> = None;
-        if !matches!(self.overlay, Overlay::None) {
+        if !matches!(&self.overlay, Overlay::None) {
             self.overlay_apply(
                 obj,
                 x,
@@ -7278,15 +7600,35 @@ impl Solver {
                                 value = ev.0;
                                 grad = ev.1;
                                 raw = grad.mapv(|g| -g);
-                                let mut dx = Array1::zeros(x.len());
-                                fire_displacement_into(state, &raw, &mut dx);
-                                Ok(dx)
+                                if self.fire_metric_kick
+                                    && self.precon.is_some()
+                                    && matches!(state.kind, FireKind::V2)
+                                {
+                                    match preconditioned(&self.precon, self.frozen.as_deref(), &raw)
+                                    {
+                                        Ok(image) => steepest = image,
+                                        Err(err) => {
+                                            state.restore(saved);
+                                            *x = start;
+                                            return Err(err);
+                                        }
+                                    }
+                                }
+                                Ok(fire_default_displacement(
+                                    state,
+                                    &self.precon,
+                                    &raw,
+                                    &steepest,
+                                    self.fire_metric_kick,
+                                ))
                             }
-                            FirePreparation::Ready => {
-                                let mut dx = Array1::zeros(x.len());
-                                fire_displacement_into(state, &raw, &mut dx);
-                                Ok(dx)
-                            }
+                            FirePreparation::Ready => Ok(fire_default_displacement(
+                                state,
+                                &self.precon,
+                                &raw,
+                                &steepest,
+                                self.fire_metric_kick,
+                            )),
                         },
                     };
                     let mut dx = match displacement {
@@ -7569,7 +7911,7 @@ impl Solver {
                     | Inner::Adam { .. }
                     | Inner::Fire(_)
             );
-        let already_retracted = matches!(self.overlay, Overlay::None)
+        let already_retracted = matches!(&self.overlay, Overlay::None)
             && (matches!(&self.inner, Inner::Bb { .. })
                 || on_set
                 || curved_trial
@@ -7587,7 +7929,7 @@ impl Solver {
         // Riemannian CG already retracted along its own curve. A second
         // retraction of the chord would leave that curve. The level-set
         // retraction below still runs.
-        let rcg_retracted = matches!(self.overlay, Overlay::Rcg(_));
+        let rcg_retracted = matches!(&self.overlay, Overlay::Rcg(_));
         let y = if already_retracted || rcg_retracted || self.manifold.retract_is_translation() {
             None
         } else {
@@ -7899,6 +8241,7 @@ impl Solver {
                 session.forget_last();
             }
             Overlay::Ode12r(state) => state.reset(),
+            Overlay::MdMin(state) => state.reset(),
             Overlay::Diis(state) => state.clear(),
             Overlay::GromacsSteep(state) => state.reset(self.control.istep),
             Overlay::GpMin(Some(state)) => {
@@ -7921,7 +8264,7 @@ impl Solver {
     ///
     /// Other methods return `None`.
     pub fn gromacs_step_size(&self) -> Option<f64> {
-        match self.overlay {
+        match &self.overlay {
             Overlay::GromacsSteep(state) => Some(state.step_size()),
             _ => None,
         }
@@ -7931,7 +8274,7 @@ impl Solver {
     ///
     /// Other methods return `None`.
     pub fn gromacs_steep_config(&self) -> Option<GromacsSteepConfig> {
-        match self.overlay {
+        match &self.overlay {
             Overlay::GromacsSteep(state) => Some(state.config()),
             _ => None,
         }
@@ -8025,6 +8368,66 @@ impl Solver {
         self.stop_norm
     }
 
+    /// Read `[at, dim)` as cell coordinates, such as the box degrees of
+    /// freedom a variable-cell relaxation appends to `3N` atom
+    /// coordinates.
+    ///
+    /// The per-atom cap and [`StopNorm::MaxAtom`] then group only
+    /// `[0, at)` in `(x, y, z)` triples and count each cell coordinate on
+    /// its own. Under the per-atom cap a cell coordinate moves at most
+    /// `maxmove` in one step: a longer step is scaled down as a whole, as
+    /// for an atom. A non-positive or NaN `maxmove` bounds it by the
+    /// per-atom cap and `+inf` leaves it free. Without a per-atom cap the
+    /// cell coordinates are not capped either. `at` must be a multiple
+    /// of 3 no larger than the dimension, and `at == dim` removes the
+    /// block. Sessions on other manifolds than the Euclidean one ignore it.
+    pub fn set_cell_block(&mut self, at: usize, maxmove: f64) -> Result<()> {
+        if at > self.dim {
+            return Err(Error::CellBlock {
+                what: "the cell block starts past the end of x",
+            });
+        }
+        if at == self.dim {
+            self.cell_block = None;
+            return Ok(());
+        }
+        if !at.is_multiple_of(3) {
+            return Err(Error::CellBlock {
+                what: "the atom coordinates before the cell block are not whole triples",
+            });
+        }
+        self.cell_block = Some((at, maxmove));
+        Ok(())
+    }
+
+    /// First cell coordinate and cell cap of [`Self::set_cell_block`].
+    pub fn cell_block(&self) -> Option<(usize, f64)> {
+        self.cell_block
+    }
+
+    fn cell_split(&self) -> Option<(usize, f64)> {
+        self.cell_block
+            .filter(|_| self.manifold == ManifoldKind::Euclidean)
+    }
+
+    /// The layout the per-atom measures read while this session steps.
+    fn cell_layout(&self) -> Option<crate::cell::CellBlock> {
+        let (at, maxmove) = self.cell_split()?;
+        let atom_cap = match self.atom_maxmove {
+            Some(cap) => cap,
+            None => crate::step::DEFAULT_ATOM_MAXMOVE,
+        };
+        Some(crate::cell::CellBlock {
+            at,
+            weight: crate::cell::CellBlock::weight_for(atom_cap, maxmove),
+        })
+    }
+
+    fn stop_norm_of(&self, g: ArrayView1<f64>) -> f64 {
+        self.stop_norm
+            .of_cells(g, self.cell_split().map(|(at, _)| at))
+    }
+
     /// Parameter set of a FIRE 2.0 session. The integrator restarts from
     /// [`Control::istep`]. [`FirePreset::Guenole2020`] also installs the
     /// published schedule, so a non-positive power run stops at `vdfmax`.
@@ -8104,17 +8507,43 @@ impl Solver {
     }
 
     /// Integrator parameters of a FIRE session. The velocity is cleared.
+    ///
+    /// `dt` and `dt_max` are finite and positive with `dt <= dt_max`.
+    /// `n_min` is at most `isize::MAX`. `f_inc` is finite and greater
+    /// than 1. `f_dec` and `f_alpha` are in (0, 1). `alpha` is in
+    /// [0, 1), so zero is accepted. A value outside those ranges returns
+    /// [`Error::InvalidControl`] and leaves the session as it was.
+    /// [`FireConfig::cap_two_step_overshoot`] is applied as given.
+    /// On [`FirePreset::Guenole2020`] the floor is `0.02 * dt`, including
+    /// the published schedule, unless `config` has a `dt_min`. That one
+    /// is finite, positive and at most `dt`. A `dt_max` from `config` is
+    /// the cap. On a session that has stepped, a `config` that restates
+    /// Table 1 and the cap in place, ten times the opening step, only
+    /// shortens the current step: the floor stays at `0.02` times the
+    /// opening step, also after [`Self::forget`].
     pub fn set_fire_config(&mut self, config: FireConfig) -> Result<()> {
-        match &mut self.inner {
+        validate_fire_config(&config)?;
+        let floor = match &mut self.inner {
             Inner::Fire(state) => {
                 state.apply_config(&config);
-                if config.dt.is_finite() && config.dt > 0.0 {
-                    self.control.istep = config.dt;
-                    self.istep = config.dt;
-                }
-                Ok(())
+                (state.preset() == FirePreset::Guenole2020).then(|| state.dt_min())
             }
-            _ => Err(Error::NeedFire),
+            _ => return Err(Error::NeedFire),
+        };
+        self.control.istep = config.dt;
+        self.istep = config.dt;
+        if let (Some(floor), Some(ext)) = (floor, &mut self.fire2) {
+            ext.dt_min = floor;
+        }
+        Ok(())
+    }
+
+    /// Whether a FIRE session caps `dt_max` after a two-step overshoot.
+    #[cfg(feature = "capi")]
+    pub(crate) fn fire_caps_two_step_overshoot(&self) -> bool {
+        match &self.inner {
+            Inner::Fire(state) => state.caps_two_step_overshoot(),
+            _ => false,
         }
     }
 
@@ -8126,6 +8555,23 @@ impl Solver {
                 Ok(())
             }
             _ => Err(Error::NeedFire2),
+        }
+    }
+
+    /// Kick and mix FIRE 2.0 along the metric image of the force.
+    ///
+    /// Off by default. The default kick is the raw force. From rest that
+    /// kick is the whole step, so an atom the inverse couples stays put.
+    /// Turning this on follows the image for the kick and the mix. Power
+    /// stays the raw force dotted with the velocity. FIRE 1.0 is unchanged.
+    /// A session that is not FIRE 2.0 returns [`Error::NeedFire2`].
+    pub fn set_fire_metric_kick(&mut self, on: bool) -> Result<()> {
+        let fire2 = matches!(&self.inner, Inner::Fire(state) if state.kind == FireKind::V2);
+        if fire2 {
+            self.fire_metric_kick = on;
+            Ok(())
+        } else {
+            Err(Error::NeedFire2)
         }
     }
 
@@ -8562,6 +9008,17 @@ impl Solver {
     where
         O: DifferentiableObjective<f64> + ?Sized,
     {
+        if let Some(cell) = self.cell_layout() {
+            let _cells = crate::cell::enter(Some(cell));
+            return self.run_charted(&crate::cell::Unscoped(obj), x);
+        }
+        self.run_charted(obj, x)
+    }
+
+    fn run_charted<O>(&mut self, obj: &O, x: &mut Array1<f64>) -> Result<Report>
+    where
+        O: DifferentiableObjective<f64> + ?Sized,
+    {
         if let Some(d) = self.chart.clone() {
             return self.in_chart(&d, obj, x, |s, obj, z| s.run_plain(obj, z));
         }
@@ -8895,7 +9352,7 @@ impl Solver {
                     }
                     let saved_state = state.clone();
                     let saved_session = session.clone();
-                    let dx = quickmin_session_step(state, session, x, &force);
+                    let dx = quickmin_session_step(state.as_mut(), session.as_mut(), x, &force);
                     let mut trial = &*x + &dx;
                     if crate::quickmin::eon_reference(&session.options) {
                         if let Some(cap) = self.atom_maxmove {
@@ -8959,7 +9416,11 @@ impl Solver {
                         crate::box_objective::project_tangent(obj.bounds(), x, &mut force);
                         crate::box_objective::project_tangent(obj.bounds(), x, &mut steepest);
                     }
-                    let h = state.open();
+                    let h = if state.scheme == crate::ode12r::Ode12rScheme::AseMin {
+                        state.open_from_force(crate::ode12r::inf_norm(&steepest))
+                    } else {
+                        state.open()
+                    };
                     let dx = steepest.mapv(|v| h * v);
                     let proposed = &*x + &dx;
                     let mut trial = proposed.clone();
@@ -9007,6 +9468,29 @@ impl Solver {
                         *x = trial;
                         value = trial_value;
                         grad = trial_grad;
+                    }
+                }
+                Overlay::MdMin(state) => {
+                    #[allow(unused_mut)]
+                    let mut force = grad.mapv(|g| -g);
+                    #[cfg(feature = "highs")]
+                    if boxed {
+                        crate::box_objective::project_tangent(obj.bounds(), x, &mut force);
+                        crate::box_objective::project_tangent(obj.bounds(), x, &mut state.vel);
+                    }
+                    let dx = crate::mdmin::mdmin_displacement(state.as_mut(), &force);
+                    let mut trial = &*x + &dx;
+                    if let Some(cap) = self.control.maxmove_cap() {
+                        crate::step::scale_step(x, &mut trial, cap);
+                    }
+                    trial = obj.bounds().clip(trial.view());
+                    *x = trial;
+                    let ev = obj.value_and_gradient(x.view());
+                    value = ev.0;
+                    grad = ev.1;
+                    #[cfg(feature = "highs")]
+                    if boxed {
+                        crate::box_objective::project_tangent(obj.bounds(), x, &mut state.vel);
                     }
                 }
                 Overlay::Diis(state) => {
@@ -9106,7 +9590,7 @@ impl Solver {
                         crate::rcg::rcg_step(
                             &bonded,
                             &bonded,
-                            state,
+                            state.as_mut(),
                             x,
                             value,
                             &egrad,
@@ -9120,7 +9604,7 @@ impl Solver {
                         crate::rcg::rcg_step(
                             &field,
                             &crate::rcg::Infallible,
-                            state,
+                            state.as_mut(),
                             x,
                             value,
                             &egrad,
@@ -9331,6 +9815,7 @@ impl Inner {
             // variant the constraint stepper matches.
             Method::QuickMin
             | Method::Ode12r
+            | Method::MdMin
             | Method::Diis { .. }
             | Method::Rcg { .. }
             | Method::GromacsSteep
@@ -9384,6 +9869,16 @@ impl Solver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlay_keeps_method_state_out_of_the_step_stack_frame() {
+        assert!(
+            std::mem::size_of::<Overlay>() <= 3 * std::mem::size_of::<usize>(),
+            "overlay grew to {} bytes",
+            std::mem::size_of::<Overlay>()
+        );
+    }
+
     use crate::fire::FireKind;
     use crate::oracle::Oracle;
     use crate::qn::bfgs_accepts_pair;
@@ -9638,6 +10133,30 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "capi")]
+    #[test]
+    fn deferred_precon_keeps_explicit_threads() {
+        let mut solver = Solver::new(Method::Lbfgs { memory: 5 }, Control::default(), 3);
+        solver.set_threads(4).expect("session threads");
+        let state = crate::precon::ExpState::deferred(
+            Neighbours {
+                i: Vec::new(),
+                j: Vec::new(),
+                r: Vec::new(),
+                anchor: Vec::new(),
+            },
+            ExpParams::default().with_threads(2),
+        )
+        .expect("deferred exp");
+
+        solver.set_exp_deferred(state);
+
+        match solver.precon.as_ref() {
+            Some(Slot::Exp(state)) => assert_eq!(state.threads(), Some(2)),
+            _ => panic!("deferred Exp state was not installed"),
+        }
+    }
+
     /// `f = |x|^2 / 2` whose oracle flips the sign of the gradient's
     /// first component when `flip` is set: an objective that changes
     /// between steps, like a min-mode effective gradient after `tau`
@@ -9784,6 +10303,346 @@ mod tests {
     }
 
     #[test]
+    fn fire_config_rejects_an_out_of_range_n_min() {
+        let mut solver = fire_solver(FireKind::V1);
+        let largest = isize::MAX as usize;
+        solver
+            .set_fire_config(FireConfig::default().with_n_min(largest))
+            .unwrap();
+        for n_min in [largest + 1, (-1_i64) as usize, usize::MAX] {
+            let err = solver
+                .set_fire_config(FireConfig::default().with_n_min(n_min))
+                .unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    Error::InvalidControl {
+                        what: "fire config n_min must not exceed the largest signed size",
+                    }
+                ),
+                "{n_min}: {err}"
+            );
+        }
+        assert_eq!(fire_state(&solver).n_min, largest);
+    }
+
+    #[test]
+    fn fire_config_keeps_a_given_time_step_floor() {
+        let short = FireConfig::ase()
+            .with_dt(0.03125)
+            .with_dt_max(10.0)
+            .with_dt_min(0.02)
+            .with_n_min(0)
+            .with_alpha(0.25)
+            .with_f_dec(0.5);
+        let obj = Oracle::unbounded(2, |x: ArrayView1<f64>| (x.dot(&x), 2.0 * &x));
+        let mut preset = fire_solver(FireKind::V2);
+        preset.set_fire_preset(FirePreset::Guenole2020).unwrap();
+        preset.set_fire_config(short).unwrap();
+        // Half of the step would pass the floor, so the step stays.
+        preset.step(&obj, &mut array![1.0, 0.5]).unwrap();
+        assert_eq!(fire_state(&preset).dt, 0.03125);
+        preset.set_fire_config(short.with_dt_min(None)).unwrap();
+        preset.step(&obj, &mut array![1.0, 0.5]).unwrap();
+        assert_eq!(fire_state(&preset).dt, 0.015625);
+
+        let mut published = fire_solver(FireKind::V2);
+        published.set_fire_variant(FireVariant::Guenole2020);
+        published.set_fire_config(short).unwrap();
+        assert_eq!(published.fire2.as_ref().unwrap().dt_min, 0.02);
+
+        for bad in [f64::NAN, 0.0, -0.1, f64::INFINITY, 0.0625] {
+            let err = preset
+                .set_fire_config(short.with_dt_min(bad))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("dt_min"), "{bad}: {err}");
+        }
+    }
+
+    #[test]
+    fn fire_config_rejects_nan_zero_one_and_inf() {
+        let mut solver = fire_solver(FireKind::V1);
+        for bad in [f64::NAN, 0.0, -0.1, f64::INFINITY, f64::NEG_INFINITY] {
+            let err = solver
+                .set_fire_config(FireConfig::default().with_dt(bad))
+                .unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    Error::InvalidControl {
+                        what: "fire config dt must be finite and positive",
+                    }
+                ),
+                "{bad}: {err}"
+            );
+            let err = solver
+                .set_fire_config(FireConfig::default().with_dt_max(bad))
+                .unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    Error::InvalidControl {
+                        what: "fire config dt_max must be finite and positive",
+                    }
+                ),
+                "{bad}: {err}"
+            );
+        }
+        let bad = [f64::NAN, 0.0, 1.0, f64::INFINITY, f64::NEG_INFINITY];
+        for value in bad {
+            let err = solver
+                .set_fire_config(FireConfig::default().with_f_dec(value))
+                .unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    Error::InvalidControl {
+                        what: "fire config f_dec must be finite and in (0, 1)",
+                    }
+                ),
+                "{value}: {err}"
+            );
+            let err = solver
+                .set_fire_config(FireConfig::default().with_f_alpha(value))
+                .unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    Error::InvalidControl {
+                        what: "fire config f_alpha must be finite and in (0, 1)",
+                    }
+                ),
+                "{value}: {err}"
+            );
+        }
+        for value in [f64::NAN, -0.1, 1.0, f64::INFINITY, f64::NEG_INFINITY] {
+            let err = solver
+                .set_fire_config(FireConfig::default().with_alpha(value))
+                .unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    Error::InvalidControl {
+                        what: "fire config alpha must be finite and in [0, 1)",
+                    }
+                ),
+                "{value}: {err}"
+            );
+        }
+        solver
+            .set_fire_config(FireConfig::default().with_alpha(0.0))
+            .unwrap();
+        assert_eq!(fire_state(&solver).alpha, 0.0);
+        assert_eq!(fire_state(&solver).alpha_start, 0.0);
+        let err = solver
+            .set_fire_config(FireConfig::default().with_dt(2.0).with_dt_max(1.0))
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                Error::InvalidControl {
+                    what: "fire config dt must not exceed dt_max",
+                }
+            ),
+            "{err}"
+        );
+        solver.set_fire_config(FireConfig::default()).unwrap();
+        assert_eq!(fire_state(&solver).f_dec, 0.5);
+        assert_eq!(fire_state(&solver).alpha, 0.1);
+        assert_eq!(fire_state(&solver).f_alpha, 0.99);
+    }
+
+    /// LAMMPS `min_modify` fire defaults, with `alpha0` 0. The session
+    /// starts, steps, and the mixing weight stays at that zero.
+    #[test]
+    fn lammps_alpha0_zero_session_starts_and_steps() {
+        let obj = Oracle::unbounded(2, |x: ArrayView1<f64>| (0.5 * x.dot(&x), x.to_owned()));
+        let config = FireConfig::ase()
+            .with_dt(0.1)
+            .with_dt_max(1.0)
+            .with_n_min(20)
+            .with_f_inc(1.1)
+            .with_f_dec(0.5)
+            .with_alpha(0.0)
+            .with_f_alpha(0.99);
+        for kind in [FireKind::V1, FireKind::V2] {
+            let mut solver = Solver::new(
+                Method::Fire { kind },
+                Control::default().with_istep(0.1).with_gtol(1e-12),
+                2,
+            );
+            if kind == FireKind::V2 {
+                solver.set_fire_preset(FirePreset::Guenole2020).unwrap();
+            }
+            solver.set_fire_config(config).unwrap();
+            assert_eq!(fire_state(&solver).alpha, 0.0);
+            assert_eq!(fire_state(&solver).alpha_start, 0.0);
+            let mut x = array![1.0, -0.5];
+            let start = x.clone();
+            for _ in 0..4 {
+                solver.step(&obj, &mut x).unwrap();
+                assert!(x.iter().all(|v| v.is_finite()), "{kind:?} {x:?}");
+                assert_eq!(fire_state(&solver).alpha, 0.0, "{kind:?}");
+                assert_eq!(fire_state(&solver).alpha_start, 0.0, "{kind:?}");
+            }
+            assert_ne!(x, start, "{kind:?} did not move");
+        }
+    }
+
+    #[test]
+    fn a_stepped_session_keeps_the_floor_when_table_1_is_restated() {
+        let table_1 = |dt: f64, cap: f64| {
+            FireConfig::ase()
+                .with_dt(dt)
+                .with_dt_max(cap)
+                .with_n_min(20)
+                .with_alpha(0.25)
+        };
+        let obj = Oracle::unbounded(2, |x: ArrayView1<f64>| (x.dot(&x), 2.0 * &x));
+        // A host that shortens the step after a retreat: forget, the
+        // opening step, the preset, then the short step.
+        let retreat = |solver: &mut Solver, opening: f64, config: FireConfig| {
+            solver.forget();
+            solver
+                .set_fire_config(FireConfig::ase().with_dt(opening).with_dt_max(1.0e3))
+                .unwrap();
+            solver.set_fire_preset(FirePreset::Guenole2020).unwrap();
+            solver.set_fire_config(config).unwrap();
+        };
+        for opening in [0.2, 0.1, 1.0 / 3.0] {
+            let cap = 10.0 * opening;
+            let mut solver = fire_solver(FireKind::V2);
+            // Before the first step every config sets a start step.
+            retreat(&mut solver, opening, table_1(0.05, cap));
+            assert_eq!(fire_state(&solver).dt_min(), 0.02 * 0.05);
+
+            solver.step(&obj, &mut array![1.0, 0.5]).unwrap();
+            for short in [0.05, 0.025] {
+                retreat(&mut solver, opening, table_1(short, cap));
+                assert_eq!(fire_state(&solver).dt, short);
+                assert_eq!(fire_state(&solver).dt_min(), 0.02 * opening);
+            }
+            // Another cap, another coefficient or a longer step is a new
+            // start step.
+            for config in [
+                table_1(0.05, 9.0 * opening),
+                table_1(0.05, cap).with_n_min(5),
+                table_1(0.05, cap).with_alpha(0.1),
+                table_1(1.5 * opening, cap),
+            ] {
+                retreat(&mut solver, opening, config);
+                assert_eq!(fire_state(&solver).dt_min(), 0.02 * config.dt);
+            }
+        }
+
+        let mut published = fire_solver(FireKind::V2);
+        published.set_fire_variant(FireVariant::Guenole2020);
+        let floor = |solver: &Solver| solver.fire2.as_ref().unwrap().dt_min;
+        published.step(&obj, &mut array![1.0, 0.5]).unwrap();
+        published.set_fire_config(table_1(0.05, 1.0)).unwrap();
+        assert_eq!(floor(&published), 0.02 * 0.1);
+        published.set_fire_config(table_1(0.05, 2.0)).unwrap();
+        assert_eq!(floor(&published), 0.02 * 0.05);
+    }
+
+    #[test]
+    fn a_refused_first_step_leaves_the_floor_to_the_next_config() {
+        let restated = FireConfig::ase()
+            .with_dt(0.05)
+            .with_dt_max(1.0)
+            .with_n_min(20)
+            .with_alpha(0.25);
+        // Only the start has a value, so the first trial is refused.
+        let hole = Oracle::unbounded(2, |x: ArrayView1<f64>| {
+            if x[0] == 1.0 {
+                (x.dot(&x), 2.0 * &x)
+            } else {
+                (f64::NAN, 2.0 * &x)
+            }
+        });
+        let obj = Oracle::unbounded(2, |x: ArrayView1<f64>| (x.dot(&x), 2.0 * &x));
+        let install: [fn(&mut Solver); 2] = [
+            |s| s.set_fire_preset(FirePreset::Guenole2020).unwrap(),
+            |s| s.set_fire_variant(FireVariant::Guenole2020),
+        ];
+        for install in install {
+            let mut solver = fire_solver(FireKind::V2);
+            install(&mut solver);
+            solver.step(&hole, &mut array![1.0, 0.5]).unwrap_err();
+            solver.set_fire_config(restated).unwrap();
+            assert_eq!(fire_state(&solver).dt_min(), 0.02 * 0.05);
+
+            let mut solver = fire_solver(FireKind::V2);
+            install(&mut solver);
+            solver.step(&obj, &mut array![1.0, 0.5]).unwrap();
+            solver.step(&hole, &mut array![1.0, 0.5]).unwrap_err();
+            solver.set_fire_config(restated).unwrap();
+            assert_eq!(fire_state(&solver).dt_min(), 0.02 * 0.1);
+        }
+    }
+
+    #[test]
+    fn guenole_config_after_the_preset_uses_the_new_time_step_floor() {
+        let dt = 0.03125;
+        let config = FireConfig::ase()
+            .with_dt(dt)
+            .with_dt_max(1.0)
+            .with_n_min(0)
+            .with_alpha(0.25)
+            .with_f_dec(0.5);
+        let obj = Oracle::unbounded(1, |x: ArrayView1<f64>| (x[0] * x[0], array![2.0 * x[0]]));
+
+        let mut preset = Solver::new(
+            Method::Fire { kind: FireKind::V2 },
+            Control::default().with_istep(1.0).with_gtol(0.0),
+            1,
+        );
+        preset.set_fire_preset(FirePreset::Guenole2020).unwrap();
+        preset.set_fire_config(config).unwrap();
+        assert_eq!(fire_state(&preset).dt_max, 1.0);
+        assert!(preset.fire2.is_none());
+        let mut x = array![1.0];
+        preset.step(&obj, &mut x).unwrap();
+        assert_eq!(fire_state(&preset).dt, dt * 0.5);
+        preset.forget();
+        fire_state_mut(&mut preset).dt = 1.5 * (0.02 * dt);
+        let held_preset = fire_state(&preset).dt;
+        preset.step(&obj, &mut x).unwrap();
+        assert_eq!(fire_state(&preset).dt, held_preset);
+
+        let mut published = Solver::new(
+            Method::Fire { kind: FireKind::V2 },
+            Control::default().with_istep(1.0).with_gtol(0.0),
+            1,
+        );
+        published.set_fire_variant(FireVariant::Guenole2020);
+        assert_eq!(published.fire2.as_ref().unwrap().dt_min, 0.02);
+        published.set_fire_config(config).unwrap();
+        assert_eq!(published.fire2.as_ref().unwrap().dt_min, 0.02 * dt);
+        assert_eq!(fire_state(&published).dt_max, 1.0);
+        {
+            let ext = published.fire2.as_mut().unwrap();
+            ext.steps = ext.n_delay;
+        }
+        fire_state_mut(&mut published).vel = array![1.0];
+        let mut y = array![1.0];
+        published.step(&obj, &mut y).unwrap();
+        assert_eq!(fire_state(&published).dt, dt * 0.5);
+        published.forget();
+        assert_eq!(published.fire2.as_ref().unwrap().dt_min, 0.02 * dt);
+        {
+            let ext = published.fire2.as_mut().unwrap();
+            ext.steps = ext.n_delay;
+        }
+        fire_state_mut(&mut published).dt = 1.5 * (0.02 * dt);
+        let held_published = fire_state(&published).dt;
+        fire_state_mut(&mut published).vel = array![1.0];
+        published.step(&obj, &mut y).unwrap();
+        assert_eq!(fire_state(&published).dt, held_published);
+    }
+
+    #[test]
     fn fire_v2_stall_restores_dt_max() {
         let obj = steep();
         let mut solver = fire_solver(FireKind::V2);
@@ -9899,8 +10758,8 @@ mod tests {
     }
 
     fn gromacs_cg_state(solver: &Solver) -> GromacsCg {
-        match solver.overlay {
-            Overlay::GromacsCg(state) => state,
+        match &solver.overlay {
+            Overlay::GromacsCg(state) => **state,
             _ => unreachable!("GROMACS cg session"),
         }
     }

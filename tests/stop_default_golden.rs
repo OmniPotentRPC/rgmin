@@ -7,7 +7,6 @@ mod common;
 
 use std::sync::OnceLock;
 
-use eindir_core::objectives::Rosenbrock;
 use eindir_core::{Bounds, DifferentiableObjective, Gradient, Objective};
 use ndarray::{Array1, ArrayView1, array};
 use rgmin::{
@@ -67,6 +66,45 @@ impl DifferentiableObjective<f64> for MorseTrimer {
         (energy, grad)
     }
 }
+
+/// Rosenbrock's valley in plain arithmetic. The last digits of the one in
+/// eindir-core depend on its version.
+struct Valley;
+
+impl Objective<f64> for Valley {
+    fn dim(&self) -> usize {
+        2
+    }
+
+    fn bounds(&self) -> &Bounds<f64> {
+        static BOX: OnceLock<Bounds<f64>> = OnceLock::new();
+        BOX.get_or_init(|| {
+            let half = 2.048;
+            Bounds::new(
+                Array1::from_elem(2, -half),
+                Array1::from_elem(2, half),
+                1e-9,
+            )
+        })
+    }
+
+    fn eval(&self, x: ArrayView1<f64>) -> f64 {
+        100.0 * (x[1] - x[0].powi(2)).powi(2) + (1.0 - x[0]).powi(2)
+    }
+}
+
+impl Gradient<f64> for Valley {
+    fn dim(&self) -> usize {
+        2
+    }
+
+    fn grad(&self, x: ArrayView1<f64>) -> Array1<f64> {
+        let t = x[1] - x[0].powi(2);
+        array![-400.0 * x[0] * t + 2.0 * (x[0] - 1.0), 200.0 * t]
+    }
+}
+
+impl DifferentiableObjective<f64> for Valley {}
 
 fn morse_start() -> Array1<f64> {
     let r = MORSE_R0 * 1.12;
@@ -135,7 +173,7 @@ fn observed() -> Vec<String> {
         .unwrap();
         rows.push(fingerprint(&format!("morse/{name}"), &report));
         let report = minimize_method(
-            &Rosenbrock::<2>::new(),
+            &Valley,
             array![-1.2, 1.0],
             &control().with_maxiter(120),
             method,
@@ -145,7 +183,7 @@ fn observed() -> Vec<String> {
         rows.push(fingerprint(&format!("rosenbrock/{name}"), &report));
     }
     let report = minimize_pso(
-        &Rosenbrock::<2>::new(),
+        &Valley,
         array![-1.2, 1.0],
         &control().with_maxiter(60),
         10,

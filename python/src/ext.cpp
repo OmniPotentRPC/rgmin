@@ -137,6 +137,8 @@ std::string method_name_from_code(int code) {
         return "rcg";
     case RGMIN_GROMACS_LBFGS:
         return "gromacs_lbfgs";
+    case RGMIN_MDMIN:
+        return "mdmin";
     default:
         throw nb::value_error("unknown method");
     }
@@ -162,7 +164,7 @@ struct Options {
     std::vector<std::pair<std::string, bool>> flags;
 };
 
-Options parse_options(nb::kwargs const& kwargs) {
+Options parse_options(nb::dict const& kwargs) {
     Options out;
     for (auto item : kwargs) {
         std::string key = nb::cast<std::string>(item.first);
@@ -626,6 +628,7 @@ NB_MODULE(_core, m) {
         .value("GROMACS_CG", RGMIN_GROMACS_CG)
         .value("RCG", RGMIN_RCG)
         .value("GROMACS_LBFGS", RGMIN_GROMACS_LBFGS)
+        .value("MDMIN", RGMIN_MDMIN)
         .value("PolakRibiere", RGMIN_POLAK_RIBIERE)
         .value("FletcherReeves", RGMIN_FLETCHER_REEVES)
         .value("Bfgs", RGMIN_BFGS)
@@ -653,7 +656,8 @@ NB_MODULE(_core, m) {
         .value("GromacsSteep", RGMIN_GROMACS_STEEP)
         .value("GromacsCg", RGMIN_GROMACS_CG)
         .value("Rcg", RGMIN_RCG)
-        .value("GromacsLbfgs", RGMIN_GROMACS_LBFGS);
+        .value("GromacsLbfgs", RGMIN_GROMACS_LBFGS)
+        .value("MdMin", RGMIN_MDMIN);
 
     nb::enum_<rgmin_stop_t>(m, "Stop", nb::is_arithmetic(),
                             "Why a step or a run ended. Members are UPPER_SNAKE. "
@@ -668,6 +672,7 @@ NB_MODULE(_core, m) {
         .value("ENERGY_TOLERANCE", RGMIN_STOP_ENERGY_TOLERANCE)
         .value("EVAL_BUDGET", RGMIN_STOP_EVAL_BUDGET)
         .value("MACHINE_PRECISION", RGMIN_STOP_MACHINE_PRECISION)
+        .value("OBSERVER", RGMIN_STOP_OBSERVER)
         .value("Tolerance", RGMIN_STOP_TOLERANCE)
         .value("NoiseFloor", RGMIN_STOP_NOISE_FLOOR)
         .value("StepTolerance", RGMIN_STOP_STEP_TOLERANCE)
@@ -677,7 +682,8 @@ NB_MODULE(_core, m) {
         .value("PolishUnmet", RGMIN_STOP_POLISH_UNMET)
         .value("EnergyTolerance", RGMIN_STOP_ENERGY_TOLERANCE)
         .value("EvalBudget", RGMIN_STOP_EVAL_BUDGET)
-        .value("MachinePrecision", RGMIN_STOP_MACHINE_PRECISION);
+        .value("MachinePrecision", RGMIN_STOP_MACHINE_PRECISION)
+        .value("Observer", RGMIN_STOP_OBSERVER);
 
     nb::class_<rgmin::Report>(m, "Report", "Result of one optimizer step or of ``minimize``.")
         .def_prop_ro("value", [](rgmin::Report const& report) { return report.value; },
@@ -736,7 +742,8 @@ NB_MODULE(_core, m) {
         .def(
             "__init__",
             [](rgmin::SolverConfig* self, nb::object method, nb::kwargs kwargs) {
-                new (self) rgmin::SolverConfig(config_from(method_name(method), parse_options(kwargs)));
+                new (self) rgmin::SolverConfig(
+                    config_from(method_name(method), parse_options(nb::dict(kwargs))));
             },
             nb::sig("def __init__(self, method: str | Method = 'lbfgs', **kwargs) -> None"))
         .def_prop_ro("method",
@@ -762,8 +769,13 @@ NB_MODULE(_core, m) {
             },
             nb::arg("n"), nb::arg("config"))
         .def_prop_ro("dim", &rgmin::Solver::dim)
-        .def_prop_ro("evals", &rgmin::Solver::evals,
-                     "Objective evaluations the steps of this solver have made.")
+        .def_prop_ro(
+            "evals",
+            [](rgmin::Solver& solver) {
+                rgbind::Claim claim(solver.busy(), "Solver");
+                return solver.evals();
+            },
+            "Objective evaluations the steps of this solver have made.")
         .def_prop_ro("method",
                      [](rgmin::Solver const& solver) {
                          return static_cast<rgmin_method_t>(solver.method());
@@ -778,11 +790,145 @@ NB_MODULE(_core, m) {
                      "tuple[float, ndarray[dtype=float64]]], hessian: collections.abc.Callable[["
                      "ndarray[dtype=float64]], ndarray[dtype=float64]], "
                      "x: ndarray[dtype=float64]) -> Report"),
-             "One Newton, RFO, or dogleg step. ``hessian(x)`` returns an ``(n, n)`` matrix.");
+             "One Newton, RFO, or dogleg step. ``hessian(x)`` returns an ``(n, n)`` matrix.")
+        .def(
+            "forget",
+            [](rgmin::Solver& solver) {
+                rgbind::Claim claim(solver.busy(), "Solver");
+                solver.forget();
+            },
+            "Drop the method memory. The next step starts from the point it is given.")
+        .def(
+            "pair_count",
+            [](rgmin::Solver& solver) {
+                rgbind::Claim claim(solver.busy(), "Solver");
+                return solver.pair_count();
+            },
+            "Stored L-BFGS pairs.")
+        .def(
+            "push_pair",
+            [](rgmin::Solver& solver, nb::handle s_obj, nb::handle y_obj) {
+                rgbind::Claim claim(solver.busy(), "Solver");
+                auto take = [](nb::handle obj, char const* name) {
+                    // convert=false: a float32 array or a strided view is refused
+                    // rather than silently copied into a float64 vector.
+                    nb::ndarray<double, nb::ndim<1>, nb::c_contig> array;
+                    if (!nb::try_cast(obj, array, false)) {
+                        throw nb::type_error((std::string(name) +
+                                              " must be a C-contiguous one-dimensional float64 array")
+                                                 .c_str());
+                    }
+                    return std::vector<double>(array.data(), array.data() + array.size());
+                };
+                std::vector<double> s = take(s_obj, "s");
+                std::vector<double> y = take(y_obj, "y");
+                if (s.size() != y.size() || s.size() != solver.dim()) {
+                    throw nb::value_error("push_pair vectors must have length dim");
+                }
+                if (solver.push_pair(s.data(), y.data(), s.size()) != 0) {
+                    char const* msg = rgmin_last_error();
+                    throw nb::value_error(msg != nullptr && *msg != '\0' ? msg : "push_pair failed");
+                }
+            },
+            nb::arg("s"), nb::arg("y"),
+            "Store one L-BFGS pair ``(s, y)``. Each vector must be a C-contiguous float64 "
+            "array of length ``dim``; any other dtype or layout raises ``TypeError``. "
+            "A pair the curvature gate rejects is declined.")
+        .def(
+            "set_maxmove",
+            [](rgmin::Solver& solver, double cap) {
+                rgbind::Claim claim(solver.busy(), "Solver");
+                solver.set_maxmove(cap);
+            },
+            nb::arg("cap"), "Euclidean step cap. A negative or infinite value clears every cap.")
+        .def(
+            "set_atom_maxmove",
+            [](rgmin::Solver& solver, double cap) {
+                rgbind::Claim claim(solver.busy(), "Solver");
+                solver.set_atom_maxmove(cap);
+            },
+            nb::arg("cap"),
+            "Per-atom step cap. A non-positive value clears it.")
+        .def(
+            "set_lbfgs_scaled",
+            [](rgmin::Solver& solver, double cap) {
+                rgbind::Claim claim(solver.busy(), "Solver");
+                if (solver.set_lbfgs_scaled(cap) != 0) {
+                    char const* msg = rgmin_last_error();
+                    throw nb::value_error(msg ? msg : "set_lbfgs_scaled failed");
+                }
+            },
+            nb::arg("cap"),
+            "ASE length control. A non-positive cap restores 0.2.")
+        .def(
+            "set_fixed_h0",
+            [](rgmin::Solver& solver, double h0) {
+                rgbind::Claim claim(solver.busy(), "Solver");
+                if (solver.set_fixed_h0(h0) != 0) {
+                    char const* msg = rgmin_last_error();
+                    throw nb::value_error(msg ? msg : "set_fixed_h0 failed");
+                }
+            },
+            nb::arg("h0"),
+            "Initial inverse-Hessian scale on BFGS or L-BFGS. A non-positive or non-finite "
+            "value is refused.")
+        .def(
+            "set_fire_config",
+            [](rgmin::Solver& solver, double dt, double dt_max, std::size_t n_min, double f_inc,
+               double f_dec, double alpha, double f_alpha) {
+                rgbind::Claim claim(solver.busy(), "Solver");
+                if (solver.set_fire_config(dt, dt_max, n_min, f_inc, f_dec, alpha, f_alpha) != 0) {
+                    char const* msg = rgmin_last_error();
+                    throw nb::value_error(msg ? msg : "set_fire_config failed");
+                }
+            },
+            nb::arg("dt"), nb::arg("dt_max"), nb::arg("n_min"), nb::arg("f_inc"), nb::arg("f_dec"),
+            nb::arg("alpha"), nb::arg("f_alpha"),
+            "FIRE integrator parameters. The velocity is cleared.")
+        .def(
+            "set_fire_preset",
+            [](rgmin::Solver& solver, std::string const& name) {
+                rgbind::Claim claim(solver.busy(), "Solver");
+                rgmin_fire_preset_t preset = RGMIN_FIRE_PRESET_DEFAULT;
+                if (name == "guenole2020" || name == "fire2") {
+                    preset = RGMIN_FIRE_PRESET_GUENOLE2020;
+                } else if (name != "default") {
+                    throw nb::value_error("fire preset must be default or guenole2020");
+                }
+                if (solver.set_fire_preset(preset) != 0) {
+                    char const* msg = rgmin_last_error();
+                    throw nb::value_error(msg ? msg : "set_fire_preset failed");
+                }
+            },
+            nb::arg("name"), "FIRE 2.0 parameter set. ``guenole2020`` is Table 1 of Guenole 2020.")
+        .def(
+            "set_fire_abc",
+            [](rgmin::Solver& solver, bool on) {
+                rgbind::Claim claim(solver.busy(), "Solver");
+                if (solver.set_fire_abc(on) != 0) {
+                    char const* msg = rgmin_last_error();
+                    throw nb::value_error(msg ? msg : "set_fire_abc failed");
+                }
+            },
+            nb::arg("on"), "ABC-FIRE on a FIRE 2.0 session.");
 
     m.def(
         "minimize",
         [](nb::callable function, nb::handle x0_obj, nb::handle method, nb::kwargs kwargs) {
+            nb::object callback = nb::none();
+            nb::dict filtered;
+            for (auto item : kwargs) {
+                std::string key = nb::cast<std::string>(item.first);
+                if (key == "callback") {
+                    callback = nb::borrow(item.second);
+                } else {
+                    filtered[item.first] = item.second;
+                }
+            }
+            bool const has_callback = !callback.is_none();
+            if (has_callback && !nb::isinstance<nb::callable>(callback)) {
+                throw nb::type_error("callback must be callable");
+            }
             Vector x0;
             try {
                 x0 = nb::cast<Vector>(x0_obj, false);
@@ -795,7 +941,8 @@ NB_MODULE(_core, m) {
                         << shape_text(x0);
                 throw nb::value_error(message.str().c_str());
             }
-            rgmin::SolverConfig config = config_from(method_name(method), parse_options(kwargs));
+            rgmin::SolverConfig config =
+                config_from(method_name(method), parse_options(filtered));
             std::size_t const n = static_cast<std::size_t>(x0.shape(0));
             rgmin::Solver solver(config.method(), config.control(), n);
             try {
@@ -809,8 +956,41 @@ NB_MODULE(_core, m) {
                 report = zero_budget_report(function, x0, config.control(), config.method());
             } else {
                 std::vector<double> start;
+                std::vector<double> previous;
+                nb::object simple_namespace;
+                if (has_callback) {
+                    previous.assign(x0.data(), x0.data() + n);
+                    simple_namespace = nb::module_::import_("types").attr("SimpleNamespace");
+                }
+                bool const every_step = has_callback && config.method() == rgmin::Method::Pso;
                 for (std::size_t i = 0; i < budget; ++i) {
                     report = step_recording(solver, function, x0, &start);
+                    if (has_callback &&
+                        (every_step ||
+                         std::memcmp(previous.data(), x0.data(), n * sizeof(double)) != 0)) {
+                        double step_length = 0.0;
+                        for (std::size_t k = 0; k < n; ++k) {
+                            double const delta = x0.data()[k] - previous[k];
+                            step_length += delta * delta;
+                        }
+                        step_length = std::sqrt(step_length);
+                        previous.assign(x0.data(), x0.data() + n);
+                        nb::object state = simple_namespace();
+                        state.attr("x") = owned_copy(x0.data(), n);
+                        state.attr("fun") = nb::float_(report.value);
+                        state.attr("nit") = nb::int_(i + 1);
+                        state.attr("grad_norm") = nb::float_(report.grad_norm);
+                        state.attr("step_length") = nb::float_(step_length);
+                        try {
+                            callback(state);
+                        } catch (nb::python_error& error) {
+                            if (error.matches(PyExc_StopIteration)) {
+                                report.stop = RGMIN_STOP_OBSERVER;
+                                break;
+                            }
+                            throw;
+                        }
+                    }
                     if (report.stop != RGMIN_STOP_BUDGET) {
                         break;
                     }
@@ -820,7 +1000,8 @@ NB_MODULE(_core, m) {
                     report.stop = RGMIN_STOP_LINE_SEARCH;
                 }
             }
-            if (config.require_convergence() && !report.converged) {
+            if (config.require_convergence() && !report.converged &&
+                report.stop != RGMIN_STOP_OBSERVER) {
                 throw rgmin::NotConverged(report);
             }
             if (config.error_on_unmet() &&
@@ -838,11 +1019,17 @@ NB_MODULE(_core, m) {
         },
         nb::sig("def minimize(f_and_grad: collections.abc.Callable[[ndarray[dtype=float64]], "
                 "tuple[float, ndarray[dtype=float64]]], x0: ndarray[dtype=float64], "
-                "method: object, **kwargs) -> tuple[Report, ndarray[dtype=float64]]"),
+                "method: object, *, callback: collections.abc.Callable[[types.SimpleNamespace], "
+                "object] | None = None, **kwargs) -> tuple[Report, ndarray[dtype=float64]]"),
         "Minimize ``f_and_grad`` in place and return ``(report, x)``. "
+        "``callback``, when given, is called after each accepted iterate with "
+        "an object carrying ``x``, ``fun``, ``nit``, ``grad_norm`` and "
+        "``step_length``; raising ``StopIteration`` from it ends the run with "
+        "``Stop.OBSERVER``. "
         "``require_convergence=True`` raises ``NotConverged``, a "
         "``RuntimeError`` that carries the terminal ``Report`` as ``.report``, "
-        "when the gradient norm is still above ``gtol``. "
+        "when the gradient norm is still above ``gtol`` and the stop is not "
+        "``OBSERVER``. "
         "``error_on_unmet=True`` raises ``StopUnmetError``, a ``RuntimeError`` "
         "that carries the ``Report`` as ``.report``, when the stop is "
         "``BUDGET``, ``LINE_SEARCH``, ``LINE_SEARCH_ROUNDING``, ``MACHINE_PRECISION``, "

@@ -894,6 +894,8 @@ mod c_waist {
 
                     require_convergence: 0,
                     noise_eps_f: 0.0,
+                    observer: None,
+                    observer_user: std::ptr::null_mut(),
                 };
                 let solver = unsafe { rgmin_solver_create(method, &ctrl, N) };
                 assert!(!solver.is_null());

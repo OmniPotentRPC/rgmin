@@ -18,7 +18,7 @@ use rgmin::{
     ScgStepTolerance,
 };
 
-/// The public header's ABI minor is 79.
+/// The public header's ABI minor is 80.
 #[test]
 fn public_c_header_compiles_and_checks_the_abi() {
     consumer::compile_and_run("tests/ffi_smoke.c", "rgmin_public_c_header", &[]);
@@ -74,9 +74,15 @@ fn c_header_links_the_sr1_hessian_probe() {
     consumer::compile_and_run("tests/c_sr1_probe.c", "rgmin_c_sr1_probe", &[]);
 }
 
+/// ABI minor 82. LAMMPS `alpha0` 0 starts a FIRE and a FIRE 2.0 session.
+#[test]
+fn c_header_steps_a_fire_session_with_lammps_alpha0_zero() {
+    consumer::compile_and_run("tests/c_fire_alpha0.c", "rgmin_c_fire_alpha0", &[]);
+}
+
 #[test]
 fn c_header_reads_riemannian_cg_through_the_xts_aliases() {
-    assert_eq!(RGMIN_ABI_VERSION_MINOR, 79);
+    assert_eq!(RGMIN_ABI_VERSION_MINOR, 83);
     consumer::compile_and_run("tests/c_xts_rcg.c", "rgmin_c_xts_rcg", &[]);
 }
 
@@ -133,6 +139,18 @@ impl<T> Words for *const T {
     }
 }
 
+impl<T> Words for *mut T {
+    fn words(&self) -> Vec<u64> {
+        vec![*self as usize as u64]
+    }
+}
+
+impl Words for Option<rgmin::ffi::rgmin_observer_fn> {
+    fn words(&self) -> Vec<u64> {
+        vec![self.map(|callback| callback as usize).unwrap_or(0) as u64]
+    }
+}
+
 impl<const N: usize> Words for [f64; N] {
     fn words(&self) -> Vec<u64> {
         self.iter().map(|v| v.to_bits()).collect()
@@ -186,6 +204,8 @@ fn c_initializers_hold_the_rust_defaults() {
             .noise_floor
             .and_then(|floor| floor.eps_f)
             .unwrap_or(0.0),
+        observer: None,
+        observer_user: std::ptr::null_mut(),
     });
     args.extend(record!(rgmin_exp_t {
         a: exp.a,

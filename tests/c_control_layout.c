@@ -4,7 +4,10 @@
  * against layout revision 5: the bytes past noise_c are not read, and
  * the report is written only through stop. RGMIN_CONTROL_REVISION6_SIZE
  * stands for a caller built against layout revision 6: the bytes past
- * require_convergence are not read, and the whole report is written. */
+ * require_convergence are not read, and the whole report is written.
+ * RGMIN_CONTROL_REVISION7_SIZE stands for a caller built against layout
+ * revision 7: the bytes past noise_eps_f are not read, so a garbage
+ * observer pointer there is not called. */
 
 #include <stdio.h>
 #include <string.h>
@@ -14,10 +17,13 @@ _Static_assert(RGMIN_CONTROL_REVISION5_SIZE == offsetof(rgmin_control_t, require
                "revision 5 ends before require_convergence");
 _Static_assert(RGMIN_CONTROL_REVISION6_SIZE == offsetof(rgmin_control_t, noise_eps_f),
                "revision 6 ends before noise_eps_f");
+_Static_assert(RGMIN_CONTROL_REVISION7_SIZE == offsetof(rgmin_control_t, observer),
+               "revision 7 ends before observer");
 #if SIZE_MAX == UINT64_MAX
 _Static_assert(RGMIN_CONTROL_REVISION5_SIZE == 56, "revision 5 control is 56 bytes");
 _Static_assert(RGMIN_CONTROL_REVISION6_SIZE == 64, "revision 6 control is 64 bytes");
-_Static_assert(sizeof(rgmin_control_t) == 72, "control is 72 bytes");
+_Static_assert(RGMIN_CONTROL_REVISION7_SIZE == 72, "revision 7 control is 72 bytes");
+_Static_assert(sizeof(rgmin_control_t) == 88, "control is 88 bytes");
 _Static_assert(offsetof(rgmin_report_t, converged) == 28, "converged follows stop");
 _Static_assert(sizeof(rgmin_report_t) == 32, "report is 32 bytes");
 #endif
@@ -62,7 +68,8 @@ int main(void) {
     unsigned char sentinel[sizeof(rgmin_report_t) - offsetof(rgmin_report_t, converged)];
     rgmin_solver_t *solver;
 
-    if (ctrl.require_convergence != 0 || ctrl.maxiter != 100 || ctrl.noise_eps_f != 0.0) {
+    if (ctrl.require_convergence != 0 || ctrl.maxiter != 100 || ctrl.noise_eps_f != 0.0 ||
+        ctrl.observer != NULL) {
         fprintf(stderr, "default require_convergence %d maxiter %zu noise_eps_f %g\n",
                 (int)ctrl.require_convergence, ctrl.maxiter, ctrl.noise_eps_f);
         return 2;
@@ -141,6 +148,36 @@ int main(void) {
         for (i = RGMIN_CONTROL_REVISION6_SIZE; i < sizeof ctrl; ++i) {
             if (bytes[i] != 0xA5) {
                 return 12;
+            }
+        }
+    }
+
+    /* A revision 7 caller reads noise_eps_f and does not call the
+     * observer bytes past that prefix. */
+    ctrl = rgmin_control_default();
+    ctrl.maxiter = 0;
+    ctrl.gtol = 1e-8;
+    ctrl.require_convergence = 1;
+    ctrl.noise_eps_f = 0.0;
+    memcpy(old, &ctrl, RGMIN_CONTROL_REVISION7_SIZE);
+    memset(old + RGMIN_CONTROL_REVISION7_SIZE, 0xFF, sizeof old - RGMIN_CONTROL_REVISION7_SIZE);
+    st = run((const rgmin_control_t *)(const void *)old, RGMIN_CONTROL_REVISION7_SIZE, 0, &out);
+    if (st != RGMIN_NOT_CONVERGED || out.stop != RGMIN_STOP_BUDGET || out.converged != 0) {
+        fprintf(stderr, "revision 7 run %d stop %d converged %d\n", (int)st, (int)out.stop,
+                (int)out.converged);
+        return 13;
+    }
+    memset(&ctrl, 0xA5, sizeof ctrl);
+    if (rgmin_control_init(&ctrl, RGMIN_CONTROL_REVISION7_SIZE) != RGMIN_SUCCESS ||
+        ctrl.require_convergence != 0 || ctrl.noise_eps_f != 0.0 || ctrl.maxiter != 100) {
+        return 14;
+    }
+    {
+        const unsigned char *bytes = (const unsigned char *)&ctrl;
+        size_t i;
+        for (i = RGMIN_CONTROL_REVISION7_SIZE; i < sizeof ctrl; ++i) {
+            if (bytes[i] != 0xA5) {
+                return 15;
             }
         }
     }

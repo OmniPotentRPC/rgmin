@@ -21,10 +21,11 @@ typedef struct DLManagedTensorVersioned DLManagedTensorVersioned;
 /* The direct eindir entry point only needs opaque handles here. Consumers
  * that use eindir_core's constructors can include its full header first.
  * librgmin re-exports eindir-core's C ABI (eindir_core_abi_*,
- * eindir_core_version, eindir_last_error and eindir_objective_*), so a
- * caller of rgmin_minimize_eindir that links only librgmin builds the
- * objective with eindir_objective_new and the stamp with
- * eindir_core_abi_stamp. eindir-core's header declares them. */
+ * eindir_core_version, eindir_last_error, eindir_objective_* including
+ * the descriptor queries, and eindir_try_objective_*), so a caller of
+ * rgmin_minimize_eindir that links only librgmin builds the objective
+ * with eindir_objective_new and the stamp with eindir_core_abi_stamp.
+ * eindir-core's header declares them. */
 #if defined(__has_include)
 #  if __has_include(<eindir-core.h>)
 #    include <eindir-core.h>
@@ -93,7 +94,7 @@ typedef struct rgmin_abi_stamp_t {
 } rgmin_abi_stamp_t;
 
 #define RGMIN_ABI_VERSION_MAJOR 1
-#define RGMIN_ABI_VERSION_MINOR 79
+#define RGMIN_ABI_VERSION_MINOR 83
 /* 37 linesearch, 38 lbfgs_direction, 39 rgmin_lowest_eigenpairs.
  * 40 is the 0.6.0 union with the 0.5.2 C surface.
  * 41 rgmin_manifold_handle_t, 42 rgmin_lowest_eigenpairs_ex,
@@ -166,10 +167,23 @@ typedef struct rgmin_abi_stamp_t {
  *    is not one mass per atom returns RGMIN_INVALID_PARAMETER and leaves
  *    the stored table unchanged. An empty table or a null pointer still
  *    clears to unit mass. A null session returns RGMIN_INVALID_PARAMETER.
- *    No struct changes, so the layout revision stays 7. */
-#define RGMIN_ABI_LAYOUT_REVISION 7
-/* Layout revision 7. rgmin_control_t is maxiter, gtol, istep, memory,
- * maxmove, noise_eps, noise_c, require_convergence, noise_eps_f.
+ *    No struct changes, so the layout revision stays 7.
+ * 80 rgmin_solver_set_cell_block. No struct changes, so the layout
+ *    revision stays 7.
+ * 81 optional observer and observer_user on rgmin_control_t,
+ *    RGMIN_STOP_OBSERVER, and RGMIN_CONTROL_REVISION7_SIZE.
+ *    The struct grows, so the layout revision becomes 8.
+ * 82 rgmin_solver_set_fire_config. A FIRE session takes dt, dt_max,
+ *    n_min, f_inc, f_dec, alpha and f_alpha. alpha may be zero. n_min
+ *    above PTRDIFF_MAX is refused. The two-step overshoot cap stays.
+ *    No struct changes, so the layout revision stays 8.
+ * 83 RGMIN_MDMIN. The time step is istep, the per-atom cap is the
+ *    session atom cap, and a positive maxmove also caps the Euclidean
+ *    step. No struct changes, so the layout revision stays 8. */
+#define RGMIN_ABI_LAYOUT_REVISION 8
+/* Layout revision 8. rgmin_control_t is maxiter, gtol, istep, memory,
+ * maxmove, noise_eps, noise_c, require_convergence, noise_eps_f,
+ * observer, observer_user. Revision 7 ended at noise_eps_f.
  * Revision 6 ended at require_convergence. maxmove > 0 is the
  * Euclidean cap; 0 keeps the defaults, including the default per-atom
  * cap; a negative value leaves every step cap off.
@@ -223,7 +237,10 @@ typedef enum rgmin_method_t {
      *  rgmin_minimize_rcg carries the other coefficients. */
     RGMIN_RCG = 30,
     /** GROMACS integrator = l-bfgs. ABI minor 67. */
-    RGMIN_GROMACS_LBFGS = 31
+    RGMIN_GROMACS_LBFGS = 31,
+    /** MDMin. ABI minor 83. The time step is the control istep; the per-atom cap is the session atom cap.
+     *  A positive maxmove also caps the Euclidean length of the step. */
+    RGMIN_MDMIN = 32
 } rgmin_method_t;
 
 /** Parse a method token. Case is ignored; hyphens and spaces match underscores.
@@ -273,7 +290,9 @@ typedef enum rgmin_stop_t {
      *  represent another coordinate change. ABI minor 52. */
     RGMIN_STOP_MACHINE_PRECISION = 8,
     /** Wolfe zoom stopped when rounding blocked progress. ABI minor 57. */
-    RGMIN_STOP_LINE_SEARCH_ROUNDING = 9
+    RGMIN_STOP_LINE_SEARCH_ROUNDING = 9,
+    /** A host observer requested an early stop. ABI minor 81. */
+    RGMIN_STOP_OBSERVER = 10
 } rgmin_stop_t;
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert(sizeof(rgmin_stop_t) == sizeof(int32_t),
@@ -288,6 +307,30 @@ _Static_assert(sizeof(rgmin_stop_t) == sizeof(int32_t),
  *  unpreconditioned CG session then takes min(1, 1/||g||) at its first
  *  step as the step scale, until rgmin_solver_forget or
  *  rgmin_solver_rebase. */
+
+/** Decision returned by \ref rgmin_observer_fn. ABI minor 81. */
+typedef enum rgmin_observer_action_t {
+    RGMIN_OBSERVER_CONTINUE = 0,
+    RGMIN_OBSERVER_STOP = 1
+} rgmin_observer_action_t;
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(sizeof(rgmin_observer_action_t) == sizeof(int32_t),
+               "rgmin_observer_action_t is i32-wide; do not build this header with -fshort-enums");
+#endif
+
+/** Called once per accepted iteration. \a x points at \a n doubles that
+ *  are valid only during the callback. \a grad_norm is the stationarity
+ *  measure the minimizer already reports, and \a step_length is the
+ *  Euclidean length of the accepted coordinate change. Particle swarm
+ *  passes a non-finite \a grad_norm. Return \c RGMIN_OBSERVER_STOP to
+ *  end the run with \c RGMIN_STOP_OBSERVER. A null function pointer
+ *  leaves the hook off. The one-shot, Hessian, Hessian-vector, eindir,
+ *  SCG and Riemannian L-BFGS entries read it when \c ctrl_size covers
+ *  these fields. \c rgmin_solver_create does not. ABI minor 81. */
+typedef rgmin_observer_action_t (*rgmin_observer_fn)(void *user, size_t iteration,
+                                                     const double *x, size_t n, double value,
+                                                     double grad_norm, double step_length);
+
 typedef struct rgmin_control_t {
     size_t maxiter;
     double gtol;
@@ -314,6 +357,11 @@ typedef struct rgmin_control_t {
      *  value is the rounding noise of a value computed in double
      *  precision. ABI minor 68, layout revision 7. */
     double noise_eps_f;
+    /** Per-iteration observer. Null leaves the hook off. ABI minor 81,
+     *  layout revision 8. */
+    rgmin_observer_fn observer;
+    /** Passed through to \c observer. */
+    void *observer_user;
 } rgmin_control_t;
 /** \c sizeof(rgmin_control_t) for a layout revision 5 caller: the
  *  fields through \c noise_c. ABI minor 55. */
@@ -321,14 +369,18 @@ typedef struct rgmin_control_t {
 /** \c sizeof(rgmin_control_t) for a layout revision 6 caller: the
  *  fields through \c require_convergence. ABI minor 68. */
 #define RGMIN_CONTROL_REVISION6_SIZE offsetof(rgmin_control_t, noise_eps_f)
+/** \c sizeof(rgmin_control_t) for a layout revision 7 caller: the
+ *  fields through \c noise_eps_f. ABI minor 81. */
+#define RGMIN_CONTROL_REVISION7_SIZE offsetof(rgmin_control_t, observer)
 /** Fill \a c with the Rust \c Control::default for a caller that
  *  compiled \a struct_size as \c sizeof(rgmin_control_t).
  *  \c RGMIN_CONTROL_REVISION5_SIZE writes the fields through
- *  \c noise_c and \c RGMIN_CONTROL_REVISION6_SIZE the fields through
- *  \c require_convergence. A size of at least this header's struct
- *  writes every field and leaves the bytes past them alone. A null
- *  \a c or any other size writes nothing and returns
- *  \c RGMIN_INVALID_PARAMETER. ABI minor 55. */
+ *  \c noise_c, \c RGMIN_CONTROL_REVISION6_SIZE the fields through
+ *  \c require_convergence, and \c RGMIN_CONTROL_REVISION7_SIZE the
+ *  fields through \c noise_eps_f. A size of at least this header's
+ *  struct writes every field, including a null \c observer, and leaves
+ *  the bytes past them alone. A null \a c or any other size writes
+ *  nothing and returns \c RGMIN_INVALID_PARAMETER. ABI minor 55. */
 rgmin_status_t rgmin_control_init(rgmin_control_t *c, size_t struct_size);
 /** Overlay one framed Cap'n Proto `OptimizerPatch` on
  *  \ref rgmin_control_default and write that record to \a out.
@@ -345,8 +397,8 @@ rgmin_status_t rgmin_control_from_capnp(const uint8_t *bytes, size_t len,
                                         rgmin_control_t *out);
 /** Rust \c Control::default: maxiter 100, gtol 1e-5, istep 1, memory 0
  *  (10 L-BFGS pairs, 6 for DIIS), maxmove 0 (the default caps),
- *  noise_eps 0 (no floor), noise_c 3, require_convergence 0, and
- *  noise_eps_f 0 (no value test). ABI minor 46.
+ *  noise_eps 0 (no floor), noise_c 3, require_convergence 0,
+ *  noise_eps_f 0 (no value test), and a null observer. ABI minor 46.
  *
  *  Each entry that takes a \c rgmin_control_t is an inline function
  *  here that passes \c sizeof(rgmin_control_t) to its \c _sized
@@ -410,8 +462,9 @@ void rgmin_tensor_free(DLManagedTensorVersioned *tensor);
  *  \c sizeof(rgmin_control_t) as \a ctrl_size.
  *  \c RGMIN_CONTROL_REVISION5_SIZE reads the revision 5 fields and
  *  writes \a out up to \c stop. \c RGMIN_CONTROL_REVISION6_SIZE reads
- *  through \c require_convergence and writes \c converged. A size of
- *  at least this header's struct also reads \c noise_eps_f. Any other
+ *  through \c require_convergence and writes \c converged.
+ *  \c RGMIN_CONTROL_REVISION7_SIZE also reads \c noise_eps_f. A size of
+ *  at least this header's struct also reads \c observer. Any other
  *  size returns \c RGMIN_INVALID_PARAMETER. ABI minor 55. */
 rgmin_status_t rgmin_minimize_opts_sized(rgmin_eval_fn eval, rgmin_grad_fn grad, void *user,
                             DLManagedTensorVersioned *x, const rgmin_control_t *ctrl,
@@ -568,7 +621,8 @@ void rgmin_solver_forget_evaluation(rgmin_solver_t *solver);
 
 /** Euclidean step cap for the next \ref rgmin_solver_step (saddle \c max_move).
  *  Positive and finite: the cap. Zero or NaN: the defaults. Negative or
- *  infinite: every step cap off, the default per-atom cap included. */
+ *  infinite: every step cap off, the default per-atom cap included and
+ *  one set by \ref rgmin_solver_set_atom_maxmove. */
 void rgmin_solver_set_maxmove(rgmin_solver_t *solver, double maxmove);
 /** How an L-BFGS session uses a caller Hessian (eOn \c lbfgs_step). */
 typedef enum rgmin_qn_step_t {
@@ -806,6 +860,20 @@ _Static_assert(sizeof(rgmin_stop_norm_t) == sizeof(int32_t),
 /** Select the stop norm. TWO is the default. Returns 0, or 1 on a null
  *  session or an unknown integer. ABI minor 29. */
 int32_t rgmin_solver_set_stop_norm(rgmin_solver_t *solver, rgmin_stop_norm_t norm);
+/** Read \c [at, dim) as cell coordinates, such as the box degrees of
+ *  freedom a variable-cell relaxation appends to the 3N atom coordinates.
+ *  The per-atom cap and MAX_ATOM then group only \c [0, at) in (x, y, z)
+ *  triples and count each cell coordinate on its own. Under the per-atom
+ *  cap a cell coordinate moves at most \a maxmove in one step; a longer
+ *  step is scaled down as a whole. A non-positive or NaN \a maxmove
+ *  bounds it by the per-atom cap and +inf leaves it free. Without a
+ *  per-atom cap the cell is not capped either. \a at is a multiple of 3
+ *  no larger than \c dim; \c at == dim removes the block. Sessions on a
+ *  manifold other than the Euclidean one ignore it. Returns
+ *  RGMIN_INVALID_PARAMETER on a null session or a refused \a at.
+ *  ABI minor 80. */
+rgmin_status_t rgmin_solver_set_cell_block(rgmin_solver_t *solver, size_t at,
+                                           double maxmove);
 /** Nonzero opts a later run into \c RGMIN_UNMET_STOP. One step is
  *  unchanged. ABI minor 49. */
 void rgmin_solver_set_error_on_unmet(rgmin_solver_t *solver, int32_t on);
@@ -838,6 +906,19 @@ int32_t rgmin_solver_set_fire_preset(rgmin_solver_t *solver, rgmin_fire_preset_t
  *  \c maxmove, bounds each displacement component. Returns 0, or 1 on
  *  a null session or a session that is not RGMIN_FIRE2. ABI minor 30. */
 int32_t rgmin_solver_set_fire_abc(rgmin_solver_t *solver, int32_t on);
+/** FIRE integrator parameters. Clears the velocity and keeps the
+ *  two-step overshoot cap. On GUENOLE2020 the time-step floor becomes
+ *  0.02 dt; a supplied dt_max is kept. On a session that has stepped,
+ *  parameters that restate the preset and its cap with a shorter \c dt
+ *  keep the floor of the opening step. \c dt and \c dt_max are finite
+ *  and positive with \c dt <= \c dt_max. \c f_inc is finite and greater
+ *  than 1. \c f_dec and \c f_alpha are in (0, 1). \c alpha is in
+ *  [0, 1), so zero is accepted. \c n_min must not exceed PTRDIFF_MAX.
+ *  Returns 0, or 1 on a null session, a session that is not FIRE, or a
+ *  value outside those ranges. ABI minor 82. */
+int32_t rgmin_solver_set_fire_config(rgmin_solver_t *solver, double dt, double dt_max,
+                                     size_t n_min, double f_inc, double f_dec, double alpha,
+                                     double f_alpha);
 /** Opt into capping `dt_max` after one downhill step followed by an
  *  uphill one on FIRE 2.0. Returns 0, or 1 on a null session or a
  *  session that is not RGMIN_FIRE2. ABI minor 48. */

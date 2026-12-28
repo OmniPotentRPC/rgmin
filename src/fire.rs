@@ -91,6 +91,13 @@ pub struct FireConfig {
     pub dt: f64,
     /// Time-step cap.
     pub dt_max: f64,
+    /// Time-step floor. A shrink that would pass it keeps `dt`.
+    ///
+    /// With `None`, the default, [`FirePreset::Guenole2020`] takes
+    /// `0.02 dt`, or keeps its floor when a session that has stepped
+    /// gets Table 1 with the same cap and a shorter `dt`.
+    /// [`FirePreset::Default`] keeps the floor it has.
+    pub dt_min: Option<f64>,
     /// Downhill steps before `dt` grows.
     pub n_min: usize,
     /// `dt` growth factor.
@@ -111,6 +118,7 @@ pub struct FireConfig {
 with_setters!(FireConfig {
     with_dt => dt: val f64,
     with_dt_max => dt_max: val f64,
+    with_dt_min => dt_min: opt f64,
     with_n_min => n_min: val usize,
     with_f_inc => f_inc: val f64,
     with_f_dec => f_dec: val f64,
@@ -126,6 +134,7 @@ impl FireConfig {
         Self {
             dt: 0.1,
             dt_max: 1.0,
+            dt_min: None,
             n_min: 5,
             f_inc: 1.1,
             f_dec: 0.5,
@@ -202,6 +211,9 @@ pub struct FireState {
     n_neg_max: usize,
     /// Integration steps since the last cold start of the preset integrator.
     steps: usize,
+    /// Whether this state has taken a step. A cold start and
+    /// [`Self::set_preset`] keep it, and a refused step does not count.
+    stepped: bool,
     /// Delay before growing `dt`. For [`FirePreset::Guenole2020`] this is
     /// `N_delay`.
     pub n_min: usize,
@@ -234,6 +246,7 @@ pub(crate) struct FireCheckpoint {
     n_pos: usize,
     n_neg: usize,
     steps: usize,
+    stepped: bool,
 }
 
 impl FireState {
@@ -254,6 +267,7 @@ impl FireState {
             n_neg: 0,
             n_neg_max: 2_000,
             steps: 0,
+            stepped: false,
             n_min: 5,
             f_inc: 1.1,
             f_dec: 0.5,
@@ -280,6 +294,7 @@ impl FireState {
             n_pos: self.n_pos,
             n_neg: self.n_neg,
             steps: self.steps,
+            stepped: self.stepped,
         }
     }
 
@@ -291,6 +306,7 @@ impl FireState {
         self.n_pos = saved.n_pos;
         self.n_neg = saved.n_neg;
         self.steps = saved.steps;
+        self.stepped = saved.stepped;
         if self.vel.len() == self.saved_vel.len() {
             self.vel.assign(&self.saved_vel);
         } else {
@@ -303,7 +319,9 @@ impl FireState {
     pub fn set_preset(&mut self, preset: FirePreset) {
         let abc = self.abc;
         let mix_pre_kick = self.mix_pre_kick;
+        let stepped = self.stepped;
         *self = Self::new(self.kind, self.vel.len(), self.dt_start);
+        self.stepped = stepped;
         self.abc = abc;
         self.mix_pre_kick = mix_pre_kick;
         self.preset = preset;
@@ -328,11 +346,30 @@ impl FireState {
     }
 
     /// Replace the integrator parameters and cold-start the velocity.
-    /// A non-positive `dt` or `dt_max` is left as it was.
+    ///
+    /// A non-positive `dt` or `dt_max`, an `f_inc` that is not finite and
+    /// greater than 1, an `f_dec` or `f_alpha` outside (0, 1), or an
+    /// `alpha` outside [0, 1) is left as it was. Zero `alpha` is applied.
+    /// A finite positive `dt` on [`FirePreset::Guenole2020`] sets the
+    /// floor to `0.02` times that step. On a state that has stepped, a
+    /// config that restates Table 1 and the cap of the opening step only
+    /// shortens the current step, so the floor stays.
+    /// [`FirePreset::Default`] keeps its floor. A finite positive
+    /// `dt_min` is the floor on both. A finite positive `dt_max`
+    /// replaces the cap.
     pub fn apply_config(&mut self, config: &FireConfig) {
         if config.dt.is_finite() && config.dt > 0.0 {
             self.dt = config.dt;
             self.dt_start = config.dt;
+            if self.preset == FirePreset::Guenole2020 && !self.shortens_table_1(config) {
+                self.dt_min = 0.02 * self.dt_start;
+            }
+        }
+        if let Some(floor) = config.dt_min
+            && floor.is_finite()
+            && floor > 0.0
+        {
+            self.dt_min = floor;
         }
         if config.dt_max.is_finite() && config.dt_max > 0.0 {
             self.dt_max = config.dt_max;
@@ -345,7 +382,7 @@ impl FireState {
         if config.f_dec.is_finite() && config.f_dec > 0.0 && config.f_dec < 1.0 {
             self.f_dec = config.f_dec;
         }
-        if config.alpha.is_finite() && config.alpha > 0.0 {
+        if config.alpha.is_finite() && (0.0..1.0).contains(&config.alpha) {
             self.alpha_start = config.alpha;
             self.alpha = config.alpha;
         }
@@ -357,6 +394,32 @@ impl FireState {
         self.n_pos = 0;
         self.n_neg = 0;
         self.steps = 0;
+    }
+
+    /// Whether this state has stepped and `config` is Table 1 for its
+    /// opening step with a shorter current step.
+    ///
+    /// Table 1 has `dt_max = 10 dt0` and `dt_min = 0.02 dt0`, so a cap of
+    /// 500 floors says that both still come from one `dt0`.
+    fn shortens_table_1(&self, config: &FireConfig) -> bool {
+        self.stepped
+            && config.n_min == 20
+            && config.f_inc == 1.1
+            && config.f_dec == 0.5
+            && config.alpha == 0.25
+            && config.f_alpha == 0.99
+            && config.dt < 0.1 * config.dt_max
+            && (config.dt_max - 500.0 * self.dt_min).abs() <= 1.0e-12 * config.dt_max
+    }
+
+    /// Time-step floor.
+    pub(crate) fn dt_min(&self) -> f64 {
+        self.dt_min
+    }
+
+    #[cfg(feature = "capi")]
+    pub(crate) fn caps_two_step_overshoot(&self) -> bool {
+        self.cap_two_step_overshoot
     }
 
     /// Opt into lowering `dt_max` after one downhill step followed by an uphill one.
@@ -447,7 +510,8 @@ fn mix_toward(state: &mut FireState, direction: &Array1<f64>, mix: Option<FireMi
     }
     // The mix is a convex combination only for alpha in [0, 1]; the
     // norm bound |1 - 2 alpha| |v| <= |v'| <= |v| needs it, so the
-    // public field is clamped where it is used.
+    // public field is clamped where it is used. Zero leaves the
+    // velocity unchanged, and a reset writes alpha_start back.
     let alpha = clamped_alpha(state.alpha);
     let scale = alpha * vnorm / dnorm;
     for i in 0..state.vel.len() {
@@ -620,6 +684,7 @@ pub fn fire_displacement_into(state: &mut FireState, force: &Array1<f64>, dx: &m
             mix_toward(state, force, mix);
             abc_correct(state);
             state.steps += 1;
+            state.stepped = true;
         }
         FireKind::V1 => {
             for i in 0..state.vel.len() {
@@ -735,6 +800,7 @@ where
             mix_toward(state, steepest, mix);
             abc_correct(state);
             state.steps += 1;
+            state.stepped = true;
             &state.vel * state.dt
         }
         FireKind::V1 => {
@@ -918,6 +984,7 @@ pub fn fire2_displacement_metric(
         None => state.pre_kick_euclid(steepest),
     };
     ext.steps += 1;
+    state.stepped = true;
     crate::vecops::axpy(state.dt, steepest.view(), &mut state.vel);
     mix_toward(state, steepest, mix);
     dx.scaled_add(state.dt, &state.vel);
@@ -1537,6 +1604,73 @@ mod tests {
     }
 
     #[test]
+    fn alpha_zero_mixes_by_multiplication_and_does_not_grow() {
+        let mut state = FireState::new(FireKind::V2, 2, 0.1);
+        let zero = FireConfig::ase()
+            .with_dt(0.1)
+            .with_dt_max(1.0)
+            .with_n_min(0)
+            .with_alpha(0.0)
+            .with_f_alpha(0.99);
+        state.apply_config(&zero);
+        assert_eq!((state.alpha, state.alpha_start), (0.0, 0.0));
+        state.apply_config(&FireConfig::ase().with_alpha(1.0));
+        assert_eq!(state.alpha, 0.0, "one is outside [0, 1)");
+        state.apply_config(&FireConfig::ase().with_alpha(-0.2));
+        assert_eq!(state.alpha, 0.0, "a negative alpha stays out");
+        state.apply_config(&zero);
+
+        state.vel = array![1.0, 0.0];
+        let force = array![1.0, 0.0];
+        assert!(matches!(
+            fire_prepare_v2(&mut state, &force),
+            FirePreparation::Ready
+        ));
+        assert_eq!(state.alpha, 0.0);
+        assert!((state.dt - 0.11).abs() < 1e-15, "dt {}", state.dt);
+        let kicked = &state.vel + &force * state.dt;
+        let mut dx = Array1::zeros(2);
+        fire_displacement_into(&mut state, &force, &mut dx);
+        for i in 0..2 {
+            assert!(
+                (state.vel[i] - kicked[i]).abs() < 1e-12,
+                "mix changed a zero-alpha velocity: {}",
+                state.vel
+            );
+        }
+        assert!(dx.iter().all(|v| v.is_finite()));
+        assert_eq!(state.alpha, 0.0);
+
+        state.vel = array![-1.0, 0.0];
+        let _ = fire_prepare_v2(&mut state, &force);
+        assert_eq!(state.alpha, 0.0);
+        assert!(state.vel.iter().all(|v| *v == 0.0));
+
+        let (mut published, mut ext) = guenole2020(2, 0.1);
+        published.apply_config(&zero);
+        ext.n_delay = 0;
+        ext.initial_delay = false;
+        published.vel = array![1.0, 0.0];
+        let before = published.vel.clone();
+        let step = fire2_displacement(&mut published, &mut ext, &force).unwrap();
+        let want = &before + &force * 0.11;
+        assert_eq!(published.alpha, 0.0);
+        assert!((published.dt - 0.11).abs() < 1e-15, "dt {}", published.dt);
+        for i in 0..2 {
+            assert!(
+                (published.vel[i] - want[i]).abs() < 1e-12,
+                "{}",
+                published.vel
+            );
+            assert!((step[i] - published.dt * want[i]).abs() < 1e-12);
+        }
+        published.vel = array![-1.0, 0.0];
+        let _ = fire2_displacement(&mut published, &mut ext, &force).unwrap();
+        assert_eq!(published.alpha, 0.0);
+        assert!(published.vel.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
     fn ase_config_caps_the_time_step_at_one() {
         let mut state = FireState::new(FireKind::V1, 3, 0.1);
         assert!((state.dt_max - 0.25).abs() < 1e-15);
@@ -1545,6 +1679,75 @@ mod tests {
         assert!((state.dt_max - 1.0).abs() < 1e-15);
         assert_eq!(state.n_min, 5);
         assert!((state.f_alpha - 0.99).abs() < 1e-15);
+    }
+
+    #[test]
+    fn guenole_config_rescales_the_time_step_floor() {
+        let dt = 0.03125;
+        let mut state = FireState::new(FireKind::V2, 1, 1.0);
+        state.set_preset(FirePreset::Guenole2020);
+        assert_eq!(state.dt_min, 0.02);
+        state.apply_config(
+            &FireConfig::ase()
+                .with_dt(dt)
+                .with_dt_max(1.0)
+                .with_n_min(0)
+                .with_f_dec(0.5)
+                .with_alpha(0.25),
+        );
+        assert_eq!(state.dt_start, dt);
+        assert_eq!(state.dt_min, 0.02 * dt);
+        assert_eq!(state.dt_max, 1.0);
+        state.vel[0] = 1.0;
+        let _ = fire_prepare_v2(&mut state, &array![-1.0]);
+        assert_eq!(state.dt, dt * 0.5);
+
+        let near_floor = 1.5 * state.dt_min;
+        state.dt = near_floor;
+        state.vel[0] = 1.0;
+        let _ = fire_prepare_v2(&mut state, &array![-1.0]);
+        assert_eq!(state.dt, near_floor);
+
+        let saved = state.checkpoint();
+        state.dt = dt;
+        state.dt_max = 0.25;
+        state.restore(saved);
+        assert_eq!(state.dt, near_floor);
+        assert_eq!(state.dt_min, 0.02 * dt);
+        assert_eq!(state.dt_max, 1.0);
+
+        state.dt_max = 0.25;
+        state.reset();
+        assert_eq!(state.dt_min, 0.02 * dt);
+        assert_eq!(state.dt_start, dt);
+        assert_eq!(state.dt_max, 1.0);
+
+        let floor = state.dt_min;
+        let held = state.dt;
+        state.apply_config(&FireConfig::ase().with_dt(0.0).with_dt_max(4.0));
+        assert_eq!(state.dt_min, floor);
+        assert_eq!(state.dt, held);
+        assert_eq!(state.dt_start, dt);
+        assert_eq!(state.dt_max, 4.0);
+        state.apply_config(&FireConfig::ase().with_dt(f64::NAN).with_dt_max(4.0));
+        assert_eq!(state.dt_min, floor);
+        assert_eq!(state.dt_start, dt);
+
+        let mut plain = FireState::new(FireKind::V2, 1, 1.0);
+        let default_floor = plain.dt_min;
+        plain.apply_config(
+            &FireConfig::ase()
+                .with_dt(dt)
+                .with_dt_max(1.0)
+                .with_n_min(0)
+                .with_f_dec(0.5),
+        );
+        assert_eq!(plain.preset(), FirePreset::Default);
+        assert_eq!(plain.dt_min, default_floor);
+        plain.dt = 1.0 / 1024.0;
+        plain.vel[0] = 1.0;
+        let _ = fire_prepare_v2(&mut plain, &array![-1.0]);
+        assert_eq!(plain.dt, 0.5 / 1024.0);
     }
 
     #[test]

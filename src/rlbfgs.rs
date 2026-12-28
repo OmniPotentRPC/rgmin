@@ -30,6 +30,7 @@ use ndarray::Array1;
 use crate::control::{Control, StopNorm};
 use crate::error::{Error, Result};
 use crate::manifold::Manifold;
+use crate::observer::IterationObserver;
 use crate::report::{Report, Status, StopReason};
 use crate::step::one_shot_report;
 use crate::stop::{Counted, StopRules, counted};
@@ -375,8 +376,38 @@ where
             got: init.len(),
         });
     }
+    minimize_rlbfgs_observed(manifold, obj, init, control, params, None)
+}
+
+/// [`minimize_rlbfgs`] with an optional per-iteration observer.
+pub fn minimize_rlbfgs_observed<M, O>(
+    manifold: &M,
+    obj: &O,
+    init: impl Into<Array1<f64>>,
+    control: &Control,
+    params: &Rlbfgs,
+    observer: Option<&mut dyn IterationObserver>,
+) -> Result<Report>
+where
+    M: Manifold + ?Sized,
+    O: DifferentiableObjective<f64> + ?Sized,
+{
+    params.check()?;
+    let init = init.into();
+    if eindir_core::Objective::dim(obj) != init.len() {
+        return Err(Error::Dim {
+            got: init.len(),
+            dim: eindir_core::Objective::dim(obj),
+        });
+    }
+    if manifold.required_dim(init.len()).is_err() {
+        return Err(Error::ManifoldDim {
+            kind: "rlbfgs",
+            got: init.len(),
+        });
+    }
     counted(obj, control, |obj| {
-        drive(manifold, obj, init, control, params)
+        drive(manifold, obj, init, control, params, observer)
     })
 }
 
@@ -386,6 +417,7 @@ fn drive<M, O>(
     mut pos: Array1<f64>,
     control: &Control,
     params: &Rlbfgs,
+    mut observer: Option<&mut dyn IterationObserver>,
 ) -> Result<Report>
 where
     M: Manifold + ?Sized,
@@ -436,6 +468,11 @@ where
             Armijo::Accepted(accepted) => accepted,
         };
         let left = rgnorm;
+        let step_length = if observer.is_some() {
+            crate::observer::separation(accepted.point.view(), pos.view())
+        } else {
+            0.0
+        };
         pos = accepted.point;
         value = accepted.value;
         grad = accepted.grad;
@@ -454,6 +491,15 @@ where
                 },
             );
             gamma = ys / yy;
+        }
+        let gnorm = stop_metric(control, manifold, &pos, &grad, &egrad);
+        if crate::observer::request_stop(&mut observer, step, pos.view(), value, gnorm, step_length)
+        {
+            return control.deliver(
+                one_shot_report(value, pos, step + 1, gnorm, Status::ObserverStop)
+                    .with_grad(Some(grad.clone()))
+                    .with_stop_reason(StopReason::ObserverRequested),
+            );
         }
         if let Some(status) = stop_after(
             &mut stops, control, obj, manifold, &pos, value, true, &grad, &egrad,

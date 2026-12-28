@@ -22,6 +22,7 @@
 #include <atomic>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -66,6 +67,7 @@ enum class Method {
     GromacsCg = RGMIN_GROMACS_CG,
     Rcg = RGMIN_RCG,
     GromacsLbfgs = RGMIN_GROMACS_LBFGS,
+    MdMin = RGMIN_MDMIN,
 };
 
 /** \c rgmin_status_t with a scoped name for each value. */
@@ -377,6 +379,43 @@ inline DLManagedTensorVersioned* borrow_cpu_f64(double* data, std::size_t n) {
     return rgmin_tensor_borrow_cpu_f64(data, n);
 }
 
+/// Releases the descriptor created by borrow_cpu_f64. The caller owns the data.
+struct TensorDeleter {
+    void operator()(DLManagedTensorVersioned* tensor) const noexcept {
+        rgmin_tensor_free(tensor);
+    }
+};
+
+/// Move-only owner of a tensor descriptor. Its buffer must outlive the handle.
+using TensorHandle = std::unique_ptr<DLManagedTensorVersioned, TensorDeleter>;
+
+namespace detail {
+
+struct EigenBuffers {
+    TensorHandle point;
+    TensorHandle seed;
+    TensorHandle modes;
+    TensorHandle values;
+
+    EigenBuffers(char const* name, rgmin_hvp_fn hvp, double const* x, double const* start,
+                 double* vectors, double* eigenvalues, std::size_t n, std::size_t k,
+                 void const* pairs) {
+        if (!hvp || !x || !start || !vectors || !eigenvalues || !pairs || k == 0 || n == 0 ||
+            n > std::numeric_limits<std::size_t>::max() / k) {
+            throw std::invalid_argument(std::string(name) + ": bad block");
+        }
+        point.reset(borrow_cpu_f64(const_cast<double*>(x), n));
+        seed.reset(borrow_cpu_f64(const_cast<double*>(start), n * k));
+        modes.reset(borrow_cpu_f64(vectors, n * k));
+        values.reset(borrow_cpu_f64(eigenvalues, k));
+        if (!point || !seed || !modes || !values) {
+            throw std::invalid_argument(std::string(name) + ": null buffer");
+        }
+    }
+};
+
+}  // namespace detail
+
 /// k lowest eigenpairs of a symmetric product. `seed` and `modes` are
 /// row-major n-by-k. `values` and `pairs` have length k. Block LOBPCG
 /// (Knyazev 2001). Throws on a refused call. ABI minor 39.
@@ -386,28 +425,10 @@ inline void lowest_eigenpairs(rgmin_hvp_fn hvp, void* user, double const* x,
                               rgmin_eigen_params_t const* params,
                               rgmin_eigen_options_t const* options,
                               rgmin_eigenpair_t* pairs) {
-    if (hvp == nullptr || x == nullptr || seed == nullptr || modes == nullptr ||
-        values == nullptr || pairs == nullptr || k == 0 || n == 0 ||
-        n > static_cast<std::size_t>(-1) / k) {
-        throw std::invalid_argument("rgmin_lowest_eigenpairs: bad block");
-    }
-    auto* xt = rgmin_tensor_borrow_cpu_f64(const_cast<double*>(x), n);
-    auto* st = rgmin_tensor_borrow_cpu_f64(const_cast<double*>(seed), n * k);
-    auto* mt = rgmin_tensor_borrow_cpu_f64(modes, n * k);
-    auto* vt = rgmin_tensor_borrow_cpu_f64(values, k);
-    if (xt == nullptr || st == nullptr || mt == nullptr || vt == nullptr) {
-        rgmin_tensor_free(xt);
-        rgmin_tensor_free(st);
-        rgmin_tensor_free(mt);
-        rgmin_tensor_free(vt);
-        throw std::invalid_argument("rgmin_lowest_eigenpairs: null buffer");
-    }
+    detail::EigenBuffers block("rgmin_lowest_eigenpairs", hvp, x, seed, modes, values, n, k, pairs);
     rgmin_status_t status = rgmin_lowest_eigenpairs(
-        hvp, user, xt, st, mt, vt, params, options, pairs, k);
-    rgmin_tensor_free(xt);
-    rgmin_tensor_free(st);
-    rgmin_tensor_free(mt);
-    rgmin_tensor_free(vt);
+        hvp, user, block.point.get(), block.seed.get(), block.modes.get(), block.values.get(),
+        params, options, pairs, k);
     if (status != RGMIN_SUCCESS) {
         char const* msg = rgmin_last_error();
         throw std::invalid_argument(msg != nullptr ? msg
@@ -423,28 +444,11 @@ inline void lowest_eigenpairs_ex(rgmin_hvp_fn hvp, void* user, rgmin_precond_fn 
                                  rgmin_eigen_params_t const* params,
                                  rgmin_eigen_options_t const* options,
                                  rgmin_eigenpair_ex_t* pairs) {
-    if (hvp == nullptr || x == nullptr || seed == nullptr || modes == nullptr ||
-        values == nullptr || pairs == nullptr || k == 0 || n == 0 ||
-        n > static_cast<std::size_t>(-1) / k) {
-        throw std::invalid_argument("rgmin_lowest_eigenpairs_ex: bad block");
-    }
-    auto* xt = rgmin_tensor_borrow_cpu_f64(const_cast<double*>(x), n);
-    auto* st = rgmin_tensor_borrow_cpu_f64(const_cast<double*>(seed), n * k);
-    auto* mt = rgmin_tensor_borrow_cpu_f64(modes, n * k);
-    auto* vt = rgmin_tensor_borrow_cpu_f64(values, k);
-    if (xt == nullptr || st == nullptr || mt == nullptr || vt == nullptr) {
-        rgmin_tensor_free(xt);
-        rgmin_tensor_free(st);
-        rgmin_tensor_free(mt);
-        rgmin_tensor_free(vt);
-        throw std::invalid_argument("rgmin_lowest_eigenpairs_ex: null buffer");
-    }
+    detail::EigenBuffers block("rgmin_lowest_eigenpairs_ex", hvp, x, seed, modes, values, n, k,
+                              pairs);
     rgmin_status_t status = rgmin_lowest_eigenpairs_ex(
-        hvp, user, precond, precond_user, xt, st, mt, vt, params, options, pairs, k);
-    rgmin_tensor_free(xt);
-    rgmin_tensor_free(st);
-    rgmin_tensor_free(mt);
-    rgmin_tensor_free(vt);
+        hvp, user, precond, precond_user, block.point.get(), block.seed.get(), block.modes.get(),
+        block.values.get(), params, options, pairs, k);
     if (status != RGMIN_SUCCESS) {
         char const* msg = rgmin_last_error();
         throw std::invalid_argument(msg != nullptr ? msg
@@ -884,6 +888,10 @@ public:
     void set_periodic(bool periodic) { rgmin_solver_set_periodic(ptr_, periodic ? 1 : 0); }
     /// Stop norm for gtol and Report::grad_norm. Returns 0, or 1 on an unknown norm.
     int set_stop_norm(rgmin_stop_norm_t norm) { return rgmin_solver_set_stop_norm(ptr_, norm); }
+    /// Cell coordinates [at, dim) with their own cap under the per-atom cap.
+    rgmin_status_t set_cell_block(std::size_t at, double maxmove) {
+        return rgmin_solver_set_cell_block(ptr_, at, maxmove);
+    }
     /// Opt in to RGMIN_UNMET_STOP from a later run. One step is unchanged.
     void set_error_on_unmet(bool on) {
         rgmin_solver_set_error_on_unmet(ptr_, on ? 1 : 0);
@@ -910,6 +918,12 @@ public:
     }
     /// ABC-FIRE on a FIRE 2.0 session. Returns 0, or 1 on a non-FIRE 2.0 session.
     int set_fire_abc(bool on) { return rgmin_solver_set_fire_abc(ptr_, on ? 1 : 0); }
+    /// FIRE integrator parameters. Clears the velocity and keeps the
+    /// two-step overshoot cap. Returns 0, or 1 when the session refuses them.
+    int set_fire_config(double dt, double dt_max, std::size_t n_min, double f_inc, double f_dec,
+                        double alpha, double f_alpha) {
+        return rgmin_solver_set_fire_config(ptr_, dt, dt_max, n_min, f_inc, f_dec, alpha, f_alpha);
+    }
     /// Opt into capping dt_max after one downhill step followed by an uphill one.
     /// Returns 0, or 1 on a non-FIRE 2.0 session.
     int set_fire_cap_two_step_overshoot(bool on) {
@@ -1372,7 +1386,7 @@ inline std::string SolverConfig::valid_methods() {
     return "adam, bb, bfgs, cg, conjugate_descent, dai_yuan, diis, dogleg, "
            "fire, fire2, fletcher_reeves, fr_pr, gromacs_cg, gromacs_lbfgs, gromacs_steep, "
            "hager_zhang, "
-           "hestenes_stiefel, lbfgs, liu_storey, newton, polak_ribiere, pso, "
+           "hestenes_stiefel, lbfgs, liu_storey, mdmin, newton, polak_ribiere, pso, "
            "quickmin, rcg, rfo, sd, sr1, sr2, steepest";
 }
 
@@ -1405,6 +1419,7 @@ inline Method method_from_name(std::string const& name) {
     if (name == "gromacs_lbfgs" || name == "gmx_lbfgs" || name == "gromacs_l_bfgs") {
         return Method::GromacsLbfgs;
     }
+    if (name == "mdmin" || name == "md_min") return Method::MdMin;
     if (name == "sd" || name == "steepest" || name == "steepest_descent") return Method::Steepest;
     if (name == "cg" || name == "pr" || name == "pr+" || name == "polak_ribiere") {
         return Method::PolakRibiere;

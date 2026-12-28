@@ -9,8 +9,8 @@ CamelCase spellings are aliases of the same values.
 =Stop= is why a step ended. Its members are =TOLERANCE=,
 =NOISE_FLOOR=, =STEP_TOLERANCE=, =BUDGET=, =LINE_SEARCH=,
 =POLISH_UNMET=, =ENERGY_TOLERANCE=, =EVAL_BUDGET=,
-=MACHINE_PRECISION=, and =LINE_SEARCH_ROUNDING=, again with CamelCase
-aliases.
+=MACHINE_PRECISION=, =LINE_SEARCH_ROUNDING=, and =OBSERVER=, again with
+CamelCase aliases.
 =Report= has =value=, =steps=, =grad_norm=, and =stop=.
 =Report.converged= is true when =stop= is =TOLERANCE=.
 =backward_error_floor(value, x)= is the first-order stationarity
@@ -24,6 +24,12 @@ iteration. =step_hess(f_and_grad, hessian, x)= is the same for Newton,
 RFO, and dogleg.
 =minimize(f_and_grad, x0, method="lbfgs", **options)= returns
 =(report, x)=. =x0= must already be a contiguous float64 vector.
+Passing =callback=callable= makes =minimize= call it after each
+accepted iterate with =x=, =fun=, =nit=, =grad_norm= and
+=step_length=. A =pso= run calls it on every swarm pass, including
+one that leaves the global best where it was. Raising
+=StopIteration= stops with =Stop.OBSERVER=, which
+=require_convergence= does not turn into =NotConverged=.
 An =lbfgs= run that spends its budget with =x= unmoved stops on
 =LINE_SEARCH=, as the C =rgmin_minimize= does, not on =BUDGET=.
 =require_convergence=, =error_on_unmet=, and =backward_polish= are flags
@@ -92,11 +98,15 @@ Those differ from the Rust =Control::default= (=gtol= 1e-5, =istep= 1) and from 
 
 A count must be an int, and a flag must be a bool.
 A kind or constant that the method ignores raises =ValueError= rather than being dropped.
-Method names are =adam=, =bb=, =bfgs=, =cg=, =conjugate_descent=, =dai_yuan=, =diis=, =dogleg=, =fire=, =fire2=, =fletcher_reeves=, =fr_pr=, =gromacs_lbfgs=, =hager_zhang=, =hestenes_stiefel=, =lbfgs=, =liu_storey=, =newton=, =polak_ribiere=, =pso=, =quickmin=, =rfo=, =sd=, =sr1=, =sr2= and =steepest=.
+Method names are =adam=, =bb=, =bfgs=, =cg=, =conjugate_descent=, =dai_yuan=, =diis=, =dogleg=, =eon_cg=, =fire=, =fire2=, =fletcher_reeves=, =fr_pr=, =gpmin=, =gromacs_cg=, =gromacs_lbfgs=, =gromacs_steep=, =hager_zhang=, =hestenes_stiefel=, =lbfgs=, =liu_storey=, =mdmin=, =newton=, =newton_cg=, =newton_pcg=, =ode12r=, =polak_ribiere=, =polak_ribiere_plus=, =pso=, =quickmin=, =rcg=, =rfo=, =sd=, =sr1=, =sr2=, and =steepest=.
+Hyphens and spaces match underscores.
+=gpmin= is a session token. It has no C method discriminant.
 
 * Module =rgmin= in the maturin package
 
-=Session(kind, n, **options)= is the stepper. =kind= is any gradient-only method token; =cg= is Polak-Ribiere-Plus, and =newton=, =rfo=, =dogleg= and =pso= are refused.
+=Session(kind, n, **options)= is the stepper. =kind= is any gradient-only method token, including =ode12r= and =mdmin=; =cg= is Polak-Ribiere-Plus, and =newton=, =rfo=, =dogleg= and =pso= are refused. =mdmin= clears velocity when the projection onto the force is uphill and replaces the velocity by that projection when it is downhill.
+=uncapped=True= clears the default per-atom cap. =set_exp(positions, i, j, r, lengths)= installs the exponential metric. =configure_ode12r_ase(rtol)= selects the ASE 3.29 step-length rule.
+=rgmin.optimize= adds =ODE12r=, =MDMin=, =PreconLBFGS= and =PreconFIRE= beside the classes already named on the ASE migration page. =PreconLBFGS= and =PreconFIRE= follow ASE 3.29: =None= and ='ID'= leave the metric off, ~precon='Exp'~ installs that metric on a Cartesian 3N layout, and any other kind raises =ValueError=.
 =step(x, callback)= takes one outer step and returns =(x, value, grad_norm)=, where =callback(x)= returns =(value, gradient)=.
 =push_pair(s, y)= stores an L-BFGS pair without an evaluation and returns whether the curvature gate kept it. =pair_count()=, =steps=, =forget()= and =set_level_set(target)= complete it.
 The options and their defaults are:
@@ -161,15 +171,41 @@ Named classes: =LBFGS=, =FIRE=, =FIRE2=, =QuickMin=, =BFGS=, =SD=,
 =LBFGSLineSearch= subclasses =LBFGS=. Their constructors match ASE 3.29.0
 ([[https://gitlab.com/ase/ase/-/blob/3.29.0/ase/optimize/bfgslinesearch.py][BFGSLineSearch]],
 [[https://gitlab.com/ase/ase/-/blob/3.29.0/ase/optimize/lbfgs.py][LBFGS]]).
-=CG= defaults to Polak-Ribiere. The C ABI has no separate
-Polak-Ribiere+ value.
+=CG= defaults to Polak-Ribiere, the C method =RGMIN_POLAK_RIBIERE= (0).
+=beta= stores another conjugate-gradient method name. =polak_ribiere_plus=
+is =RGMIN_POLAK_RIBIERE_PLUS= (26).
+
+=LBFGS= takes the line-search-free eOn step, whose first step probes
+curvature. Outside a cell filter, ~eon_cap=False~ with a positive
+=maxstep= selects ASE length control and a fixed inverse Hessian
+=I / alpha= instead. =alpha= must be positive and finite. =memory=
+defaults to 100. =maxstep= above 1 Å raises =ValueError=.
+~use_line_search=True~ runs strong Wolfe search. A cell filter does
+too, including when =eon_cap= is false and =use_line_search= is false.
+=FIRE= and =FIRE2= take ASE's time-step arguments. A positive =maxstep=
+is a Euclidean cap, or a cap on each component with ~use_abc=True~ on
+=FIRE2=. =FIRE= passes =Nmin + 1= because the session counts the
+current downhill step before the comparison ASE makes after it. =FIRE2=
+floors the time step at =0.02 * dt=, ASE's =dtmin= for that =dt=.
+=BFGS= scales the value and gradient by =1 / alpha=, so its search
+opens at =-g / alpha=. The default strong Wolfe search can lengthen
+that step when the scaled curvature is weak, which ASE's =BFGS= does
+not do. ~linesearch="backtracking"~ only shortens it. =alpha= defaults
+to 70.
+=step(forces)= accepts the legacy argument and ignores it. The
+calculator supplies the forces.
 
 =run= returns a Python =bool=. =True= means the force criterion was
 met.
-=NotImplementedError= means =restart=, =read=, or =dump= on a class
-other than =BFGSLineSearch= and =LBFGSLineSearch=, or a Hessian
-optimizer called without =hessian=. Those two classes replay an rgmin
-evaluation log from =restart=. Both run ~linesearch="ase"~, a port of
+
+=restart= writes an evaluation log, format =rgmin-replay-1=, and
+=read= replays it. =BFGSLineSearch= and =LBFGSLineSearch= write their
+own log, format =rgmin-ase-linesearch-1=. A file ASE wrote, or a log
+from another class, raises =RestartError=. =dump= is ASE's JSON writer.
+=replay_trajectory= is implemented on =LBFGS= and =LBFGSLineSearch=
+only. Any other class raises =TypeError=.
+
+=BFGSLineSearch= and =LBFGSLineSearch= run ~linesearch="ase"~, a port of
 ASE's =LineSearch=, and raise =RuntimeError("LineSearch failed!")= when
 a search fails. =h0= and ~linesearch="ase"~ are opt-in =SolverConfig=
 options: =h0= scales the initial inverse Hessian of =bfgs= and =lbfgs=,
@@ -178,3 +214,43 @@ and ~linesearch="ase"~ runs ASE's search on those two methods, with
 default, bounds its step multiplier and requires ~linesearch="ase"~.
 A failed search stops the step with =Stop.LINE_SEARCH=. Omitting both
 leaves the session defaults.
+
+=LBFGS= defaults to the line-search-free eOn step and a per-atom cap.
+=eon_cap=False= selects ASE length control with fixed =H0 = I / alpha=
+and =memory= pairs. =use_line_search=True= is the strong Wolfe search,
+not ASE's =LineSearch=. =maxstep > 1= raises =ValueError=, and so
+does an =alpha= that is not positive and finite. A cell filter keeps the
+strong Wolfe search, so =eon_cap=False= leaves its step rule alone.
+=BFGS= scales the energy by =1 / alpha= and takes a per-atom cap.
+=maxstep > 1= warns. =FIRE= and =FIRE2= take the ASE constructor
+keywords. Their =maxstep= is the Euclidean length of the step, or
+each component when =FIRE2(use_abc=True)=. =FIRE2= floors the time step
+at =0.02 * dt=, which is ASE's =dtmin= default at =dt=0.1=, and refuses
+a =dtmin= that says otherwise. =QuickMin= corresponds to ASE =MDMin=: =dt=
+is the Euler step and =maxstep= is per atom.
+=Newton=, =RFO=, and =Dogleg= require an explicit =hessian= callable.
+=PSO= is not a local force relaxation.
+~Optimizer(method=...)~ is the raw session. With the default method
+it is the eOn L-BFGS step, not ASE length control.
+
+The session gtol is 0, so =fmax= is the convergence test.
+
+| Class | ASE class | Step cap |
+|---+---+---|
+| =LBFGS= | =LBFGS= | per atom, capped eOn step |
+| =BFGS= | =BFGS= | per atom |
+| =FIRE= | =FIRE= | Euclidean |
+| =FIRE2= | =FIRE2= | Euclidean, or per component with =use_abc= |
+| =QuickMin= | =MDMin= | per atom |
+| =CG= and the other conjugate-gradient classes | none | per atom |
+| =SD=, =Adam=, =BB=, =DIIS=, =SR1=, =SR2= | none | per atom |
+| =Newton=, =RFO=, =Dogleg= | =RFO= only | per atom |
+| =Optimizer= | none | per atom, eOn L-BFGS by default |
+| =PSO= | none | per atom; not a local relaxation |
+
+ABI minor 82 adds =rgmin_solver_set_fire_config=. The Python session
+exposes it as =set_fire_config=, =rgmin_solver_set_fixed_h0= as
+=set_fixed_h0=, and =forget=, =pair_count=, =push_pair=, =set_maxmove=,
+=set_atom_maxmove=, =set_lbfgs_scaled=, =set_fire_preset=, and
+=set_fire_abc=. Each claims the session as =step= does, so a call while
+a step runs, or from inside its callback, raises =RuntimeError=.
