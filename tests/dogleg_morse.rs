@@ -186,6 +186,51 @@ fn run_method(
     }
 }
 
+/// A quartic rejects the first trial at radius 0.2. Its Hessian is still
+/// valid at the centre when the radius shrinks for the second trial.
+#[test]
+fn dogleg_reuses_only_the_hessian_of_an_unchanged_rejected_centre() {
+    for reset in ["same", "rebase", "forget", "move"] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = Arc::clone(&calls);
+        let surface = HessianOracle::unbounded(
+            3,
+            |x| {
+                let mut g = x.to_owned();
+                g[0] += 1.0 + 1200.0 * x[0].powi(3);
+                (x[0] + 0.5 * x.dot(&x) + 300.0 * x[0].powi(4), g)
+            },
+            move |x| {
+                observed.fetch_add(1, Ordering::Relaxed);
+                let mut h = Array2::eye(3);
+                h[[0, 0]] += 3600.0 * x[0].powi(2);
+                h
+            },
+        );
+        let mut settings = control(1e-10, 20);
+        settings.istep = 0.2;
+        let mut solver = Solver::new(Method::Dogleg, settings, 3);
+        let mut x = Array1::<f64>::zeros(3);
+        solver.step_hess(&surface, &mut x).unwrap();
+        assert_eq!(x[0], 0.0);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        match reset {
+            "rebase" => solver.rebase(),
+            "forget" => solver.forget(),
+            "move" => x[0] = 1e-16,
+            _ => {}
+        }
+        let trial = solver.step_hess(&surface, &mut x).unwrap();
+        if reset == "same" {
+            assert!(trial.value < 0.0);
+            assert!(x[0] < 0.0);
+            assert_eq!(calls.load(Ordering::Relaxed), 1);
+            solver.step_hess(&surface, &mut x).unwrap();
+        }
+        assert_eq!(calls.load(Ordering::Relaxed), 2, "{reset}");
+    }
+}
+
 /// Thirty-two atoms, each 1 Å off the origin. A Euclidean ceiling of 0.2
 /// cannot reach the bowl inside a short budget. The per-atom cap of 0.2
 /// still limits every accepted move.
