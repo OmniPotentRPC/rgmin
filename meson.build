@@ -114,21 +114,33 @@ endif
 rgmin_cargo = custom_target(
     'rgmin-cargo',
     input: files('Cargo.toml', 'src/lib.rs'),
-    depend_files: files('Cargo.lock') + files(_rgmin_meta) + files(_rgmin_rs) + files(_rgmin_inc),
+    depend_files: files('Cargo.lock') + files(_rgmin_meta) + files(_rgmin_rs) + files(
+        _rgmin_inc,
+    ),
     output: [_cargo_shared, _cargo_static],
     command: [
         _py,
         files('scripts/meson_cargo_build.py'),
-        '--cargo', cargo_prog.full_path(),
-        '--src-root', _msproot,
-        '--target-dir', meson.current_build_dir() / 'cargo-target',
-        '--toolchain-hash-vars', 'CC,CXX,AR,CFLAGS,CXXFLAGS,CPPFLAGS,CMAKE_TOOLCHAIN_FILE,RGMIN_NATIVE_TOOLCHAIN',
-        '--profile', _profile,
-        '--features', ','.join(_rgmin_features),
-        '--shared-name', _cargo_shared,
-        '--static-name', _cargo_static,
-        '--out-shared', '@OUTPUT0@',
-        '--out-static', '@OUTPUT1@',
+        '--cargo',
+        cargo_prog.full_path(),
+        '--src-root',
+        _msproot,
+        '--target-dir',
+        meson.current_build_dir() / 'cargo-target',
+        '--toolchain-hash-vars',
+        'CC,CXX,AR,CFLAGS,CXXFLAGS,CPPFLAGS,CMAKE_TOOLCHAIN_FILE,RGMIN_NATIVE_TOOLCHAIN',
+        '--profile',
+        _profile,
+        '--features',
+        ','.join(_rgmin_features),
+        '--shared-name',
+        _cargo_shared,
+        '--static-name',
+        _cargo_static,
+        '--out-shared',
+        '@OUTPUT0@',
+        '--out-static',
+        '@OUTPUT1@',
     ],
     env: _cargo_env,
     console: true,
@@ -162,9 +174,17 @@ if not meson.is_subproject() and 'capi' in _rgmin_features
     # Use the C linker on the archive, as a parent project does.
     test(
         'c-archive',
-        executable('c-archive', 'tests/cinstall/smoke.c', dependencies: rgmin_dep),
+        executable(
+            'c-archive',
+            'tests/cinstall/smoke.c',
+            dependencies: rgmin_dep,
+        ),
     )
-    install_subdir('include', install_dir: get_option('includedir'), strip_directory: true)
+    install_subdir(
+        'include',
+        install_dir: get_option('includedir'),
+        strip_directory: true,
+    )
     pkg = import('pkgconfig')
     pkg.generate(
         name: 'rgmin',
@@ -183,7 +203,13 @@ if fortran_opt.enabled()
         'test_finalize',
         files('tests/fortran/test_finalize.f90', 'tests/fortran/free_counter.c'),
         include_directories: _incdir,
-        fortran_args: ['-std=f2008', '-Wall', '-Wextra', '-Werror', '-fcheck=all'],
+        fortran_args: [
+            '-std=f2008',
+            '-Wall',
+            '-Wextra',
+            '-Werror',
+            '-fcheck=all',
+        ],
         c_args: ['-std=c11', '-Wall', '-Wextra', '-Werror'],
         # A custom_target on link_with adds its private directory as a
         # Fortran include. That directory is never created for the Cargo
