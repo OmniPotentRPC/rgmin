@@ -20,6 +20,7 @@ import re
 import subprocess
 import sys
 import time
+import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -66,6 +67,10 @@ def collect(files: list[Path]) -> tuple[dict[str, set[str]], dict[str, set[str]]
     for path in files:
         rel = str(path.relative_to(ROOT))
         text = path.read_text(errors="ignore")
+        if rel == "meerkat.toml" and "{version}" in text:
+            # Expand the release template before the URL pattern stops at the closing brace.
+            manifest = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+            text = text.replace("{version}", manifest["package"]["version"])
         for match in DOI_URL.finditer(text):
             dois.setdefault(clean_doi(match.group(1)), set()).add(rel)
         for match in DOI_ROLE.finditer(text):
