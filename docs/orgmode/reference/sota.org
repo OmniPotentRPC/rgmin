@@ -418,6 +418,49 @@ ARC, DFP, SPSA, CMA-ES, Nelder-Mead, and BOBYQA were surveyed and
 not added: DFP is dominated by BFGS already in the crate, and the
 derivative-free methods waste force calls on an analytic PES.
 
+** Rejected steps and the cost of curvature
+
+A dogleg rejection shrinks the trust radius and keeps the centre. With an
+unchanged Cartesian objective, the gradient and Hessian still describe the
+same point. The next trial can reuse both. A bit change in the coordinates
+invalidates the Hessian, as does =forget_evaluation=. Call it before a
+retry if the potential changes at fixed coordinates. Constrained steps
+and coordinate charts compute a fresh Hessian.
+
+The release tests in =tests/newton_cg_morse.rs= use 1,000 Lennard-Jones
+clusters of 38 atoms (LJ38) and 100 periodic Morse cells of 256 atoms.
+Each gradient or analytic Hessian-vector product costs one force
+equivalent. A dense Hessian costs the number of Cartesian coordinates,
+114 or 768. The table reports the mean over every start. A success meets
+the gradient threshold before spending 10,000 force equivalents. The
+thresholds are =1e-2= for LJ38 and =1e-3= for Morse, with at most 400
+and 60 iterations respectively. Each row uses the 0.2 per-atom cap.
+
+| System | Method                   | Successes | Gradients | Hessians or products | Force equivalents |
+|--------+--------------------------+-----------+-----------+----------------------+-------------------|
+| LJ38   | Dogleg, fresh Hessian    |  829/1000 |     69.93 |                69.93 |           8042.06 |
+| LJ38   | Dogleg, reuse on retry   |  877/1000 |     69.93 |                66.99 |           7706.56 |
+| LJ38   | Shifted Newton           |  883/1000 |     66.78 |                66.78 |           7679.47 |
+| LJ38   | Newton-CG                | 1000/1000 |     73.63 |               380.80 |            454.43 |
+| Morse  | Dogleg, either treatment |    99/100 |     10.22 |                10.22 |           7859.18 |
+| Morse  | Shifted Newton           |   100/100 |      8.39 |                 8.39 |           6451.91 |
+| Morse  | Newton-CG                |   100/100 |     14.44 |                34.99 |             49.43 |
+
+The 48 extra LJ38 successes come from lower Hessian cost. The gradient
+count stays the same. The capped Morse case sees no reduction. Newton-CG
+uses the analytic pair-potential product on both systems. These counts
+measure oracle work. Wall time also depends on the cost of that product.
+
+The inputs are =lj38-clusters.tgz= and =morse-bulk.tgz= at
+[[https://github.com/lode-org/optbench/tree/18fa13dcad3076f64282f5ecdd8e4ec1c121bb49/inputs/sha256][the pinned OptBench inputs]].
+Point =LJ_CON_DIR= and =MORSE_CON_DIR= at the extracted directories.
+The two rgmin revisions are =498125532fa11f8e0a4b34d4c4bd837b5d3d8973=
+and =6dc43bcf75066d68fe0c54aa8391528401301917=.
+
+#+begin_src sh :eval no :why requires the two extracted OptBench data sets
+cargo test --release --locked --features capi --test newton_cg_morse -- --ignored --nocapture --test-threads=1
+#+end_src
+
 ** Nonlinear CG
 
 Hager and Zhang 2005 (~CG_DESCENT~)

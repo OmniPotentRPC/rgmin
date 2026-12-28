@@ -45,6 +45,7 @@ meson setup "$build_dir" -Dfortran=enabled -Drgmin_features=capi --buildtype=deb
   --prefix="$prefix_dir" --libdir=lib
 meson compile -C "$build_dir"
 meson install -C "$build_dir"
+sh "$root/tests/cinstall/check-prefix.sh" "$prefix_dir"
 
 lib_dir="$root/target/debug"
 test_dir="$root/tests/fortran"

@@ -16,10 +16,8 @@ static int same(const double *got, const double *want, size_t n) {
 }
 
 int main(void) {
-    rgmin_status_t (*alias)(int64_t, double *, const double *, const double *) =
-        xts_sr1_hessian_update;
-    rgmin_status_t (*const probe)(int64_t, double *, const double *, const double *) =
-        rgmin_sr1_hessian_update;
+    typedef rgmin_status_t (*update)(int64_t, double *, const double *, const double *);
+    const update functions[] = {rgmin_sr1_hessian_update, xts_sr1_hessian_update};
     double h[9] = {1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0};
     double s[3] = {1.0, 0.0, 0.0};
     double y[3] = {2.0, 1.0, 0.5};
@@ -32,11 +30,6 @@ int main(void) {
     double y_rel[2] = {1e-10, 1.0};
     int i, j;
 
-    (void)alias;
-    if (probe == 0 || alias == 0) {
-        fprintf(stderr, "sr1 symbol missing\n");
-        return 2;
-    }
     if (RGMIN_ABI_VERSION_MINOR < 77 ||
         RGMIN_SR1_DENOMINATOR_SKIP != 1e-8 || RGMIN_HESSIAN_CURVATURE_FLOOR != 1e-12) {
         fprintf(stderr, "ABI minor %d\n", RGMIN_ABI_VERSION_MINOR);
@@ -53,9 +46,17 @@ int main(void) {
         fprintf(stderr, "hand product drifted\n");
         return 3;
     }
-    if (rgmin_sr1_hessian_update(3, h, s, y) != RGMIN_SUCCESS || !same(h, want, 9)) {
-        fprintf(stderr, "rank-one rc message [%s]\n", rgmin_last_error());
-        return 4;
+    for (size_t k = 0; k < sizeof functions / sizeof *functions; ++k) {
+        update sr1 = functions[k];
+        if (!sr1 || sr1 != functions[0]) {
+            fprintf(stderr, "sr1 symbol or alias mismatch\n");
+            return 2;
+        }
+        for (i = 0; i < 9; ++i) h[i] = (i % 4 == 0) ? 1.0 : 0.0;
+        if (sr1(3, h, s, y) != RGMIN_SUCCESS || !same(h, want, 9)) {
+            fprintf(stderr, "rank-one rc message [%s]\n", rgmin_last_error());
+            return 4;
+        }
     }
 
     memcpy(saved, kept, sizeof saved);

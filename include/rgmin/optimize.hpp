@@ -22,6 +22,7 @@
 #include <atomic>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -378,6 +379,43 @@ inline DLManagedTensorVersioned* borrow_cpu_f64(double* data, std::size_t n) {
     return rgmin_tensor_borrow_cpu_f64(data, n);
 }
 
+/// Releases the descriptor created by borrow_cpu_f64. The caller owns the data.
+struct TensorDeleter {
+    void operator()(DLManagedTensorVersioned* tensor) const noexcept {
+        rgmin_tensor_free(tensor);
+    }
+};
+
+/// Move-only owner of a tensor descriptor. Its buffer must outlive the handle.
+using TensorHandle = std::unique_ptr<DLManagedTensorVersioned, TensorDeleter>;
+
+namespace detail {
+
+struct EigenBuffers {
+    TensorHandle point;
+    TensorHandle seed;
+    TensorHandle modes;
+    TensorHandle values;
+
+    EigenBuffers(char const* name, rgmin_hvp_fn hvp, double const* x, double const* start,
+                 double* vectors, double* eigenvalues, std::size_t n, std::size_t k,
+                 void const* pairs) {
+        if (!hvp || !x || !start || !vectors || !eigenvalues || !pairs || k == 0 || n == 0 ||
+            n > std::numeric_limits<std::size_t>::max() / k) {
+            throw std::invalid_argument(std::string(name) + ": bad block");
+        }
+        point.reset(borrow_cpu_f64(const_cast<double*>(x), n));
+        seed.reset(borrow_cpu_f64(const_cast<double*>(start), n * k));
+        modes.reset(borrow_cpu_f64(vectors, n * k));
+        values.reset(borrow_cpu_f64(eigenvalues, k));
+        if (!point || !seed || !modes || !values) {
+            throw std::invalid_argument(std::string(name) + ": null buffer");
+        }
+    }
+};
+
+}  // namespace detail
+
 /// k lowest eigenpairs of a symmetric product. `seed` and `modes` are
 /// row-major n-by-k. `values` and `pairs` have length k. Block LOBPCG
 /// (Knyazev 2001). Throws on a refused call. ABI minor 39.
@@ -387,28 +425,10 @@ inline void lowest_eigenpairs(rgmin_hvp_fn hvp, void* user, double const* x,
                               rgmin_eigen_params_t const* params,
                               rgmin_eigen_options_t const* options,
                               rgmin_eigenpair_t* pairs) {
-    if (hvp == nullptr || x == nullptr || seed == nullptr || modes == nullptr ||
-        values == nullptr || pairs == nullptr || k == 0 || n == 0 ||
-        n > static_cast<std::size_t>(-1) / k) {
-        throw std::invalid_argument("rgmin_lowest_eigenpairs: bad block");
-    }
-    auto* xt = rgmin_tensor_borrow_cpu_f64(const_cast<double*>(x), n);
-    auto* st = rgmin_tensor_borrow_cpu_f64(const_cast<double*>(seed), n * k);
-    auto* mt = rgmin_tensor_borrow_cpu_f64(modes, n * k);
-    auto* vt = rgmin_tensor_borrow_cpu_f64(values, k);
-    if (xt == nullptr || st == nullptr || mt == nullptr || vt == nullptr) {
-        rgmin_tensor_free(xt);
-        rgmin_tensor_free(st);
-        rgmin_tensor_free(mt);
-        rgmin_tensor_free(vt);
-        throw std::invalid_argument("rgmin_lowest_eigenpairs: null buffer");
-    }
+    detail::EigenBuffers block("rgmin_lowest_eigenpairs", hvp, x, seed, modes, values, n, k, pairs);
     rgmin_status_t status = rgmin_lowest_eigenpairs(
-        hvp, user, xt, st, mt, vt, params, options, pairs, k);
-    rgmin_tensor_free(xt);
-    rgmin_tensor_free(st);
-    rgmin_tensor_free(mt);
-    rgmin_tensor_free(vt);
+        hvp, user, block.point.get(), block.seed.get(), block.modes.get(), block.values.get(),
+        params, options, pairs, k);
     if (status != RGMIN_SUCCESS) {
         char const* msg = rgmin_last_error();
         throw std::invalid_argument(msg != nullptr ? msg
@@ -424,28 +444,11 @@ inline void lowest_eigenpairs_ex(rgmin_hvp_fn hvp, void* user, rgmin_precond_fn 
                                  rgmin_eigen_params_t const* params,
                                  rgmin_eigen_options_t const* options,
                                  rgmin_eigenpair_ex_t* pairs) {
-    if (hvp == nullptr || x == nullptr || seed == nullptr || modes == nullptr ||
-        values == nullptr || pairs == nullptr || k == 0 || n == 0 ||
-        n > static_cast<std::size_t>(-1) / k) {
-        throw std::invalid_argument("rgmin_lowest_eigenpairs_ex: bad block");
-    }
-    auto* xt = rgmin_tensor_borrow_cpu_f64(const_cast<double*>(x), n);
-    auto* st = rgmin_tensor_borrow_cpu_f64(const_cast<double*>(seed), n * k);
-    auto* mt = rgmin_tensor_borrow_cpu_f64(modes, n * k);
-    auto* vt = rgmin_tensor_borrow_cpu_f64(values, k);
-    if (xt == nullptr || st == nullptr || mt == nullptr || vt == nullptr) {
-        rgmin_tensor_free(xt);
-        rgmin_tensor_free(st);
-        rgmin_tensor_free(mt);
-        rgmin_tensor_free(vt);
-        throw std::invalid_argument("rgmin_lowest_eigenpairs_ex: null buffer");
-    }
+    detail::EigenBuffers block("rgmin_lowest_eigenpairs_ex", hvp, x, seed, modes, values, n, k,
+                              pairs);
     rgmin_status_t status = rgmin_lowest_eigenpairs_ex(
-        hvp, user, precond, precond_user, xt, st, mt, vt, params, options, pairs, k);
-    rgmin_tensor_free(xt);
-    rgmin_tensor_free(st);
-    rgmin_tensor_free(mt);
-    rgmin_tensor_free(vt);
+        hvp, user, precond, precond_user, block.point.get(), block.seed.get(), block.modes.get(),
+        block.values.get(), params, options, pairs, k);
     if (status != RGMIN_SUCCESS) {
         char const* msg = rgmin_last_error();
         throw std::invalid_argument(msg != nullptr ? msg

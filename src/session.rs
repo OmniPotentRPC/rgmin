@@ -981,6 +981,8 @@ pub struct Solver {
     #[cfg(feature = "highs")]
     equalities: Vec<(Vec<(usize, f64)>, f64)>,
     last_pos: Option<Array1<f64>>,
+    // A rejected dogleg trial changes the radius but leaves the centre intact.
+    dogleg_retry: Option<Box<Array2<f64>>>,
     last_value: f64,
     last_grad: Array1<f64>,
     last_egrad: Array1<f64>,
@@ -1278,6 +1280,7 @@ impl Solver {
             #[cfg(feature = "highs")]
             equalities: Vec::new(),
             last_pos: None,
+            dogleg_retry: None,
             last_value: 0.0,
             last_grad: Array1::zeros(dim),
             last_egrad: Array1::zeros(0),
@@ -3629,7 +3632,7 @@ impl Solver {
             .zip(had.iter())
             .any(|(a, b)| a.to_bits() != b.to_bits())
         {
-            self.last_pos = None;
+            self.forget_point();
             self.rebase_gromacs_lbfgs();
             self.remember(x, value, &grad);
         }
@@ -3748,8 +3751,26 @@ impl Solver {
         }
     }
 
+    fn forget_point(&mut self) {
+        self.last_pos = None;
+        self.dogleg_retry = None;
+    }
+
+    fn plain_dogleg(&self) -> bool {
+        matches!(self.inner, Inner::Dogleg { .. })
+            && self.manifold == ManifoldKind::Euclidean
+            && self.chart.is_none()
+            && self.frozen.is_none()
+            && self.constraints.is_none()
+            && self.level_set.is_none()
+            && !self.has_equalities()
+            && !self.has_coordinate_box()
+            && self.cell_layout().is_none()
+    }
+
     fn remember(&mut self, x: &Array1<f64>, value: f64, grad: &Array1<f64>) {
         self.last_pos = Some(x.clone());
+        self.dogleg_retry = None;
         self.last_value = value;
         self.last_grad = grad.clone();
         self.last_egrad = Array1::zeros(0);
@@ -3875,7 +3896,7 @@ impl Solver {
     /// for [`Control::etol`] belongs to the old oracle and is dropped.
     pub fn forget_evaluation(&mut self) {
         self.geometry_lbfgs_stiff = None;
-        self.last_pos = None;
+        self.forget_point();
         self.stops.reset();
         match &mut self.overlay {
             Overlay::QuickMin(_, session) => session.forget_last(),
@@ -3983,7 +4004,7 @@ impl Solver {
     pub fn rebase(&mut self) {
         self.istep = self.control.istep;
         self.e_hist.clear();
-        self.last_pos = None;
+        self.forget_point();
         self.stops.reset();
         self.lbfgs_burdakov = self.lbfgs_burdakov_init;
         self.lbfgs_plateau = crate::lbfgs_plateau::RepeatedAcceptedStep::new();
@@ -4001,7 +4022,7 @@ impl Solver {
         self.geometry_lbfgs_stiff = None;
         self.istep = self.control.istep;
         self.e_hist.clear();
-        self.last_pos = None;
+        self.forget_point();
         self.stops.reset();
         self.lbfgs_burdakov = self.lbfgs_burdakov_init;
         self.lbfgs_plateau = crate::lbfgs_plateau::RepeatedAcceptedStep::new();
@@ -4345,7 +4366,7 @@ impl Solver {
     /// GROMACS L-BFGS direction formed at the old point is stale.
     #[cfg(feature = "highs")]
     fn forget_clipped_start(&mut self) {
-        self.last_pos = None;
+        self.forget_point();
         self.rebase_gromacs_lbfgs();
     }
 
@@ -4399,7 +4420,9 @@ impl Solver {
         self.step_with_equalities(obj, x, Self::step_first_order)
     }
 
-    /// One Newton / RFO iteration. Hessian is rebuilt at the current `x`.
+    /// Take one second-order step. Dogleg keeps the Hessian across a radius
+    /// reduction at an unchanged Cartesian point. Call [`Self::forget_evaluation`]
+    /// before a retry if the objective changes at fixed coordinates.
     pub fn step_hess<O>(&mut self, obj: &O, x: &mut Array1<f64>) -> Result<Report>
     where
         O: HessianObjective + ?Sized,
@@ -5662,7 +5685,18 @@ impl Solver {
             }
             _ => return self.step_first_order(obj, x),
         };
-        let cached = self.same_last_x(x);
+        let retry = self.dogleg_retry.take();
+        let cached = if retry.is_some() {
+            self.plain_dogleg()
+                && self.last_pos.as_ref().is_some_and(|p| {
+                    p.len() == x.len()
+                        && p.iter()
+                            .zip(x.iter())
+                            .all(|(a, b)| a.to_bits() == b.to_bits())
+                })
+        } else {
+            self.same_last_x(x)
+        };
         if !cached {
             *x = obj.bounds().clip(x.view());
         }
@@ -5686,12 +5720,15 @@ impl Solver {
         {
             return self.report_or_escape(obj, x, value, grad);
         }
-        let mut hess = obj.hessian(x.view());
+        let mut hess = match retry {
+            Some(hess) if cached => *hess,
+            _ => obj.hessian(x.view()),
+        };
         if let Some(mask) = self.frozen_mask(hess.nrows()) {
             mask.hold_hessian(&mut hess);
         }
         if matches!(self.inner, Inner::Dogleg { .. }) {
-            return self.step_dogleg(obj, x, value, grad, &hess);
+            return self.step_dogleg(obj, x, value, grad, hess);
         }
         #[cfg(feature = "highs")]
         if self.highs {
@@ -6653,7 +6690,7 @@ impl Solver {
         x: &mut Array1<f64>,
         value: f64,
         grad: Array1<f64>,
-        hess: &ndarray::Array2<f64>,
+        hess: Array2<f64>,
     ) -> Result<Report>
     where
         O: HessianObjective + ?Sized,
@@ -6682,7 +6719,7 @@ impl Solver {
         // tangent, the trial is the retracted tangent step, and the ratio
         // compares the energy there with the tangent model.
         let curved = !self.manifold.is_flat();
-        let mut dir = self.dogleg_point(x, hess, &grad, radius);
+        let mut dir = self.dogleg_point(x, &hess, &grad, radius);
         self.kill_at(x, &mut dir);
         if let Some(mask) = self.frozen_mask(dir.len()) {
             mask.clear(&mut dir);
@@ -6724,7 +6761,7 @@ impl Solver {
         if !crate::step::finite(ft, gt.view()) {
             return Err(crate::step::non_finite());
         }
-        let pred = self.dogleg_pred(hess, &grad, &p);
+        let pred = self.dogleg_pred(&hess, &grad, &p);
         let rho = reduction_ratio(value - ft, pred);
         // No displacement cap: the boundary length is the step after the
         // box clip, as before. With a cap, the dogleg length is the one
@@ -6744,6 +6781,9 @@ impl Solver {
             self.report_or_escape(obj, x, ft, gt)
         } else {
             self.remember(x, value, &grad);
+            if self.plain_dogleg() {
+                self.dogleg_retry = Some(Box::new(hess));
+            }
             self.steps += 1;
             self.report_or_escape(obj, x, value, grad)
         }
