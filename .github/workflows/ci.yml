@@ -86,6 +86,17 @@ jobs:
       # Before any `cargo build`, so the C and C++ tests link only the
       # library they build themselves.
       - run: cargo test --locked --no-fail-fast ${{ matrix.args }}
+      - name: Link a C program to the default archive and check the installed library
+        if: matrix.name == 'capi-highs'
+        run: |
+          python -m pip install meson ninja
+          meson setup build --buildtype=debug --prefix="$PWD/dist" --libdir=lib -Dpkgconfig.relocatable=true
+          meson test -C build --print-errorlogs c-archive
+          meson install -C build
+          sh tests/cinstall/check-prefix.sh "$PWD/dist"
+          mv dist moved
+          sh tests/cinstall/check-prefix.sh "$PWD/moved"
+          test "$(PKG_CONFIG_PATH="$PWD/moved/lib/pkgconfig" pkg-config --variable=highs rgmin)" = 1
       - name: C and C++ consumers under valgrind
         if: matrix.name == 'capi'
         run: |

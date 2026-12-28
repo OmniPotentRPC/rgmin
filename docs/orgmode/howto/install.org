@@ -159,10 +159,8 @@ rgmin_dep = dependency('rgmin')
 #+end_src
 
 The ~rgmin_features~ option holds the Cargo features, ~capi,highs~ by default.
-With ~highs~, the static library holds HiGHS, which is C++.
-A C++ target that links ~rgmin_dep~ gets the C++ standard library from its linker, and a C target does not and fails to link.
-~highs~ also needs a libclang new enough for the HiGHS headers.
-For a C program, or where libclang is missing, build only ~capi~:
+The archive includes HiGHS when you enable ~highs~. The dependency then links the C++ runtime even when the program is written in C.
+HiGHS needs a libclang that can parse its headers. To build without HiGHS, set the features to ~capi~.
 
 #+begin_src bash
 meson setup build -Drgmin:rgmin_features=capi
@@ -175,6 +173,7 @@ The static archive stays in the build tree. To check both languages against a lo
 #+begin_src bash
 meson setup build --prefix "$PWD/dist" --libdir=lib -Dpkgconfig.relocatable=true
 meson compile -C build
+meson test -C build c-archive
 meson install -C build
 sh tests/cinstall/check-prefix.sh "$PWD/dist"
 export PKG_CONFIG_PATH="$PWD/dist/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
