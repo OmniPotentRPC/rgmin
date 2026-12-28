@@ -190,7 +190,7 @@ fn run_method(
 /// valid at the centre when the radius shrinks for the second trial.
 #[test]
 fn dogleg_reuses_only_the_hessian_of_an_unchanged_rejected_centre() {
-    for reset in ["same", "rebase", "forget", "move"] {
+    for reset in ["same", "rebase", "forget", "values", "move", "freeze"] {
         let calls = Arc::new(AtomicUsize::new(0));
         let observed = Arc::clone(&calls);
         let surface = HessianOracle::unbounded(
@@ -217,7 +217,9 @@ fn dogleg_reuses_only_the_hessian_of_an_unchanged_rejected_centre() {
         match reset {
             "rebase" => solver.rebase(),
             "forget" => solver.forget(),
+            "values" => solver.forget_evaluation(),
             "move" => x[0] = 1e-16,
+            "freeze" => solver.set_frozen(&[0, 0, 1]),
             _ => {}
         }
         let trial = solver.step_hess(&surface, &mut x).unwrap();
