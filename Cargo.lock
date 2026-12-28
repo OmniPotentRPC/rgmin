@@ -1388,7 +1388,7 @@ dependencies = [
 
 [[package]]
 name = "rgmin"
-version = "2.2.2"
+version = "2.3.0"
 dependencies = [
  "approx",
  "capnp",

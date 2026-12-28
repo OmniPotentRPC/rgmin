@@ -8,6 +8,81 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- towncrier release notes start -->
 
+## [2.3.0] - 2026-12-28
+
+### Added
+
+- A standalone Meson installation includes the C and C++ headers and `rgmin.pc`. The package records whether HiGHS is available. The installed C and C++ clients exercise the same ABI as a cargo-c installation.
+- Added `rgmin.optimize.ODE12r`, `MDMin`, `PreconLBFGS` and `PreconFIRE`. `ODE12r` follows the ASE 3.29 class (`rtol` 0.01, extrapolate-3 step length, no per-atom cap). `MDMin` is a session method, `mdmin`, at ABI minor 83: the time step is `istep`, the per-atom cap is the session atom cap, and a positive `maxmove` also caps the Euclidean length of the step. `PreconLBFGS` and `PreconFIRE` follow ASE 3.29: `None` and `'ID'` leave the metric off, `'Exp'` installs the exponential metric on a Cartesian 3N layout, and `precon='auto'` keeps ASE's small-system rule. Any other preconditioner kind raises `ValueError`. A restart file written by any of the four replays in a new optimizer of the same class.
+- Added a general per-iteration observer hook across the minimizers.
+
+  - Rust: `IterationObserver` on one-shot and session methods, Newton and dogleg, Newton-CG and Newton-PCG, Riemannian L-BFGS, Riemannian trust region, and the eOn CG step. The view is a flat coordinate vector plus the value, a stationarity scalar, and the Euclidean length of the accepted step. An unset observer does not allocate and is not called. A stop uses `ObserverRequested`, which `require_convergence` does not turn into `NotConverged`. PSO does not form a gradient for the observer, so that scalar is not finite, and an observed swarm evaluates the objective as often as an unobserved one.
+  - C ABI: `rgmin_control_t` carries optional `observer` and `observer_user` (ABI minor 81, layout revision 8), `RGMIN_STOP_OBSERVER` and `XTS_STOP_OBSERVER`. One-shot, Hessian, Hessian-vector, eindir, SCG and Riemannian L-BFGS entries call it. `rgmin_solver_create` does not.
+  - Python: `rgmin.minimize(..., callback=...)` receives `x`, `fun`, `nit`, `grad_norm` and `step_length`. `StopIteration` stops with `Stop.OBSERVER`, which `require_convergence=True` does not raise on.
+- C++ callers can use `rgmin::TensorHandle` to release a borrowed DLPack descriptor on return or exception. Both block eigensolvers share the same shape checks and descriptor ownership.
+- Constrained BAOAB and RATTLE integrate on any embedded manifold.
+
+  Positions move by the geodesic when every mass is the same positive number, by one RATTLE step when a curved chart has unequal or frozen masses, or by the straight RATTLE step on a flat constraint. Momenta are projected in the mass metric.
+  An affine hyperplane reproduces the flat inverse-mass step, including specular planar walls.
+  The sphere and a product of circles are covered by the same call.
+- Fortran 2008 modules `rgmin` and `rgmin_ffi` bind the C ABI, and `rgmin_capnp` binds `rgmin_control_from_capnp` for a library built with `capi` and `conf`.
+  Copies of one session handle share one owner, and the first finalizer frees it.
+  An empty L-BFGS handle returns `RGMIN_INVALID_PARAMETER` from `push` and `count`.
+  `create` and `adopt` on one stale copy attach a new owner.
+  Other copies stay dead.
+  The modules follow C ABI minor 83 and layout revision 8.
+  `set_observer` installs a Fortran observer on `rgmin_control_t`.
+  `rgmin_solver_set_cell_block`, `rgmin_solver_set_fire_config` and `RGMIN_MDMIN` are bound.
+- Meson consumers can read `rgmin_has_highs` from the subproject to check for the box and trust-region setters before compiling their own code.
+- The LAMMPS plugin `min_style rgmin` relaxes the box with `fix box/relax` and other fixes that add global degrees of freedom.
+  The box coordinates join the atom coordinates in the rgmin vector, with the fix forces as their negative gradient.
+  The per-atom cap `dmax` bounds the atoms and the fix's `vmax` bounds each box coordinate, as in `min_style cg`.
+  Methods `lbfgs`, `sd` and `bb` support it; `fire` and `fire2` refuse it, as LAMMPS damped dynamics styles do, and so does `min_modify trust`.
+- `FireConfig::with_dt_min` sets the smallest time step of a FIRE session in `Solver::set_fire_config`. A caller that shortens the current step can then keep the floor of its opening step. Without it the floor stays as before: `0.02 * dt` on the Guenole 2020 preset, unchanged on the default preset.
+- `Solver::set_cell_block(at, maxmove)` reads `[at, dim)` as cell coordinates, such as the box degrees of freedom of a variable-cell relaxation.
+  The per-atom cap groups only the atoms in triples and bounds each cell coordinate by `maxmove`.
+  `StopNorm::MaxAtom` counts each cell coordinate on its own.
+  C callers use `rgmin_solver_set_cell_block` at ABI minor 80, and `xts.h` spells it `xts_solver_set_cell_block`.
+- `Solver::set_fire_metric_kick` makes FIRE 2.0 kick and mix along the geometry metric image `P^{-1} F`. It is off by default, so the kick stays the raw force. A session that is not FIRE 2.0 returns `Error::NeedFire2`.
+- `min_style rgmin` now maps LAMMPS FIRE keyword overrides (`delaystep`, `dtgrow`, `dtshrink`, `alpha0`, `alphashrink`, `tmax`) onto rgmin through the C ABI `rgmin_solver_set_fire_config` instead of rejecting all FIRE parameter edits, while `min_modify tmin`, `halfstepback`, `initialdelay`, `vdfmax`, and non-`eulerimplicit` `integrator` values fail with one-keyword errors that name the unsupported setting.
+  From ABI minor 82, `rgmin_solver_set_fire_config` refuses an `n_min` above `PTRDIFF_MAX`, where a negative `int` converted to `size_t` lands.
+  `alpha0` may be zero. LAMMPS stores that value with no range check, and the mix multiplies by alpha, so a zero start does not grow.
+
+### Changed
+
+- A FIRE session that has stepped keeps its Guenole 2020 time-step floor when `Solver::set_fire_config` or `rgmin_solver_set_fire_config` restates the preset with a shorter `dt`: the same delay, factors and `alpha`, and the cap of ten times the opening step. rgsaddle makes this call when a dimer search retreats. Every other config still sets the floor to `0.02 * dt`.
+- Dogleg reuses the Hessian when it shrinks the trust radius at an unchanged
+  Cartesian point. Moving even one coordinate by a single bit or clearing the
+  evaluation cache forces a fresh Hessian. Call `forget_evaluation` when the
+  objective changes at fixed coordinates.
+- The crate depends on eindir-core 0.8, from 0.8.1, with the `capi` feature. Objectives written against eindir-core 0.6 do not implement this crate's traits, so a program that implements them takes eindir-core 0.8 as well, and an `eindir_objective_t` from that revision (objective layout 1) is refused by `rgmin_minimize_eindir` before a callback runs. The eindir family string remains `eindir.objective`. eindir-core 0.8.1 reports ABI minor 2 and objective layout 3. librgmin keeps re-exporting that C ABI, which now also includes `eindir_objective_descriptor`, `eindir_objective_descriptor_compatible`, and the six `eindir_try_objective_` symbols. rgpot-core 3.8.0 still depends on eindir-core 0.6 and exports those same C names, so one binary cannot link it with this crate.
+- The documentation build generates the API inventory and full manual from source and verifies their SHA-256 hashes. A clean checkout can check both without writing files.
+- `Exp` stores the Packwood et al. (2016) isotropic preconditioner `P = A ⊗ I_3` once as an `N × N` scalar CSR graph instead of a `3×` scalar-expanded `3N × 3N` CSR, cutting stored nonzeros by `3×` (`stored_nonzeros`, `csr_bytes`) and matrix-vector bandwidth by roughly `3×`.
+  Preconditioner PCG solves now precondition `Exp` with zero-fill incomplete Cholesky (`ExpPcKind::BlockIc0`, default; `ExpPcKind::Jacobi` opt-in) on 1,024-atom diagonal blocks and `Lindh`/`Ff` with exact `3 × 3` symmetric per-atom blocks, reuse workspace buffers with Rayleigh-projected warm starts (`with_warm_start`), stop at a configurable tolerance relative to the force norm (`DEFAULT_PRECON_RTOL = 1e-8`, `with_rtol`), and reduce dot products (`precon::dot`) without heap allocations.
+  `ExpParams`, `LindhParams`, `FfParams` (`with_threads`), `Solver` (`set_threads`, `threads`), and the batch helpers `Exp::assemble_batch` and `Exp::solve_batch` thread preconditioner assembly and PCG deterministically while keeping `threads = 1` serial by default.
+- `Solver::set_fire_config` and `rgmin_solver_set_fire_config` now reject a non-finite or non-positive `dt` or `dt_max`, a `dt` above `dt_max`, an `f_inc` that is not finite and greater than 1, an `f_dec` or `f_alpha` outside (0, 1), and an `alpha` outside [0, 1). Zero `alpha` is accepted. The pyo3 session binding raises `ValueError` for the same inputs.
+- `min_style rgmin` with `method fire` now applies LAMMPS's `delaystep` (default 20, mapped to `n_min`) and `alpha0` (default 0.25, mapped to `alpha`) alongside `dtgrow`, `dtshrink`, `alphashrink`, and `tmax`, replacing the previous `FireConfig::default()` values (`n_min` 5 and `alpha` 0.1).
+  Iteration counts for FIRE 1.0 runs under `min_style rgmin` change as a result.
+- `rgmin.ase.LBFGS` follows the ASE constructor. `memory` defaults to 100, `alpha` must be positive and finite, and `eon_cap=False` selects ASE length control with `H0 = I / alpha`. A cell filter keeps strong Wolfe search. `rgmin.ase.FIRE` and `rgmin.ase.FIRE2` take ASE's time-step arguments, and a positive `maxstep` is a Euclidean cap. `rgmin.ase.BFGS` scales the objective by `1/alpha`. `Solver` exposes the session controls those classes use and refuses a `push_pair` argument that is not a C-contiguous float64 array.
+- `rgmin.ase` follows the ASE 3.29 optimizer contract for evaluation-log restart and the `FIRE` and `FIRE2` constructor keywords. `LBFGS` keeps rgmin's capped eOn step by default and offers ASE length control with `eon_cap=False`. `Newton`, `RFO`, and `Dogleg` require an explicit Hessian instead of synthesizing one with finite differences.
+  ABI minor 82 adds `rgmin_solver_set_fire_config`. The Python `Solver` binds it with `set_fixed_h0`, `push_pair`, `forget`, and the step-cap and FIRE setters, and each claims the session as `step` does.
+  `tests/python/test_ase_upstream.py` runs ASE's optimizer tests over every `rgmin.ase` class.
+
+### Fixed
+
+- A capped L-BFGS step that clears its pairs after an eOn proposal that is too long or uphill now steps along the installed geometry inverse `P^{-1} F`. The scalar curvature is used only when no inverse is installed or its solve fails.
+- A negative or infinite `Solver::set_maxmove`, `rgmin_solver_set_maxmove` and Python `Solver.set_maxmove` now turn off a per-atom cap that was set earlier, as well as the default one. Before, a cap set with `set_atom_maxmove` or at construction stayed in force. The stored eOn or scaled L-BFGS length returns to 0.2.
+- Generated documentation links use the published site from `pyproject.toml`, and the public API inventory matches the current sources.
+- Kept first-order method overlay state out of the solver step stack frame, preventing undefined inactive enum storage from reaching optimized conditional loads under Valgrind.
+- Meson replaces the Rust static library only when its bytes change. An unchanged Cargo build leaves consumers up to date.
+- The 3×3 SPD block inverse in the geometry preconditioner now floors the leading 2×2 minor at eps*s^2 and the determinant at eps*s^3, where s is the largest absolute entry of the block, instead of an absolute threshold. Exact scale invariance of acceptance decisions and preconditioned actions holds for power-of-two scales, and exactly singular minors are still rejected.
+
+  `tests/precon_scaling.rs` now defines its near-zero pair-distance floor from machine epsilon (`sqrt(f64::EPSILON)`) with an explicit rationale comment, replacing a bare literal tolerance.
+- `Solver::set_fire_config` and `rgmin_solver_set_fire_config` set the Guenole 2020 time-step floor to `0.02 * dt` when they change the start step, including the published schedule. The floor had stayed at the value taken when the preset was selected. A `dt_max` supplied with the config is kept, and the default preset's floor is unchanged.
+- `rgmin.ase.BFGSLineSearch` and `rgmin.ase.LBFGSLineSearch` accept the legacy `step(forces)` argument and ignore it, as the other `rgmin.ase` classes and ASE do.
+- `rgmin.ase.FIRE2` floors the session time step at `0.02 * dt`, ASE's `dtmin` for that `dt`. The floor was set from the session's start step before `dt` was applied.
+
+
 ## [2.2.2] - 2026-12-26
 
 ### Fixed

@@ -1,1 +1,0 @@
-A FIRE session that has stepped keeps its Guenole 2020 time-step floor when `Solver::set_fire_config` or `rgmin_solver_set_fire_config` restates the preset with a shorter `dt`: the same delay, factors and `alpha`, and the cap of ten times the opening step. rgsaddle makes this call when a dimer search retreats. Every other config still sets the floor to `0.02 * dt`.

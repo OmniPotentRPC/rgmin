@@ -3,8 +3,8 @@
 
 /* Crate version. cargo cinstall ships this header. */
 #define RGMIN_H_MAJOR 2
-#define RGMIN_H_MINOR 2
-#define RGMIN_H_PATCH 2
+#define RGMIN_H_MINOR 3
+#define RGMIN_H_PATCH 0
 
 #ifdef __cplusplus
 extern "C" {
