@@ -10507,6 +10507,42 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_first_step_leaves_the_floor_to_the_next_config() {
+        let restated = FireConfig::ase()
+            .with_dt(0.05)
+            .with_dt_max(1.0)
+            .with_n_min(20)
+            .with_alpha(0.25);
+        // Only the start has a value, so the first trial is refused.
+        let hole = Oracle::unbounded(2, |x: ArrayView1<f64>| {
+            if x[0] == 1.0 {
+                (x.dot(&x), 2.0 * &x)
+            } else {
+                (f64::NAN, 2.0 * &x)
+            }
+        });
+        let obj = Oracle::unbounded(2, |x: ArrayView1<f64>| (x.dot(&x), 2.0 * &x));
+        let install: [fn(&mut Solver); 2] = [
+            |s| s.set_fire_preset(FirePreset::Guenole2020).unwrap(),
+            |s| s.set_fire_variant(FireVariant::Guenole2020),
+        ];
+        for install in install {
+            let mut solver = fire_solver(FireKind::V2);
+            install(&mut solver);
+            solver.step(&hole, &mut array![1.0, 0.5]).unwrap_err();
+            solver.set_fire_config(restated).unwrap();
+            assert_eq!(fire_state(&solver).dt_min(), 0.02 * 0.05);
+
+            let mut solver = fire_solver(FireKind::V2);
+            install(&mut solver);
+            solver.step(&obj, &mut array![1.0, 0.5]).unwrap();
+            solver.step(&hole, &mut array![1.0, 0.5]).unwrap_err();
+            solver.set_fire_config(restated).unwrap();
+            assert_eq!(fire_state(&solver).dt_min(), 0.02 * 0.1);
+        }
+    }
+
+    #[test]
     fn guenole_config_after_the_preset_uses_the_new_time_step_floor() {
         let dt = 0.03125;
         let config = FireConfig::ase()
