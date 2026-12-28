@@ -291,7 +291,7 @@ jobs:
           export LAMMPS_POTENTIALS="$HOME/lammps/potentials"
           export RGMIN_LAMMPS_LMP="$HOME/lammps/build/lmp"
           export RGMIN_LAMMPS_PLUGIN="$PWD/build-lammps/rgminplugin.so"
-          export RGMIN_LAMMPS_RUNNER="valgrind --error-exitcode=99 --track-origins=yes --quiet --suppressions=/usr/share/openmpi/openmpi-valgrind.supp"
+          export RGMIN_LAMMPS_RUNNER="valgrind --error-exitcode=99 --track-origins=yes --quiet --suppressions=/usr/share/openmpi/openmpi-valgrind.supp --suppressions=$PWD/ci/pmix_valgrind.supp"
           python -m pytest -q lammps/tests -k "not rank_counts"
 
   strong-scale:
