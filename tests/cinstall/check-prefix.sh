@@ -65,7 +65,18 @@ fi
 "$cxx" -std=c++17 -Wall -Wextra -Werror $cflags \
     tests/cinstall/smoke.cpp $libs -Wl,-rpath,"$libdir" -o "$prefix/smoke_cxx"
 
+# Exercise both SR1 entry names and the C++ ownership wrappers against
+# the installed headers. Neither consumer gets the source include path.
+# shellcheck disable=SC2086
+"$cc" -std=c11 -Wall -Wextra -Werror $cflags \
+    tests/c_sr1_hessian.c $libs -Wl,-rpath,"$libdir" -o "$prefix/sr1_c"
+# shellcheck disable=SC2086
+"$cxx" -std=c++17 -Wall -Wextra -Werror $cflags \
+    tests/cxx_headers.cpp $libs -Wl,-rpath,"$libdir" -o "$prefix/headers_cxx"
+
 export LD_LIBRARY_PATH="$libdir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+"$prefix/sr1_c"
+"$prefix/headers_cxx"
 out_c=$("$prefix/smoke_c")
 out_cxx=$("$prefix/smoke_cxx")
 mod=$(pkg-config --modversion rgmin)
