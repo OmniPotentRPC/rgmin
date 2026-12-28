@@ -5683,7 +5683,9 @@ impl Solver {
             self.plain_dogleg()
                 && self.last_pos.as_ref().is_some_and(|p| {
                     p.len() == x.len()
-                        && p.iter().zip(x.iter()).all(|(a, b)| a.to_bits() == b.to_bits())
+                        && p.iter()
+                            .zip(x.iter())
+                            .all(|(a, b)| a.to_bits() == b.to_bits())
                 })
         } else {
             self.same_last_x(x)
