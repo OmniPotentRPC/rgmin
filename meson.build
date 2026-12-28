@@ -152,6 +152,18 @@ rgmin_dep = declare_dependency(
 )
 meson.override_dependency('rgmin', rgmin_dep)
 
+if not meson.is_subproject() and 'capi' in _rgmin_features
+    install_subdir('include', install_dir: get_option('includedir'), strip_directory: true)
+    pkg = import('pkgconfig')
+    pkg.generate(
+        name: 'rgmin',
+        description: 'Local first-order minimization C ABI',
+        libraries: ['-L${libdir}', '-lrgmin'],
+        extra_cflags: ['-DUSE_RGMIN'],
+        variables: {'highs': rgmin_has_highs.to_string('1', '0')},
+    )
+endif
+
 fortran_opt = get_option('fortran')
 if fortran_opt.enabled()
     add_languages('fortran', native: false, required: true)

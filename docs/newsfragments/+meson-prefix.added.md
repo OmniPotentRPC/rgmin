@@ -1,0 +1,1 @@
+A standalone Meson installation includes the C and C++ headers and `rgmin.pc`. The package records whether HiGHS is available. The installed C and C++ clients exercise the same ABI as a cargo-c installation.
