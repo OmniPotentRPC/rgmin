@@ -7,6 +7,7 @@ import argparse
 import ast
 import dataclasses
 import difflib
+import hashlib
 import os
 import re
 import sys
@@ -16,8 +17,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ORG = ROOT / "docs" / "orgmode"
 INVENTORY = ORG / "reference" / "public-api.org"
-LLMS = ROOT / "llms.txt"
-LLMS_FULL = ROOT / "llms-full.txt"
+DOC_INDEX = ROOT / "llms.txt"
+DOC_MANUAL = ROOT / "llms-full.txt"
+HASHES = ROOT / "docs" / "reference.sha256"
 
 
 @dataclasses.dataclass(frozen=True, order=True)
@@ -2600,7 +2602,7 @@ def _text_for(path: Path, overrides: dict[Path, str] | None) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def render_llms(overrides: dict[Path, str] | None = None) -> str:
+def render_doc_index(overrides: dict[Path, str] | None = None) -> str:
     site = documentation_site()
     lines = [
         "# rgmin",
@@ -2698,7 +2700,7 @@ def org_to_markdown(text: str) -> str:
     return text.strip()
 
 
-def render_llms_full(overrides: dict[Path, str] | None = None) -> str:
+def render_doc_manual(overrides: dict[Path, str] | None = None) -> str:
     parts = [
         "# rgmin full documentation",
         "",
@@ -2727,9 +2729,9 @@ def generated() -> dict[Path, str]:
     documents = org_documents()
     inventory = render_inventory(items, documents)
     overrides = {INVENTORY: inventory}
-    full = render_llms_full(overrides)
-    short = render_llms(overrides)
-    return {INVENTORY: inventory, LLMS: short, LLMS_FULL: full}
+    full = render_doc_manual(overrides)
+    short = render_doc_index(overrides)
+    return {INVENTORY: inventory, DOC_INDEX: short, DOC_MANUAL: full}
 
 
 def _atomic_write(path: Path, text: str) -> None:
@@ -2793,24 +2795,13 @@ def _diff_summary(path: Path, current: bytes, expected: str) -> str:
     return "\n".join(lines)
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--write", action="store_true", help="replace generated files")
-    parser.add_argument(
-        "--check", action="store_true", help="fail when generated files differ"
-    )
-    args = parser.parse_args()
-    if args.write == args.check:
-        parser.error("choose exactly one of --write or --check")
-    outputs = generated()
-    if args.write:
-        for path, text in outputs.items():
-            encoded = text.encode("utf-8")
-            if path.exists() and path.read_bytes() == encoded:
-                continue
+def _write_changed(outputs: dict[Path, str]) -> None:
+    for path, text in outputs.items():
+        if not path.exists() or path.read_bytes() != text.encode("utf-8"):
             _atomic_write(path, text)
-        print(f"wrote {len(outputs)} generated documentation files")
-        return 0
+
+
+def _matches(outputs: dict[Path, str]) -> bool:
     stale = False
     for path, text in outputs.items():
         rel = relative(path)
@@ -2821,14 +2812,45 @@ def main() -> int:
         if path == INVENTORY:
             current = _inventory_bytes(path)
             if current is None:
-                return 1
+                return False
         else:
             current = path.read_bytes()
         if current != text.encode("utf-8"):
             print(f"{rel} is stale; run scripts/generate_docs_inventory.py --write")
             print(_diff_summary(path, current, text))
             stale = True
-    return 1 if stale else 0
+    return not stale
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--write", action="store_true", help="update the index, hashes and references")
+    mode.add_argument("--check", action="store_true", help="verify all tracked and present files")
+    mode.add_argument("--build", action="store_true", help="build references from verified sources")
+    args = parser.parse_args()
+    outputs = generated()
+    references = {path: outputs[path] for path in (INVENTORY, DOC_MANUAL)}
+    tracked = {
+        DOC_INDEX: outputs[DOC_INDEX],
+        HASHES: "".join(
+            f"{hashlib.sha256(text.encode('utf-8')).hexdigest()}  {relative(path)}\n"
+            for path, text in references.items()
+        ),
+    }
+    if args.write:
+        _write_changed({**references, **tracked})
+        return 0
+    # A clean checkout only has the index and hashes. Check every reference
+    # present on disk too, without creating missing files or touching mtimes.
+    expected = dict(tracked)
+    if args.check:
+        expected.update((p, t) for p, t in references.items() if p.exists())
+    if not _matches(expected):
+        return 1
+    if args.build:
+        _write_changed(references)
+    return 0
 
 
 if __name__ == "__main__":

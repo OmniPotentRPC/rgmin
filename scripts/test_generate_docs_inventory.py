@@ -86,7 +86,7 @@ class DocsUrlTests(unittest.TestCase):
 
     def test_rendered_links_stay_on_the_published_site(self) -> None:
         site = inventory.documentation_site()
-        text = inventory.render_llms()
+        text = inventory.render_doc_index()
         # Split the scheme so this source has no truncated address for the link check.
         urls = re.findall("https://" + r"[^)\s]+", text)
         self.assertGreater(len(urls), 1)
@@ -766,25 +766,76 @@ class InventoryWordingTests(unittest.TestCase):
         text = inventory.render_inventory(items, inventory.org_documents()).lower()
         self.assertNotIn("regenerate", text)
         self.assertNotIn("landed", text)
-        guide_path = inventory.ROOT / "AGENTS.md"
+        guide_path = inventory.ORG / "contributing" / "index.org"
         if guide_path.is_file():
             guide = guide_path.read_text(encoding="utf-8").lower()
             self.assertNotIn("regenerate", guide)
             self.assertNotIn("landed", guide)
 
 
-def _run_check() -> int:
+def _run_inventory(mode: str) -> int:
     old = sys.argv
-    sys.argv = ["generate_docs_inventory.py", "--check"]
+    sys.argv = ["generate_docs_inventory.py", mode]
     try:
         return inventory.main()
     finally:
         sys.argv = old
 
 
+def _run_check() -> int:
+    return _run_inventory("--check")
+
+
+class ReferenceBuildTests(unittest.TestCase):
+    def test_build_requires_fresh_hashes_and_preserves_unchanged_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
+            root = Path(tmp)
+            stack.enter_context(mock.patch.object(inventory, "ROOT", root))
+            for attr in ("INVENTORY", "DOC_INDEX", "DOC_MANUAL", "HASHES"):
+                path = root / getattr(inventory, attr).name
+                stack.enter_context(mock.patch.object(inventory, attr, path))
+            files = {
+                inventory.INVENTORY: "Public API\n",
+                inventory.DOC_INDEX: "Index\n",
+                inventory.DOC_MANUAL: "Full documentation\n",
+            }
+            stack.enter_context(mock.patch.object(inventory, "generated", return_value=files))
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            self.assertEqual(_run_inventory("--write"), 0)
+            refs = (inventory.INVENTORY, inventory.DOC_MANUAL)
+            hashes = inventory.HASHES.read_bytes()
+            for path in refs:
+                path.unlink()
+            self.assertEqual(_run_check(), 0)
+            self.assertFalse(any(path.exists() for path in refs))
+            inventory.HASHES.write_bytes(b"invalid\n")
+            self.assertEqual(_run_check(), 1)
+            self.assertEqual(_run_inventory("--build"), 1)
+            self.assertFalse(any(path.exists() for path in refs))
+            inventory.HASHES.write_bytes(hashes)
+            self.assertEqual(_run_inventory("--build"), 0)
+            stamp = 1_600_000_000_000_000_000
+            for path in refs:
+                self.assertEqual(path.read_bytes(), files[path].encode("utf-8"))
+                os.utime(path, ns=(stamp, stamp))
+            self.assertEqual(_run_inventory("--build"), 0)
+            for path in refs:
+                self.assertEqual(path.stat().st_mtime_ns, stamp)
+                files[path] += "Changed\n"
+                self.assertEqual(_run_inventory("--build"), 1)
+                self.assertEqual(path.stat().st_mtime_ns, stamp)
+                files[path] = path.read_text(encoding="utf-8")
+
+
 class CheckLeavesTrackedFilesTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        if not inventory.INVENTORY.exists() or not inventory.DOC_MANUAL.exists():
+            if _run_inventory("--build") != 0:
+                raise RuntimeError("documentation hashes differ from the rendered sources")
+
     def setUp(self) -> None:
-        self.paths = (inventory.INVENTORY, inventory.LLMS, inventory.LLMS_FULL)
+        self.paths = (inventory.INVENTORY, inventory.DOC_INDEX, inventory.DOC_MANUAL)
         self.saved = {
             path: (path.read_bytes(), path.stat().st_mtime_ns) for path in self.paths
         }
@@ -807,7 +858,7 @@ class CheckLeavesTrackedFilesTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual(path.stat().st_mtime_ns, stamp)
-        for other in (inventory.LLMS, inventory.LLMS_FULL):
+        for other in (inventory.DOC_INDEX, inventory.DOC_MANUAL):
             data, mtime = self.saved[other]
             self.assertEqual(other.read_bytes(), data)
             self.assertEqual(other.stat().st_mtime_ns, mtime)
@@ -841,7 +892,7 @@ class CheckLeavesTrackedFilesTests(unittest.TestCase):
         def boom(*_args: object, **_kwargs: object) -> str:
             raise RuntimeError("forced render failure")
 
-        with mock.patch.object(inventory, "render_llms_full", boom):
+        with mock.patch.object(inventory, "render_doc_manual", boom):
             with self.assertRaises(RuntimeError):
                 _run_check()
         self.assertEqual(path.read_bytes(), before)
