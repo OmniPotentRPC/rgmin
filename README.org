@@ -106,7 +106,7 @@ The Fortran 2008 modules ~rgmin~ and ~rgmin_ffi~ bind the C ABI.
 ~rgmin_capnp~ binds ~rgmin_control_from_capnp~.
 Cargo builds the C ABI library with ~--features capi~.
 Meson then builds the Fortran modules with ~-Dfortran=enabled -Drgmin_features=capi~.
-The [[https://rgmin.rgoswami.me/howto/fortran.html][Fortran guide]] covers the build, the handles and the callbacks.
+The [[https://github.com/OmniPotentRPC/rgmin/blob/develop/docs/orgmode/howto/fortran.org][Fortran guide on the develop branch]] covers the build, the handles and the callbacks.
 
 ** Python and ASE
 
