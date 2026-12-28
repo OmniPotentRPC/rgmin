@@ -581,6 +581,22 @@ auto report = rgmin::minimize_fn(eval, grad, user, x, ctrl,
 xtensor callers include ~xts/xtensor.hpp~, which adapts ~xt::xarray~ to
 the same ~rgmin_minimize~ entry. There is no solver in the header.
 
+For a borrowed CPU vector, keep the doubles alive and at a fixed address
+until the last solver call. The descriptor has a separate lifetime.
+
+#+begin_src cpp
+#include <rgmin/optimize.hpp>
+#include <vector>
+
+std::vector<double> xyz{1.0, 0.0, 0.0};
+rgmin::TensorHandle point{rgmin::borrow_cpu_f64(xyz.data(), xyz.size())};
+#+end_src
+
+Check ~point~ before passing ~point.get()~ to a C function. Moving the
+handle transfers ownership of the descriptor. Destroying it releases
+the descriptor once. The vector still owns all three doubles. Resizing
+the vector while the solver uses the pointer can invalidate that pointer.
+
 ** Manifold
 
 #+begin_src c
