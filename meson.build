@@ -98,6 +98,11 @@ else
     error('missing rgmin include headers')
 endif
 
+# Report exactly the feature tokens passed to Cargo so consumers can
+# check the box and trust-region setters during configuration.
+_rgmin_features = get_option('rgmin_features').replace(',', ' ').split()
+rgmin_has_highs = 'highs' in _rgmin_features
+
 # The shared library is the C ABI users link. Install it from this
 # build. The static archive stays a link input and is not installed.
 rgmin_cargo = custom_target(
@@ -113,7 +118,7 @@ rgmin_cargo = custom_target(
         '--target-dir', meson.current_build_dir() / 'cargo-target',
         '--toolchain-hash-vars', 'CC,CXX,AR,CFLAGS,CXXFLAGS,CPPFLAGS,CMAKE_TOOLCHAIN_FILE,RGMIN_NATIVE_TOOLCHAIN',
         '--profile', _profile,
-        '--features', get_option('rgmin_features'),
+        '--features', ','.join(_rgmin_features),
         '--shared-name', _cargo_shared,
         '--static-name', _cargo_static,
         '--out-shared', '@OUTPUT0@',
