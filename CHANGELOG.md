@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- towncrier release notes start -->
 
+## [2.3.1] - 2026-12-28
+
+### Fixed
+
+- Synced `python/rgmin/_core.pyi` with the `rgmin.minimize` callback `types.SimpleNamespace` signature and added a narrow Valgrind Memcheck suppression for OpenMPI 5 / PMIx `pmix_ptl_base_send_handler` `writev` padding bytes in the LAMMPS plugin CI suite.
+
+
 ## [2.3.0] - 2026-12-28
 
 ### Added
