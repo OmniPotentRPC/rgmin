@@ -3248,6 +3248,8 @@ pub unsafe extern "C" fn rgmin_solver_set_fire_abc(solver: *mut rgmin_solver_t, 
 /// FIRE integrator parameters. Clears the velocity and keeps the
 /// two-step overshoot cap as it was. On `RGMIN_FIRE_PRESET_GUENOLE2020`
 /// the time-step floor becomes `0.02 * dt`; a supplied `dt_max` is kept.
+/// On a session that has stepped, parameters that restate the preset and
+/// its cap with a shorter `dt` keep the floor of the opening step.
 /// ABI minor 82. Returns 0, or 1 on a null session, a session that is
 /// not FIRE, or a parameter outside its range: `dt` and `dt_max` finite
 /// and positive with `dt <= dt_max`, `n_min` at most `isize::MAX`,
@@ -3298,6 +3300,7 @@ pub unsafe extern "C" fn rgmin_solver_set_fire_config(
     let config = crate::FireConfig {
         dt,
         dt_max,
+        dt_min: None,
         n_min,
         f_inc,
         f_dec,
