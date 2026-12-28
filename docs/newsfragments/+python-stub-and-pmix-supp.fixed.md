@@ -1,0 +1,1 @@
+Synced `python/rgmin/_core.pyi` with the `rgmin.minimize` callback `types.SimpleNamespace` signature and added a narrow Valgrind Memcheck suppression for OpenMPI 5 / PMIx `pmix_ptl_base_send_handler` `writev` padding bytes in the LAMMPS plugin CI suite.
