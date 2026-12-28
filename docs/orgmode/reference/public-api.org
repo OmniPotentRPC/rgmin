@@ -1128,7 +1128,7 @@ reference entry and a documentation location.
 | ~adam_with~ | function | ~pub const fn adam_with(beta1: f64, beta2: f64, eps: f64) -> Self {~ | ~src/method.rs:316~ | ~docs/orgmode/reference/public-api.org~ |
 | ~add~ | function | ~fn add(self, rhs: Self) -> Self::Output {~ | ~src/inverse_laplace.rs:363~ | ~docs/orgmode/reference/public-api.org~ |
 | ~add~ | function | ~pub fn add(&mut self, v: f64) {~ | ~src/vecops.rs:1029~ | ~docs/orgmode/reference/public-api.org~ |
-| ~add_equality~ | function | ~pub fn add_equality(&mut self, coefficients: Vec<(usize, f64)>, rhs: f64) -> bool {~ | ~src/session.rs:2810~ | ~docs/orgmode/howto/session.org~ |
+| ~add_equality~ | function | ~pub fn add_equality(&mut self, coefficients: Vec<(usize, f64)>, rhs: f64) -> bool {~ | ~src/session.rs:2813~ | ~docs/orgmode/howto/session.org~ |
 | ~add_prod~ | function | ~pub fn add_prod(&mut self, a: f64, b: f64) {~ | ~src/vecops.rs:1036~ | ~docs/orgmode/reference/public-api.org~ |
 | ~add_up~ | function | ~pub fn add_up(a: f64, b: f64) -> f64 {~ | ~src/inverse_laplace.rs:465~ | ~docs/orgmode/reference/public-api.org~ |
 | ~adjoint_functional_bar~ | function | ~pub fn adjoint_functional_bar(~ | ~src/certificate.rs:328~ | ~docs/orgmode/reference/public-api.org~ |
@@ -1203,7 +1203,7 @@ reference entry and a documentation location.
 | ~capped_limit~ | function | ~pub fn capped_limit(self) -> Option<f64> {~ | ~src/lbfgs.rs:255~ | ~docs/orgmode/reference/public-api.org~ |
 | ~cartesian~ | function | ~pub fn cartesian(pos: &'a [f64], mode: RigidMode) -> Self {~ | ~src/rigid/mode.rs:68~ | ~docs/orgmode/reference/public-api.org~ |
 | ~cauchy_point~ | function | ~pub fn cauchy_point(hess: &Array2<f64>, grad: &Array1<f64>, delta: f64) -> Array1<f64> {~ | ~src/trust.rs:70~ | ~docs/orgmode/reference/public-api.org~ |
-| ~cell_block~ | function | ~pub fn cell_block(&self) -> Option<(usize, f64)> {~ | ~src/session.rs:8357~ | ~docs/orgmode/reference/public-api.org~ |
+| ~cell_block~ | function | ~pub fn cell_block(&self) -> Option<(usize, f64)> {~ | ~src/session.rs:8397~ | ~docs/orgmode/reference/public-api.org~ |
 | ~centered_matrix~ | function | ~pub fn centered_matrix(m: usize, n: usize, rows: bool) -> Self {~ | ~src/manifold/mod.rs:582~ | ~docs/orgmode/reference/public-api.org~ |
 | ~certified_bar~ | function | ~pub const fn certified_bar(self) -> Option<f64> {~ | ~src/inverse_laplace.rs:666~ | ~docs/orgmode/reference/public-api.org~ |
 | ~certified_bar~ | function | ~pub const fn certified_bar(&self) -> Option<f64> {~ | ~src/inverse_laplace.rs:1215~ | ~docs/orgmode/reference/public-api.org~ |
@@ -1223,11 +1223,11 @@ reference entry and a documentation location.
 | ~classify~ | function | ~pub fn classify(&self, grad: f64, n_free: usize) -> crate::report::Status {~ | ~src/control.rs:431~ | ~docs/orgmode/reference/public-api.org~ |
 | ~clear~ | function | ~pub fn clear(&mut self) {~ | ~src/lbfgs/direction.rs:115~ | ~docs/orgmode/reference/python.org~ |
 | ~clear_constraint_shrinks~ | function | ~pub fn clear_constraint_shrinks(&mut self) {~ | ~src/gromacs.rs:315~ | ~docs/orgmode/reference/public-api.org~ |
-| ~clear_distance_constraints~ | function | ~pub fn clear_distance_constraints(&mut self) {~ | ~src/session.rs:8857~ | ~docs/orgmode/howto/session.org~ |
-| ~clear_equalities~ | function | ~pub fn clear_equalities(&mut self) -> bool {~ | ~src/session.rs:2832~ | ~docs/orgmode/howto/session.org~ |
-| ~clear_exp~ | function | ~pub fn clear_exp(&mut self) {~ | ~src/session.rs:8816~ | ~docs/orgmode/howto/session.org~ |
-| ~clear_level_set~ | function | ~pub fn clear_level_set(&mut self) {~ | ~src/session.rs:8881~ | ~docs/orgmode/howto/level-set.org~ |
-| ~clear_precon~ | function | ~pub fn clear_precon(&mut self) {~ | ~src/session.rs:1740~ | ~docs/orgmode/howto/precon.org~, ~docs/orgmode/reference/architecture.org~ |
+| ~clear_distance_constraints~ | function | ~pub fn clear_distance_constraints(&mut self) {~ | ~src/session.rs:8897~ | ~docs/orgmode/howto/session.org~ |
+| ~clear_equalities~ | function | ~pub fn clear_equalities(&mut self) -> bool {~ | ~src/session.rs:2835~ | ~docs/orgmode/howto/session.org~ |
+| ~clear_exp~ | function | ~pub fn clear_exp(&mut self) {~ | ~src/session.rs:8856~ | ~docs/orgmode/howto/session.org~ |
+| ~clear_level_set~ | function | ~pub fn clear_level_set(&mut self) {~ | ~src/session.rs:8921~ | ~docs/orgmode/howto/level-set.org~ |
+| ~clear_precon~ | function | ~pub fn clear_precon(&mut self) {~ | ~src/session.rs:1743~ | ~docs/orgmode/howto/precon.org~, ~docs/orgmode/reference/architecture.org~ |
 | ~clear_simd_path~ | function | ~pub fn clear_simd_path() {~ | ~src/vecops.rs:209~ | ~docs/orgmode/reference/public-api.org~ |
 | ~clone~ | function | ~fn clone(&self) -> Self {~ | ~src/manifold/descriptor.rs:404~ | ~docs/orgmode/reference/public-api.org~ |
 | ~closest_point~ | function | ~pub fn closest_point(&self, x: &Array1<f64>) -> Option<Array1<f64>> {~ | ~src/manifold/subspace_sphere.rs:144~ | ~docs/orgmode/reference/public-api.org~ |
@@ -1243,7 +1243,7 @@ reference entry and a documentation location.
 | ~config~ | function | ~pub fn config(&self) -> GromacsLbfgsConfig {~ | ~src/gromacs.rs:490~ | ~docs/orgmode/reference/public-api.org~ |
 | ~config~ | function | ~pub fn config(self) -> GromacsCgConfig {~ | ~src/gromacs.rs:735~ | ~docs/orgmode/reference/public-api.org~ |
 | ~configure_ase~ | function | ~pub fn configure_ase(&mut self, rtol: f64) -> bool {~ | ~src/ode12r.rs:127~ | ~docs/orgmode/reference/public-api.org~ |
-| ~configure_ode12r_ase~ | function | ~pub fn configure_ode12r_ase(&mut self, rtol: f64) -> Result<()> {~ | ~src/session.rs:2199~ | ~docs/orgmode/reference/public-api.org~ |
+| ~configure_ode12r_ase~ | function | ~pub fn configure_ode12r_ase(&mut self, rtol: f64) -> Result<()> {~ | ~src/session.rs:2202~ | ~docs/orgmode/reference/public-api.org~ |
 | ~conj~ | function | ~pub const fn conj(self) -> Self {~ | ~src/inverse_laplace.rs:261~ | ~docs/orgmode/reference/public-api.org~ |
 | ~connection_transport~ | function | ~pub fn connection_transport( &self, x: &Array1<f64>, d: &Array1<f64>, v: &Array1<f64>, ) -> Option<Array1<f64>> {~ | ~src/manifold/descriptor.rs:954~ | ~docs/orgmode/reference/public-api.org~ |
 | ~cons~ | function | ~pub fn cons(&self, s: &Array1<f64>) -> f64 {~ | ~src/irc_trust.rs:70~ | ~docs/orgmode/reference/public-api.org~ |
@@ -1360,7 +1360,7 @@ reference entry and a documentation location.
 | ~dim~ | function | ~pub fn dim(&self) -> usize {~ | ~src/precon/descriptor.rs:429~ | ~docs/orgmode/reference/public-api.org~ |
 | ~dim~ | function | ~pub fn dim(&self) -> usize {~ | ~src/precon/ff.rs:234~ | ~docs/orgmode/reference/public-api.org~ |
 | ~dim~ | function | ~pub fn dim(&self) -> usize {~ | ~src/precon/lindh.rs:274~ | ~docs/orgmode/reference/public-api.org~ |
-| ~dim~ | function | ~pub fn dim(&self) -> usize {~ | ~src/session.rs:2027~ | ~docs/orgmode/reference/public-api.org~ |
+| ~dim~ | function | ~pub fn dim(&self) -> usize {~ | ~src/session.rs:2030~ | ~docs/orgmode/reference/public-api.org~ |
 | ~direction~ | function | ~pub fn direction(&self, gradient: ArrayView1<'_, f64>, h0: LbfgsH0<'_>) -> Result<Array1<f64>> {~ | ~src/lbfgs/direction.rs:354~ | ~docs/orgmode/howto/c-abi.org~, ~docs/orgmode/tutorials/lbfgs-direction.org~ |
 | ~displacement~ | function | ~pub fn displacement(self, gradient: ArrayView1<'_, f64>) -> Array1<f64> {~ | ~src/gromacs.rs:320~ | ~docs/orgmode/reference/public-api.org~ |
 | ~dist~ | function | ~fn dist(&self, x: &Array1<f64>, y: &Array1<f64>) -> Option<f64> {~ | ~src/manifold/complex_circle.rs:181~ | ~docs/orgmode/reference/public-api.org~ |
@@ -1373,7 +1373,7 @@ reference entry and a documentation location.
 | ~dist~ | function | ~fn dist(&self, x: &Array1<f64>, y: &Array1<f64>) -> Option<f64> {~ | ~src/manifold/sphere_complex.rs:153~ | ~docs/orgmode/reference/public-api.org~ |
 | ~dist~ | function | ~fn dist(&self, x: &Array1<f64>, y: &Array1<f64>) -> Option<f64> {~ | ~src/manifold/stiefel.rs:68~ | ~docs/orgmode/reference/public-api.org~ |
 | ~dist~ | function | ~fn dist(&self, x: &Array1<f64>, y: &Array1<f64>) -> Option<f64> {~ | ~src/manifold/subspace_sphere.rs:209~ | ~docs/orgmode/reference/public-api.org~ |
-| ~distance_constraints~ | function | ~pub fn distance_constraints(&self) -> Option<&DistanceConstraints> {~ | ~src/session.rs:8864~ | ~docs/orgmode/reference/public-api.org~ |
+| ~distance_constraints~ | function | ~pub fn distance_constraints(&self) -> Option<&DistanceConstraints> {~ | ~src/session.rs:8904~ | ~docs/orgmode/reference/public-api.org~ |
 | ~div~ | function | ~fn div(self, rhs: Self) -> Self::Output {~ | ~src/inverse_laplace.rs:433~ | ~docs/orgmode/reference/public-api.org~ |
 | ~div~ | function | ~fn div(self, rhs: f64) -> Self::Output {~ | ~src/inverse_laplace.rs:455~ | ~docs/orgmode/reference/public-api.org~ |
 | ~div_assign_floor~ | function | ~pub fn div_assign_floor(x: ArrayView1<f64>, y: &mut Array1<f64>, floor: f64) {~ | ~src/vecops.rs:1351~ | ~docs/orgmode/explanation/simd.org~ |
@@ -1443,7 +1443,7 @@ reference entry and a documentation location.
 | ~eval~ | function | ~fn eval(&self, x: ArrayView1<f64>) -> f64 {~ | ~src/oracle.rs:49~ | ~docs/orgmode/reference/public-api.org~ |
 | ~eval_orthonormal_laguerre_series~ | function | ~pub fn eval_orthonormal_laguerre_series(~ | ~src/inverse_laplace.rs:802~ | ~docs/orgmode/reference/public-api.org~ |
 | ~evals~ | function | ~pub fn evals(&self) -> usize {~ | ~src/gpmin.rs:1711~ | ~docs/orgmode/reference/public-api.org~ |
-| ~evals~ | function | ~pub fn evals(&self) -> usize {~ | ~src/session.rs:4299~ | ~docs/orgmode/howto/stopping.org~ |
+| ~evals~ | function | ~pub fn evals(&self) -> usize {~ | ~src/session.rs:4320~ | ~docs/orgmode/howto/stopping.org~ |
 | ~evaluate~ | function | ~fn evaluate(&mut self, x: &[f64]) -> Result<f64, Self::Error> {~ | ~src/continuation.rs:853~ | ~docs/orgmode/reference/public-api.org~ |
 | ~excess~ | function | ~pub fn excess(&self, x: ArrayView1<f64>) -> f64 {~ | ~src/holonomic/mod.rs:412~ | ~docs/orgmode/howto/constraints.org~, ~docs/orgmode/reference/constraints.org~ |
 | ~excludes~ | function | ~pub fn excludes(&self) -> bool {~ | ~src/manifold/subspace_sphere.rs:129~ | ~docs/orgmode/reference/product-manifold.org~ |
@@ -1464,8 +1464,8 @@ reference entry and a documentation location.
 | ~exp~ | function | ~fn exp(&self, x: &Array1<f64>, v: &Array1<f64>) -> Option<Array1<f64>> {~ | ~src/manifold/stiefel.rs:60~ | ~docs/orgmode/reference/public-api.org~ |
 | ~exp~ | function | ~fn exp(&self, x: &Array1<f64>, v: &Array1<f64>) -> Option<Array1<f64>> {~ | ~src/manifold/subspace_sphere.rs:201~ | ~docs/orgmode/reference/public-api.org~ |
 | ~exp_gate_open~ | function | ~pub fn exp_gate_open(c_force: f64, c_bond: f64, max_spread: f64) -> bool {~ | ~src/precon.rs:2774~ | ~docs/orgmode/reference/public-api.org~ |
-| ~exp_holds~ | function | ~pub fn exp_holds(&self, positions: ArrayView1<f64>) -> bool {~ | ~src/session.rs:1769~ | ~docs/orgmode/reference/public-api.org~ |
-| ~exp_mu~ | function | ~pub fn exp_mu(&self) -> Option<f64> {~ | ~src/session.rs:8824~ | ~docs/orgmode/howto/session.org~ |
+| ~exp_holds~ | function | ~pub fn exp_holds(&self, positions: ArrayView1<f64>) -> bool {~ | ~src/session.rs:1772~ | ~docs/orgmode/reference/public-api.org~ |
+| ~exp_mu~ | function | ~pub fn exp_mu(&self) -> Option<f64> {~ | ~src/session.rs:8864~ | ~docs/orgmode/howto/session.org~ |
 | ~expm~ | function | ~pub fn expm(a: &[f64], m: usize) -> Result<Exponential, MagnusError> {~ | ~src/magnus.rs:201~ | ~docs/orgmode/reference/api.org~ |
 | ~exterior_disk_modulus~ | function | ~pub fn exterior_disk_modulus(~ | ~src/inverse_laplace.rs:1017~ | ~docs/orgmode/reference/public-api.org~ |
 | ~factor~ | function | ~fn factor( &mut self, x: &[f64], _: &f64, _: usize, ) -> Result<Option<(f64, JacobianSource)>, Self::Error> {~ | ~src/continuation.rs:861~ | ~docs/orgmode/reference/public-api.org~ |
@@ -1511,8 +1511,8 @@ reference entry and a documentation location.
 | ~forcing~ | function | ~pub fn forcing( &self, residual: f64, previous: Option<(f64, f64)>, target: f64, ) -> Result<Option<f64>> {~ | ~src/krylov.rs:544~ | ~docs/orgmode/reference/public-api.org~ |
 | ~forget~ | function | ~pub fn forget(&mut self) {~ | ~src/lbfgs.rs:790~ | ~docs/orgmode/reference/public-api.org~ |
 | ~forget~ | function | ~pub fn forget(&mut self) {~ | ~src/qn_irc.rs:52~ | ~docs/orgmode/reference/public-api.org~ |
-| ~forget~ | function | ~pub fn forget(&mut self) {~ | ~src/session.rs:3992~ | ~docs/orgmode/explanation/product-manifold.org~, ~docs/orgmode/reference/gromacs-cg.org~ |
-| ~forget_evaluation~ | function | ~pub fn forget_evaluation(&mut self) {~ | ~src/session.rs:3869~ | ~docs/orgmode/howto/session.org~, ~docs/orgmode/reference/gromacs-lbfgs.org~ |
+| ~forget~ | function | ~pub fn forget(&mut self) {~ | ~src/session.rs:4013~ | ~docs/orgmode/explanation/product-manifold.org~, ~docs/orgmode/reference/gromacs-cg.org~ |
+| ~forget_evaluation~ | function | ~pub fn forget_evaluation(&mut self) {~ | ~src/session.rs:3890~ | ~docs/orgmode/howto/session.org~, ~docs/orgmode/reference/gromacs-lbfgs.org~, ~docs/orgmode/reference/sota.org~ |
 | ~forward_step~ | function | ~pub fn forward_step(eps_f: f64, second: Option<f64>, point_scale: f64) -> f64 {~ | ~src/noise.rs:684~ | ~docs/orgmode/reference/public-api.org~ |
 | ~from~ | function | ~fn from((re, im): (f64, f64)) -> Self {~ | ~src/inverse_laplace.rs:348~ | ~docs/orgmode/reference/public-api.org~ |
 | ~from~ | function | ~fn from(error: MinresError<E>) -> Self {~ | ~src/minres.rs:188~ | ~docs/orgmode/reference/public-api.org~ |
@@ -1551,23 +1551,23 @@ reference entry and a documentation location.
 | ~goldstein~ | function | ~pub const fn goldstein(c: f64, beta: f64, maxiter: usize) -> Self {~ | ~src/linesearch/mod.rs:250~ | ~docs/orgmode/reference/public-api.org~ |
 | ~goldstein_lower~ | function | ~pub fn goldstein_lower(phi: f64, phi0: f64, alpha: f64, dphi0: f64, c: f64) -> bool {~ | ~src/linesearch/conditions.rs:141~ | ~docs/orgmode/reference/public-api.org~ |
 | ~goldstein_upper~ | function | ~pub fn goldstein_upper(phi: f64, phi0: f64, alpha: f64, dphi0: f64, c: f64) -> bool {~ | ~src/linesearch/conditions.rs:130~ | ~docs/orgmode/reference/public-api.org~ |
-| ~gpmin_config~ | function | ~pub fn gpmin_config(&self) -> Option<GpMinConfig> {~ | ~src/session.rs:8239~ | ~docs/orgmode/reference/public-api.org~ |
-| ~gpmin_hyperparameters~ | function | ~pub fn gpmin_hyperparameters(&self) -> Option<(f64, f64, f64)> {~ | ~src/session.rs:8249~ | ~docs/orgmode/reference/public-api.org~ |
+| ~gpmin_config~ | function | ~pub fn gpmin_config(&self) -> Option<GpMinConfig> {~ | ~src/session.rs:8279~ | ~docs/orgmode/reference/public-api.org~ |
+| ~gpmin_hyperparameters~ | function | ~pub fn gpmin_hyperparameters(&self) -> Option<(f64, f64, f64)> {~ | ~src/session.rs:8289~ | ~docs/orgmode/reference/public-api.org~ |
 | ~grad~ | function | ~fn grad(&self, x: ArrayView1<f64>) -> Array1<f64> {~ | ~src/hvp.rs:114~ | ~docs/orgmode/reference/public-api.org~ |
 | ~grad~ | function | ~fn grad(&self, x: ArrayView1<f64>) -> Array1<f64> {~ | ~src/hvp.rs:171~ | ~docs/orgmode/reference/public-api.org~ |
 | ~grad~ | function | ~fn grad(&self, x: ArrayView1<f64>) -> Array1<f64> {~ | ~src/newton.rs:104~ | ~docs/orgmode/reference/public-api.org~ |
 | ~grad~ | function | ~fn grad(&self, x: ArrayView1<f64>) -> Array1<f64> {~ | ~src/oracle.rs:62~ | ~docs/orgmode/reference/public-api.org~ |
-| ~gradient_calls~ | function | ~pub fn gradient_calls(&self) -> usize {~ | ~src/session.rs:2037~ | ~docs/orgmode/explanation/trust-region.org~, ~docs/orgmode/reference/api.org~ |
+| ~gradient_calls~ | function | ~pub fn gradient_calls(&self) -> usize {~ | ~src/session.rs:2040~ | ~docs/orgmode/explanation/trust-region.org~, ~docs/orgmode/reference/api.org~ |
 | ~gradient_dr~ | function | ~pub fn gradient_dr(eps_g: f64, third: Option<f64>, point_scale: f64) -> f64 {~ | ~src/noise.rs:693~ | ~docs/orgmode/reference/public-api.org~ |
 | ~gradient_step~ | function | ~pub fn gradient_step( &self, x: &[f64], egrad: &[f64], t: f64, rgrad_out: &mut [f64], x_out: &mut [f64], ) -> Result<()> {~ | ~src/manifold/riemannian.rs:603~ | ~docs/orgmode/explanation/product-manifold.org~, ~docs/orgmode/reference/manifold.org~ |
 | ~grassmann~ | function | ~pub fn grassmann(shape: Option<(usize, usize)>, len: usize) -> Grassmann {~ | ~src/manifold/mod.rs:443~ | ~docs/orgmode/reference/public-api.org~ |
-| ~gromacs_cg_config~ | function | ~pub fn gromacs_cg_config(&self) -> Option<GromacsCgConfig> {~ | ~src/session.rs:8279~ | ~docs/orgmode/reference/public-api.org~ |
-| ~gromacs_lbfgs_config~ | function | ~pub fn gromacs_lbfgs_config(&self) -> Option<GromacsLbfgsConfig> {~ | ~src/session.rs:8259~ | ~docs/orgmode/reference/public-api.org~ |
+| ~gromacs_cg_config~ | function | ~pub fn gromacs_cg_config(&self) -> Option<GromacsCgConfig> {~ | ~src/session.rs:8319~ | ~docs/orgmode/reference/public-api.org~ |
+| ~gromacs_lbfgs_config~ | function | ~pub fn gromacs_lbfgs_config(&self) -> Option<GromacsLbfgsConfig> {~ | ~src/session.rs:8299~ | ~docs/orgmode/reference/public-api.org~ |
 | ~gromacs_lbfgs_energy_rise~ | function | ~pub fn gromacs_lbfgs_energy_rise(energy: f64) -> f64 {~ | ~src/gromacs.rs:397~ | ~docs/orgmode/reference/public-api.org~ |
-| ~gromacs_lbfgs_step_size~ | function | ~pub fn gromacs_lbfgs_step_size(&self) -> Option<f64> {~ | ~src/session.rs:8269~ | ~docs/orgmode/reference/public-api.org~ |
-| ~gromacs_steep_config~ | function | ~pub fn gromacs_steep_config(&self) -> Option<GromacsSteepConfig> {~ | ~src/session.rs:8229~ | ~docs/orgmode/reference/public-api.org~ |
+| ~gromacs_lbfgs_step_size~ | function | ~pub fn gromacs_lbfgs_step_size(&self) -> Option<f64> {~ | ~src/session.rs:8309~ | ~docs/orgmode/reference/public-api.org~ |
+| ~gromacs_steep_config~ | function | ~pub fn gromacs_steep_config(&self) -> Option<GromacsSteepConfig> {~ | ~src/session.rs:8269~ | ~docs/orgmode/reference/public-api.org~ |
 | ~gromacs_steep_max_constraint_shrinks~ | function | ~pub fn gromacs_steep_max_constraint_shrinks(step_size: f64, shrink: f64) -> u32 {~ | ~src/gromacs.rs:81~ | ~docs/orgmode/reference/public-api.org~ |
-| ~gromacs_step_size~ | function | ~pub fn gromacs_step_size(&self) -> Option<f64> {~ | ~src/session.rs:8219~ | ~docs/orgmode/reference/gromacs-steep.org~ |
+| ~gromacs_step_size~ | function | ~pub fn gromacs_step_size(&self) -> Option<f64> {~ | ~src/session.rs:8259~ | ~docs/orgmode/reference/gromacs-steep.org~ |
 | ~guenole2020~ | function | ~pub fn guenole2020(dim: usize, dt0: f64) -> (FireState, Fire2Extras) {~ | ~src/fire.rs:853~ | ~docs/orgmode/reference/public-api.org~ |
 | ~h~ | function | ~pub const fn h(&self) -> f64 {~ | ~src/certificate.rs:151~ | ~docs/orgmode/reference/public-api.org~ |
 | ~halt~ | function | ~pub fn halt(&self, grad: f64, n_free: usize) -> Option<crate::report::Status> {~ | ~src/control.rs:452~ | ~docs/orgmode/reference/public-api.org~ |
@@ -1581,7 +1581,7 @@ reference entry and a documentation location.
 | ~highs_projected_step~ | function | ~pub fn highs_projected_step(~ | ~src/lbfgs_qp.rs:387~ | ~docs/orgmode/reference/public-api.org~ |
 | ~highs_step~ | function | ~pub fn highs_step(&self, x: ArrayView1<f64>, g: ArrayView1<f64>) -> Result<Array1<f64>> {~ | ~src/lbfgs_qp.rs:358~ | ~docs/orgmode/howto/highs-qp.org~ |
 | ~highs_step_boxed~ | function | ~pub fn highs_step_boxed( &self, x: ArrayView1<f64>, g: ArrayView1<f64>, lo: Option<&[f64]>, hi: Option<&[f64]>, ) -> Result<Array1<f64>> {~ | ~src/lbfgs_qp.rs:251~ | ~docs/orgmode/reference/public-api.org~ |
-| ~highs_timeouts~ | function | ~pub fn highs_timeouts(&self) -> usize {~ | ~src/session.rs:2742~ | ~docs/orgmode/howto/highs-qp.org~ |
+| ~highs_timeouts~ | function | ~pub fn highs_timeouts(&self) -> usize {~ | ~src/session.rs:2745~ | ~docs/orgmode/howto/highs-qp.org~ |
 | ~holonomic_chart~ | function | ~fn holonomic_chart(&self, x: &Array1<f64>) -> Option<(Array1<f64>, Array2<f64>)> {~ | ~src/manifold/complex_circle.rs:80~ | ~docs/orgmode/reference/public-api.org~ |
 | ~holonomic_chart~ | function | ~fn holonomic_chart(&self, x: &Array1<f64>) -> Option<(Array1<f64>, Array2<f64>)> {~ | ~src/manifold/mod.rs:1042~ | ~docs/orgmode/reference/public-api.org~ |
 | ~holonomic_chart~ | function | ~fn holonomic_chart(&self, x: &Array1<f64>) -> Option<(Array1<f64>, Array2<f64>)> {~ | ~src/manifold/oblique.rs:151~ | ~docs/orgmode/reference/public-api.org~ |
@@ -1591,7 +1591,7 @@ reference entry and a documentation location.
 | ~horizontal_basis_cols~ | function | ~pub fn horizontal_basis_cols(~ | ~src/manifold/descriptor.rs:138~ | ~docs/orgmode/reference/public-api.org~ |
 | ~host_mut~ | function | ~pub fn host_mut(&mut self) -> &mut Array1<f64> {~ | ~src/vecops.rs:1473~ | ~docs/orgmode/reference/public-api.org~ |
 | ~host_view~ | function | ~pub fn host_view(&self) -> ArrayView1<'_, f64> {~ | ~src/vecops.rs:1468~ | ~docs/orgmode/reference/public-api.org~ |
-| ~hvp_calls~ | function | ~pub fn hvp_calls(&self) -> usize {~ | ~src/session.rs:2047~ | ~docs/orgmode/explanation/trust-region.org~, ~docs/orgmode/reference/api.org~ |
+| ~hvp_calls~ | function | ~pub fn hvp_calls(&self) -> usize {~ | ~src/session.rs:2050~ | ~docs/orgmode/explanation/trust-region.org~, ~docs/orgmode/reference/api.org~ |
 | ~hybrid~ | function | ~pub fn hybrid(a: Conjugacy, b: Conjugacy, take_max: bool) -> Self {~ | ~src/nlcg/mod.rs:181~ | ~docs/orgmode/reference/public-api.org~ |
 | ~hyperparameters~ | function | ~pub fn hyperparameters(&self) -> (f64, f64, f64) {~ | ~src/gpmin.rs:798~ | ~docs/orgmode/reference/public-api.org~ |
 | ~hyperparameters~ | function | ~pub fn hyperparameters(&self) -> (f64, f64, f64) {~ | ~src/gpmin.rs:1693~ | ~docs/orgmode/reference/public-api.org~ |
@@ -1673,8 +1673,8 @@ reference entry and a documentation location.
 | ~lbfgs_bb2_inverse_scale~ | function | ~pub fn lbfgs_bb2_inverse_scale(~ | ~src/lbfgs/helpers.rs:40~ | ~docs/orgmode/reference/public-api.org~ |
 | ~lbfgs_direction~ | function | ~pub fn lbfgs_direction(~ | ~src/lbfgs/direction.rs:394~ | ~docs/orgmode/reference/public-api.org~ |
 | ~lbfgs_exclude_nonpositive_block~ | function | ~pub fn lbfgs_exclude_nonpositive_block(s: &mut [f64], y: &mut [f64], offset: usize, length: usize) {~ | ~src/lbfgs/helpers.rs:80~ | ~docs/orgmode/reference/public-api.org~ |
-| ~lbfgs_step~ | function | ~pub fn lbfgs_step(&self) -> LbfgsStep {~ | ~src/session.rs:8643~ | ~docs/orgmode/reference/public-api.org~ |
-| ~lbfgs_trust_radius~ | function | ~pub fn lbfgs_trust_radius(&self) -> Option<f64> {~ | ~src/session.rs:4858~ | ~docs/orgmode/reference/public-api.org~ |
+| ~lbfgs_step~ | function | ~pub fn lbfgs_step(&self) -> LbfgsStep {~ | ~src/session.rs:8683~ | ~docs/orgmode/reference/public-api.org~ |
+| ~lbfgs_trust_radius~ | function | ~pub fn lbfgs_trust_radius(&self) -> Option<f64> {~ | ~src/session.rs:4881~ | ~docs/orgmode/reference/public-api.org~ |
 | ~lbfgs_with_memory~ | function | ~pub const fn lbfgs_with_memory(memory: usize) -> Self {~ | ~src/method.rs:306~ | ~docs/orgmode/reference/public-api.org~ |
 | ~ldl_inertia_with_backward_bound~ | function | ~pub fn ldl_inertia_with_backward_bound(~ | ~src/newton.rs:1703~ | ~docs/orgmode/reference/public-api.org~ |
 | ~len~ | function | ~pub fn len(&self) -> usize {~ | ~src/aaa.rs:168~ | ~docs/orgmode/reference/public-api.org~ |
@@ -1683,10 +1683,10 @@ reference entry and a documentation location.
 | ~len~ | function | ~pub fn len(&self) -> usize {~ | ~src/lbfgs/direction.rs:105~ | ~docs/orgmode/reference/public-api.org~ |
 | ~len~ | function | ~pub fn len(&self) -> usize {~ | ~src/manifold/mass.rs:95~ | ~docs/orgmode/reference/public-api.org~ |
 | ~lengths~ | function | ~pub fn lengths(&self) -> &[f64] {~ | ~src/holonomic/mod.rs:348~ | ~docs/orgmode/reference/public-api.org~ |
-| ~level_set~ | function | ~pub fn level_set(&self) -> Option<LevelSetConstraint> {~ | ~src/session.rs:8886~ | ~docs/orgmode/howto/level-set.org~, ~docs/orgmode/reference/python.org~ |
+| ~level_set~ | function | ~pub fn level_set(&self) -> Option<LevelSetConstraint> {~ | ~src/session.rs:8926~ | ~docs/orgmode/howto/level-set.org~, ~docs/orgmode/reference/python.org~ |
 | ~lincs_order~ | function | ~pub fn lincs_order(&self) -> Option<usize> {~ | ~src/holonomic/mod.rs:373~ | ~docs/orgmode/reference/public-api.org~ |
 | ~line_values~ | function | ~pub fn line_values<O>(~ | ~src/noise.rs:213~ | ~docs/orgmode/reference/public-api.org~ |
-| ~linesearch~ | function | ~pub fn linesearch(&self) -> LineSearch {~ | ~src/session.rs:2022~ | ~docs/orgmode/reference/public-api.org~ |
+| ~linesearch~ | function | ~pub fn linesearch(&self) -> LineSearch {~ | ~src/session.rs:2025~ | ~docs/orgmode/reference/public-api.org~ |
 | ~lobatto_shapes~ | function | ~pub fn lobatto_shapes(degree: usize, xi: f64) -> Result<LobattoShapes, QuadratureError> {~ | ~src/quadrature.rs:116~ | ~docs/orgmode/reference/public-api.org~ |
 | ~local_error~ | function | ~pub fn local_error(h: f64, y: &Array1<f64>) -> f64 {~ | ~src/ode12r.rs:258~ | ~docs/orgmode/reference/public-api.org~ |
 | ~log~ | function | ~fn log(&self, x: &Array1<f64>, y: &Array1<f64>) -> Option<Array1<f64>> {~ | ~src/manifold/affine.rs:131~ | ~docs/orgmode/reference/public-api.org~ |
@@ -1735,7 +1735,7 @@ reference entry and a documentation location.
 | ~max_residual~ | function | ~pub fn max_residual(&self) -> f64 {~ | ~src/aaa.rs:182~ | ~docs/orgmode/reference/public-api.org~ |
 | ~mdmin_displacement~ | function | ~pub fn mdmin_displacement(state: &mut MdMinState, force: &Array1<f64>) -> Array1<f64> {~ | ~src/mdmin.rs:68~ | ~docs/orgmode/reference/public-api.org~ |
 | ~memory~ | function | ~pub fn memory(mut self, pairs: usize) -> Self {~ | ~src/lbfgs.rs:145~ | ~docs/orgmode/reference/public-api.org~ |
-| ~method~ | function | ~pub fn method(&self) -> &Method {~ | ~src/session.rs:1425~ | ~docs/orgmode/reference/public-api.org~ |
+| ~method~ | function | ~pub fn method(&self) -> &Method {~ | ~src/session.rs:1428~ | ~docs/orgmode/reference/public-api.org~ |
 | ~metric~ | function | ~pub fn metric(&self) -> Option<&Arc<dyn TangentMetric>> {~ | ~src/manifold/product.rs:147~ | ~docs/orgmode/reference/product-manifold.org~ |
 | ~minimize~ | function | ~pub fn minimize<F>( &mut self, x0: ArrayView1<f64>, max_iter: usize, fg: F, ) -> (f64, Array1<f64>, usize) where F: FnMut(ArrayView1<f64>) -> Option<(f64, Array1<f64>)>, {~ | ~src/lbfgs.rs:2261~ | ~docs/orgmode/explanation/linesearch.org~, ~docs/orgmode/explanation/quasi-newton.org~, ~docs/orgmode/howto/lbfgs-box.org~ |
 | ~minimize~ | function | ~pub fn minimize<O>(~ | ~src/minimize.rs:27~ | ~docs/orgmode/reference/public-api.org~ |
@@ -1856,7 +1856,7 @@ reference entry and a documentation location.
 | ~new~ | function | ~pub fn new(delta: f64) -> Self {~ | ~src/restricted_trust.rs:57~ | ~docs/orgmode/reference/public-api.org~ |
 | ~new~ | function | ~pub fn new() -> Self {~ | ~src/rigid/project.rs:3~ | ~docs/orgmode/reference/public-api.org~ |
 | ~new~ | function | ~pub fn new(radius_max: f64) -> Self {~ | ~src/rtr.rs:259~ | ~docs/orgmode/reference/public-api.org~ |
-| ~new~ | function | ~pub fn new(method: Method, control: Control, dim: usize) -> Self {~ | ~src/session.rs:1200~ | ~docs/orgmode/reference/public-api.org~ |
+| ~new~ | function | ~pub fn new(method: Method, control: Control, dim: usize) -> Self {~ | ~src/session.rs:1202~ | ~docs/orgmode/reference/public-api.org~ |
 | ~new~ | function | ~pub fn new(eigenvalue: f64, vector: Vec<f64>, residual: f64) -> Self {~ | ~src/slq.rs:1131~ | ~docs/orgmode/howto/configure.org~ |
 | ~new~ | function | ~pub fn new(alpha0: f64) -> Self {~ | ~src/sqnm.rs:124~ | ~docs/orgmode/howto/sqnm.org~ |
 | ~new~ | function | ~pub fn new(normal: ArrayView1<'a, f64>, offset: f64) -> Self {~ | ~src/sqnm.rs:161~ | ~docs/orgmode/reference/public-api.org~ |
@@ -1871,7 +1871,7 @@ reference entry and a documentation location.
 | ~njws~ | function | ~pub fn njws() -> Self {~ | ~src/nlcg/mod.rs:118~ | ~docs/orgmode/reference/public-api.org~ |
 | ~njws_at~ | function | ~pub const fn njws_at(threshold: f64) -> Self {~ | ~src/nlcg/mod.rs:128~ | ~docs/orgmode/reference/public-api.org~ |
 | ~nlcg~ | function | ~pub fn nlcg(conjugacy: Conjugacy) -> Self {~ | ~src/method.rs:354~ | ~docs/orgmode/reference/public-api.org~ |
-| ~nlcg_descent_fallbacks~ | function | ~pub fn nlcg_descent_fallbacks(&self) -> u64 {~ | ~src/session.rs:1752~ | ~docs/orgmode/reference/public-api.org~ |
+| ~nlcg_descent_fallbacks~ | function | ~pub fn nlcg_descent_fallbacks(&self) -> u64 {~ | ~src/session.rs:1755~ | ~docs/orgmode/reference/public-api.org~ |
 | ~nlcg_with_restart~ | function | ~pub const fn nlcg_with_restart(conjugacy: Conjugacy, restart: Restart) -> Self {~ | ~src/method.rs:301~ | ~docs/orgmode/reference/public-api.org~ |
 | ~nonlinear_remainder~ | function | ~pub const fn nonlinear_remainder(&self) -> f64 {~ | ~src/certificate.rs:169~ | ~docs/orgmode/reference/public-api.org~ |
 | ~norm~ | function | ~pub fn norm(self) -> f64 {~ | ~src/inverse_laplace.rs:276~ | ~docs/orgmode/reference/public-api.org~ |
@@ -1900,7 +1900,7 @@ reference entry and a documentation location.
 | ~on_bound~ | function | ~pub fn on_bound(&self, s: &Array1<f64>, tol: f64) -> bool {~ | ~src/irc_trust.rs:119~ | ~docs/orgmode/reference/public-api.org~ |
 | ~open~ | function | ~pub fn open(&mut self) -> f64 {~ | ~src/ode12r.rs:145~ | ~docs/orgmode/reference/public-api.org~ |
 | ~open_from_force~ | function | ~pub fn open_from_force(&mut self, steepest_inf: f64) -> f64 {~ | ~src/ode12r.rs:156~ | ~docs/orgmode/reference/public-api.org~ |
-| ~optimizer_family~ | function | ~pub fn optimizer_family(&self) -> crate::OptimizerFamily {~ | ~src/session.rs:1412~ | ~docs/orgmode/reference/public-api.org~ |
+| ~optimizer_family~ | function | ~pub fn optimizer_family(&self) -> crate::OptimizerFamily {~ | ~src/session.rs:1415~ | ~docs/orgmode/reference/public-api.org~ |
 | ~order~ | function | ~pub fn order(&self) -> usize {~ | ~src/newton.rs:1332~ | ~docs/orgmode/reference/public-api.org~ |
 | ~order~ | function | ~pub fn order(&self) -> usize {~ | ~src/periodic.rs:212~ | ~docs/orgmode/reference/periodic.org~ |
 | ~p1~ | function | ~pub fn p1() -> Self {~ | ~src/manifold/stiefel.rs:24~ | ~docs/orgmode/reference/public-api.org~ |
@@ -1939,7 +1939,7 @@ reference entry and a documentation location.
 | ~packed_len~ | function | ~pub fn packed_len(self) -> Option<usize> {~ | ~src/manifold/stiefel.rs:123~ | ~docs/orgmode/reference/public-api.org~ |
 | ~packed_len~ | function | ~pub fn packed_len(self) -> Option<usize> {~ | ~src/manifold/unitary.rs:101~ | ~docs/orgmode/reference/public-api.org~ |
 | ~pair_count~ | function | ~pub fn pair_count(&self) -> usize {~ | ~src/gromacs.rs:502~ | ~docs/orgmode/reference/public-api.org~ |
-| ~pair_count~ | function | ~pub fn pair_count(&self) -> usize {~ | ~src/session.rs:3924~ | ~docs/orgmode/reference/public-api.org~ |
+| ~pair_count~ | function | ~pub fn pair_count(&self) -> usize {~ | ~src/session.rs:3945~ | ~docs/orgmode/reference/public-api.org~ |
 | ~pairs~ | function | ~pub fn pairs(&self) -> &[(usize, usize)] {~ | ~src/holonomic/mod.rs:343~ | ~docs/orgmode/reference/public-api.org~ |
 | ~parallel_transport~ | function | ~fn parallel_transport( &self, x_from: &Array1<f64>, x_to: &Array1<f64>, v: &Array1<f64>, ) -> Option<Array1<f64>> {~ | ~src/manifold/mod.rs:990~ | ~docs/orgmode/reference/public-api.org~ |
 | ~parallel_transport~ | function | ~fn parallel_transport( &self, x_from: &Array1<f64>, x_to: &Array1<f64>, v: &Array1<f64>, ) -> Option<Array1<f64>> {~ | ~src/manifold/product.rs:576~ | ~docs/orgmode/reference/public-api.org~ |
@@ -1957,7 +1957,7 @@ reference entry and a documentation location.
 | ~parallel_transport_along~ | function | ~fn parallel_transport_along( &self, x: &Array1<f64>, d: &Array1<f64>, v: &Array1<f64>, ) -> Option<Array1<f64>> {~ | ~src/manifold/stiefel.rs:72~ | ~docs/orgmode/reference/public-api.org~ |
 | ~parallel_transport_along~ | function | ~fn parallel_transport_along( &self, x: &Array1<f64>, d: &Array1<f64>, v: &Array1<f64>, ) -> Option<Array1<f64>> {~ | ~src/manifold/subspace_sphere.rs:213~ | ~docs/orgmode/reference/public-api.org~ |
 | ~partitioned_inverse_bounds~ | function | ~pub fn partitioned_inverse_bounds(~ | ~src/certificate.rs:531~ | ~docs/orgmode/reference/public-api.org~ |
-| ~path_settings~ | function | ~pub fn path_settings(&self) -> PathSettings {~ | ~src/session.rs:1434~ | ~docs/orgmode/reference/public-api.org~ |
+| ~path_settings~ | function | ~pub fn path_settings(&self) -> PathSettings {~ | ~src/session.rs:1437~ | ~docs/orgmode/reference/public-api.org~ |
 | ~pcg_solve~ | function | ~pub fn pcg_solve<F, P>(~ | ~src/slq.rs:922~ | ~docs/orgmode/reference/public-api.org~ |
 | ~per_atom~ | function | ~pub fn per_atom(atom_masses: &[f64]) -> Result<Self> {~ | ~src/manifold/mass.rs:71~ | ~docs/orgmode/reference/constrained-dynamics.org~ |
 | ~per_atom~ | function | ~pub fn per_atom() -> Self {~ | ~src/quickmin.rs:346~ | ~docs/orgmode/reference/public-api.org~ |
@@ -1981,7 +1981,7 @@ reference entry and a documentation location.
 | ~power~ | function | ~pub fn power(kind: ManifoldKind, block: usize, count: usize) -> Result<Self> {~ | ~src/manifold/product.rs:301~ | ~docs/orgmode/explanation/product-manifold.org~ |
 | ~powi_inv_up~ | function | ~pub fn powi_inv_up(r: f64, n: usize) -> f64 {~ | ~src/inverse_laplace.rs:530~ | ~docs/orgmode/reference/public-api.org~ |
 | ~precon_fallbacks~ | function | ~pub fn precon_fallbacks(&self) -> usize {~ | ~src/lbfgs.rs:776~ | ~docs/orgmode/reference/public-api.org~ |
-| ~precon_scale~ | function | ~pub fn precon_scale(&self) -> Option<f64> {~ | ~src/session.rs:1760~ | ~docs/orgmode/howto/precon.org~ |
+| ~precon_scale~ | function | ~pub fn precon_scale(&self) -> Option<f64> {~ | ~src/session.rs:1763~ | ~docs/orgmode/howto/precon.org~ |
 | ~predict~ | function | ~pub fn predict(&self, x: ArrayView1<'_, f64>) -> Result<(f64, Array1<f64>)> {~ | ~src/gpmin.rs:909~ | ~docs/orgmode/reference/public-api.org~ |
 | ~predict~ | function | ~pub fn predict(&self, x: ArrayView1<'_, f64>) -> Result<(f64, Array1<f64>)> {~ | ~src/gpmin.rs:1716~ | ~docs/orgmode/reference/public-api.org~ |
 | ~predicted_reduction~ | function | ~pub fn predicted_reduction(hess: &Array2<f64>, grad: &Array1<f64>, p: &Array1<f64>) -> f64 {~ | ~src/trust.rs:87~ | ~docs/orgmode/reference/public-api.org~ |
@@ -2041,7 +2041,7 @@ reference entry and a documentation location.
 | ~push_damped~ | function | ~pub fn push_damped( &mut self, s: ArrayView1<'_, f64>, y: ArrayView1<'_, f64>, b_s: ArrayView1<'_, f64>, fraction: f64, ) -> Result<bool> {~ | ~src/lbfgs/direction.rs:199~ | ~docs/orgmode/explanation/quasi-newton.org~ |
 | ~push_damped_initial~ | function | ~pub fn push_damped_initial( &mut self, s: ArrayView1<'_, f64>, y: ArrayView1<'_, f64>, fraction: f64, inverse_hessian: f64, ) -> Result<bool> {~ | ~src/lbfgs/direction.rs:266~ | ~docs/orgmode/explanation/quasi-newton.org~ |
 | ~push_observation~ | function | ~pub fn push_observation( &mut self, x: Array1<f64>, energy: f64, gradient: Array1<f64>, ) -> Result<()> {~ | ~src/gpmin.rs:823~ | ~docs/orgmode/reference/public-api.org~ |
-| ~push_pair~ | function | ~pub fn push_pair(&mut self, s: ArrayView1<f64>, y: ArrayView1<f64>) -> bool {~ | ~src/session.rs:3892~ | ~docs/orgmode/explanation/product-manifold.org~, ~docs/orgmode/reference/product-manifold.org~, ~docs/orgmode/reference/python.org~ |
+| ~push_pair~ | function | ~pub fn push_pair(&mut self, s: ArrayView1<f64>, y: ArrayView1<f64>) -> bool {~ | ~src/session.rs:3913~ | ~docs/orgmode/explanation/product-manifold.org~, ~docs/orgmode/reference/product-manifold.org~, ~docs/orgmode/reference/python.org~ |
 | ~push_positive~ | function | ~pub fn push_positive( &mut self, s: ArrayView1<'_, f64>, y: ArrayView1<'_, f64>, ) -> Result<bool> {~ | ~src/lbfgs/direction.rs:136~ | ~docs/orgmode/reference/public-api.org~ |
 | ~push_rho~ | function | ~pub fn push_rho( &mut self, s: ArrayView1<'_, f64>, y: ArrayView1<'_, f64>, rho: f64, ) -> Result<bool> {~ | ~src/lbfgs/direction.rs:173~ | ~docs/orgmode/howto/c-abi.org~ |
 | ~qn_get_s~ | function | ~pub fn qn_get_s(~ | ~src/qn_irc.rs:205~ | ~docs/orgmode/reference/public-api.org~ |
@@ -2067,7 +2067,7 @@ reference entry and a documentation location.
 | ~rcg~ | function | ~pub fn rcg() -> Self {~ | ~src/method.rs:341~ | ~docs/orgmode/howto/method-catalog.org~, ~docs/orgmode/tutorials/rcg.org~ |
 | ~rcg_with~ | function | ~pub const fn rcg_with(beta: crate::rcg::RcgBeta, transport: crate::rcg::RcgTransport) -> Self {~ | ~src/method.rs:349~ | ~docs/orgmode/reference/public-api.org~ |
 | ~read_checkpoint~ | function | ~pub fn read_checkpoint(path: impl AsRef<Path>) -> Result<(Array1<f64>, Option<f64>)> {~ | ~src/con_checkpoint.rs:156~ | ~docs/orgmode/reference/public-api.org~ |
-| ~rebase~ | function | ~pub fn rebase(&mut self) {~ | ~src/session.rs:3976~ | ~docs/orgmode/explanation/product-manifold.org~, ~docs/orgmode/reference/gromacs-lbfgs.org~, ~docs/orgmode/reference/product-manifold.org~ |
+| ~rebase~ | function | ~pub fn rebase(&mut self) {~ | ~src/session.rs:3997~ | ~docs/orgmode/explanation/product-manifold.org~, ~docs/orgmode/reference/gromacs-lbfgs.org~, ~docs/orgmode/reference/product-manifold.org~ |
 | ~record~ | function | ~pub fn record(&self) -> &KrylovRecord {~ | ~src/krylov/gmres.rs:447~ | ~docs/orgmode/reference/public-api.org~ |
 | ~record~ | function | ~pub fn record(&mut self, s: Array1<f64>, y: Array1<f64>) {~ | ~src/lbfgs.rs:1187~ | ~docs/orgmode/howto/c-abi.org~ |
 | ~reduction_ratio~ | function | ~pub fn reduction_ratio(ared: f64, pred: f64) -> f64 {~ | ~src/trust.rs:93~ | ~docs/orgmode/explanation/trust-region.org~ |
@@ -2163,9 +2163,9 @@ reference entry and a documentation location.
 | ~rows~ | function | ~pub fn rows(self) -> usize {~ | ~src/manifold/stiefel.rs:28~ | ~docs/orgmode/reference/public-api.org~ |
 | ~rows~ | function | ~pub fn rows(self) -> usize {~ | ~src/manifold/stiefel.rs:101~ | ~docs/orgmode/reference/public-api.org~ |
 | ~run~ | function | ~pub fn run<O>( &mut self, objective: &O, x: &mut Array1<f64>, control: &Control, ) -> Result<Report> where O: DifferentiableObjective<f64> + ?Sized, {~ | ~src/gpmin.rs:1836~ | ~docs/orgmode/reference/public-api.org~ |
-| ~run~ | function | ~pub fn run<O>(&mut self, obj: &O, x: &mut Array1<f64>) -> Result<Report> where O: DifferentiableObjective<f64> + ?Sized, {~ | ~src/session.rs:8955~ | ~docs/orgmode/howto/session.org~, ~docs/orgmode/reference/architecture.org~ |
+| ~run~ | function | ~pub fn run<O>(&mut self, obj: &O, x: &mut Array1<f64>) -> Result<Report> where O: DifferentiableObjective<f64> + ?Sized, {~ | ~src/session.rs:8995~ | ~docs/orgmode/howto/session.org~, ~docs/orgmode/reference/architecture.org~ |
 | ~run_fill~ | function | ~pub fn run_fill<F>(&mut self, x: &mut Array1<f64>, mut fill: F) -> Result<Report> where F: FnMut(ArrayView1<f64>, &mut Array1<f64>) -> f64, {~ | ~src/session/drive.rs:126~ | ~docs/orgmode/reference/public-api.org~ |
-| ~run_gauged~ | function | ~pub fn run_gauged<O, G>(&mut self, obj: &O, x: &mut Array1<f64>, mut gauge: G) -> Result<Report> where O: DifferentiableObjective<f64> + ?Sized, G: FnMut(&mut Array1<f64>), {~ | ~src/session.rs:8996~ | ~docs/orgmode/explanation/product-manifold.org~, ~docs/orgmode/howto/session.org~, ~docs/orgmode/reference/architecture.org~ |
+| ~run_gauged~ | function | ~pub fn run_gauged<O, G>(&mut self, obj: &O, x: &mut Array1<f64>, mut gauge: G) -> Result<Report> where O: DifferentiableObjective<f64> + ?Sized, G: FnMut(&mut Array1<f64>), {~ | ~src/session.rs:9036~ | ~docs/orgmode/explanation/product-manifold.org~, ~docs/orgmode/howto/session.org~, ~docs/orgmode/reference/architecture.org~ |
 | ~sample_gradient_noise~ | function | ~pub fn sample_gradient_noise<O>(~ | ~src/noise.rs:236~ | ~docs/orgmode/reference/public-api.org~ |
 | ~sample_gradient_noise_k~ | function | ~pub fn sample_gradient_noise_k<O>(~ | ~src/noise.rs:261~ | ~docs/orgmode/reference/public-api.org~ |
 | ~sample_noise~ | function | ~pub fn sample_noise<O>(~ | ~src/noise.rs:197~ | ~docs/orgmode/reference/public-api.org~ |
@@ -2178,7 +2178,7 @@ reference entry and a documentation location.
 | ~scaled_transport~ | function | ~pub fn scaled_transport<M>(~ | ~src/rcg.rs:468~ | ~docs/orgmode/reference/public-api.org~ |
 | ~search~ | function | ~pub fn search<F>( &self, mut oracle: F, pos: ArrayView1<'_, f64>, dir: ArrayView1<'_, f64>, istep: f64, ) -> (Array1<f64>, f64, f64) where F: FnMut(ArrayView1<'_, f64>) -> (f64, Array1<f64>), {~ | ~src/linesearch/mod.rs:266~ | ~docs/orgmode/explanation/linesearch.org~, ~docs/orgmode/howto/strong-scaling.org~, ~docs/orgmode/tutorials/linesearch.org~ |
 | ~search~ | function | ~pub fn search<F>(~ | ~src/nlcg/lammps_line.rs:241~ | ~docs/orgmode/tutorials/linesearch.org~ |
-| ~search_direction~ | function | ~pub fn search_direction(&self, g: ArrayView1<f64>) -> Result<Array1<f64>> {~ | ~src/session.rs:3938~ | ~docs/orgmode/explanation/product-manifold.org~, ~docs/orgmode/reference/product-manifold.org~ |
+| ~search_direction~ | function | ~pub fn search_direction(&self, g: ArrayView1<f64>) -> Result<Array1<f64>> {~ | ~src/session.rs:3959~ | ~docs/orgmode/explanation/product-manifold.org~, ~docs/orgmode/reference/product-manifold.org~ |
 | ~search_from~ | function | ~pub fn search_from<F>( &self, oracle: F, pos: ArrayView1<'_, f64>, f0: f64, g0: ArrayView1<'_, f64>, dir: ArrayView1<'_, f64>, istep: f64, alpha_max: f64, ) -> Option<LineOutcome> where F: FnMut(ArrayView1<'_, f64>) -> (f64, Array1<f64>), {~ | ~src/linesearch/known.rs:233~ | ~docs/orgmode/reference/public-api.org~ |
 | ~search_from_result~ | function | ~pub fn search_from_result<F>( &self, oracle: F, pos: ArrayView1<'_, f64>, f0: f64, g0: ArrayView1<'_, f64>, dir: ArrayView1<'_, f64>, istep: f64, alpha_max: f64, ) -> LineSearchResult where F: FnMut(ArrayView1<'_, f64>) -> (f64, Array1<f64>), {~ | ~src/linesearch/known.rs:260~ | ~docs/orgmode/reference/public-api.org~ |
 | ~search_from_result_with_options~ | function | ~pub fn search_from_result_with_options<F>( &self, mut oracle: F, pos: ArrayView1<'_, f64>, f0: f64, g0: ArrayView1<'_, f64>, dir: ArrayView1<'_, f64>, istep: f64, alpha_max: f64, options: LineSearchOptions, ) -> LineSearchResult where F: FnMut(ArrayView1<'_, f64>) -> (f64, Array1<f64>), {~ | ~src/linesearch/known.rs:308~ | ~docs/orgmode/reference/public-api.org~ |
@@ -2187,103 +2187,103 @@ reference entry and a documentation location.
 | ~seed_mode~ | function | ~pub fn seed_mode(&mut self, u: &Array1<f64>, lam: f64) {~ | ~src/qn_irc.rs:63~ | ~docs/orgmode/reference/public-api.org~ |
 | ~select_precon~ | function | ~pub fn select_precon(~ | ~src/precon/select.rs:102~ | ~docs/orgmode/reference/public-api.org~ |
 | ~select_train_setting~ | function | ~pub fn select_train_setting(rows: &[TrainRow]) -> Option<(usize, f64)> {~ | ~src/tune.rs:29~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_accept~ | function | ~pub fn set_accept(&mut self, accept: Accept) {~ | ~src/session.rs:1811~ | ~docs/orgmode/explanation/quasi-newton.org~, ~docs/orgmode/howto/session.org~ |
+| ~set_accept~ | function | ~pub fn set_accept(&mut self, accept: Accept) {~ | ~src/session.rs:1814~ | ~docs/orgmode/explanation/quasi-newton.org~, ~docs/orgmode/howto/session.org~ |
 | ~set_anchor~ | function | ~pub fn set_anchor(&mut self, pos: &[f64]) {~ | ~src/rigid/project.rs:34~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_ase_linesearch~ | function | ~pub fn set_ase_linesearch(&mut self, stpmax: f64) -> Result<()> {~ | ~src/session.rs:1961~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_atom_maxmove~ | function | ~pub fn set_atom_maxmove(&mut self, maxmove: f64) {~ | ~src/session.rs:2165~ | ~docs/orgmode/explanation/diis.org~, ~docs/orgmode/explanation/quasi-newton.org~, ~docs/orgmode/explanation/quickmin.org~ |
-| ~set_backward_polish~ | function | ~pub fn set_backward_polish(&mut self, on: bool) {~ | ~src/session.rs:8315~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_box~ | function | ~pub fn set_box(&mut self, lo: Option<Vec<f64>>, hi: Option<Vec<f64>>) -> bool {~ | ~src/session.rs:2770~ | ~docs/orgmode/howto/highs-qp.org~, ~docs/orgmode/howto/session.org~ |
-| ~set_broken_axes~ | function | ~pub fn set_broken_axes( &mut self, trans_x: bool, trans_y: bool, trans_z: bool, rot_x: bool, rot_y: bool, rot_z: bool, ) {~ | ~src/session.rs:2382~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_cautious~ | function | ~pub fn set_cautious(&mut self, eps: f64, alpha: f64) {~ | ~src/session.rs:2626~ | ~docs/orgmode/howto/session.org~ |
-| ~set_cell_block~ | function | ~pub fn set_cell_block(&mut self, at: usize, maxmove: f64) -> Result<()> {~ | ~src/session.rs:8337~ | ~docs/orgmode/howto/session.org~ |
-| ~set_centered_matrix~ | function | ~pub fn set_centered_matrix(&mut self, m: usize, n: usize, rows: bool) {~ | ~src/session.rs:2543~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_cg_probe~ | function | ~pub fn set_cg_probe(&mut self, length: f64) -> bool {~ | ~src/session.rs:1875~ | ~docs/orgmode/howto/session.org~, ~docs/orgmode/reference/sota.org~, ~docs/orgmode/tutorials/cg.org~ |
-| ~set_complex_circle~ | function | ~pub fn set_complex_circle(&mut self, n: usize) {~ | ~src/session.rs:2503~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_ase_linesearch~ | function | ~pub fn set_ase_linesearch(&mut self, stpmax: f64) -> Result<()> {~ | ~src/session.rs:1964~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_atom_maxmove~ | function | ~pub fn set_atom_maxmove(&mut self, maxmove: f64) {~ | ~src/session.rs:2168~ | ~docs/orgmode/explanation/diis.org~, ~docs/orgmode/explanation/quasi-newton.org~, ~docs/orgmode/explanation/quickmin.org~ |
+| ~set_backward_polish~ | function | ~pub fn set_backward_polish(&mut self, on: bool) {~ | ~src/session.rs:8355~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_box~ | function | ~pub fn set_box(&mut self, lo: Option<Vec<f64>>, hi: Option<Vec<f64>>) -> bool {~ | ~src/session.rs:2773~ | ~docs/orgmode/howto/highs-qp.org~, ~docs/orgmode/howto/session.org~ |
+| ~set_broken_axes~ | function | ~pub fn set_broken_axes( &mut self, trans_x: bool, trans_y: bool, trans_z: bool, rot_x: bool, rot_y: bool, rot_z: bool, ) {~ | ~src/session.rs:2385~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_cautious~ | function | ~pub fn set_cautious(&mut self, eps: f64, alpha: f64) {~ | ~src/session.rs:2629~ | ~docs/orgmode/howto/session.org~ |
+| ~set_cell_block~ | function | ~pub fn set_cell_block(&mut self, at: usize, maxmove: f64) -> Result<()> {~ | ~src/session.rs:8377~ | ~docs/orgmode/howto/session.org~ |
+| ~set_centered_matrix~ | function | ~pub fn set_centered_matrix(&mut self, m: usize, n: usize, rows: bool) {~ | ~src/session.rs:2546~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_cg_probe~ | function | ~pub fn set_cg_probe(&mut self, length: f64) -> bool {~ | ~src/session.rs:1878~ | ~docs/orgmode/howto/session.org~, ~docs/orgmode/reference/sota.org~, ~docs/orgmode/tutorials/cg.org~ |
+| ~set_complex_circle~ | function | ~pub fn set_complex_circle(&mut self, n: usize) {~ | ~src/session.rs:2506~ | ~docs/orgmode/reference/public-api.org~ |
 | ~set_config~ | function | ~pub fn set_config(&mut self, config: GpMinConfig) -> Result<()> {~ | ~src/gpmin.rs:1667~ | ~docs/orgmode/reference/public-api.org~ |
 | ~set_config~ | function | ~pub fn set_config(&mut self, config: GromacsSteepConfig) -> Result<()> {~ | ~src/gromacs.rs:286~ | ~docs/orgmode/reference/public-api.org~ |
 | ~set_config~ | function | ~pub fn set_config(&mut self, config: GromacsLbfgsConfig) -> Result<()> {~ | ~src/gromacs.rs:495~ | ~docs/orgmode/reference/public-api.org~ |
 | ~set_config~ | function | ~pub fn set_config(&mut self, config: GromacsCgConfig) {~ | ~src/gromacs.rs:740~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_constant~ | function | ~pub fn set_constant(&mut self, n: usize) {~ | ~src/session.rs:2513~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_descriptor~ | function | ~pub fn set_descriptor( &mut self, descriptor: std::sync::Arc<dyn rgdesc_core::Descriptor>, positions: ArrayView1<f64>, atomic_numbers: Option<Vec<u32>>, cell: rgdesc_core::CellSpec, params: &crate::precon::DescriptorParams, ) -> Result<()> {~ | ~src/session.rs:1689~ | ~docs/orgmode/howto/precon.org~ |
-| ~set_distance_constraints~ | function | ~pub fn set_distance_constraints(&mut self, set: DistanceConstraints) -> Result<()> {~ | ~src/session.rs:8849~ | ~docs/orgmode/howto/constraints.org~, ~docs/orgmode/howto/gromacs-cg.org~, ~docs/orgmode/howto/session.org~ |
-| ~set_error_on_unmet~ | function | ~pub fn set_error_on_unmet(&mut self, on: bool) {~ | ~src/session.rs:8295~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_etol~ | function | ~pub fn set_etol(&mut self, etol: Option<f64>) -> Result<()> {~ | ~src/session.rs:4309~ | ~docs/orgmode/howto/stopping.org~ |
-| ~set_euclidean_complex~ | function | ~pub fn set_euclidean_complex(&mut self, n: usize) {~ | ~src/session.rs:2508~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_exp~ | function | ~pub fn set_exp( &mut self, positions: ArrayView1<f64>, neighbours: &Neighbours, params: &ExpParams, ) -> Result<()> {~ | ~src/session.rs:1631~ | ~docs/orgmode/howto/precon.org~, ~docs/orgmode/howto/session.org~ |
-| ~set_exp_mu_floor~ | function | ~pub fn set_exp_mu_floor(&mut self, on: bool) -> bool {~ | ~src/session.rs:8840~ | ~docs/orgmode/explanation/precon.org~, ~docs/orgmode/howto/session.org~ |
-| ~set_extra_updates~ | function | ~pub fn set_extra_updates(&mut self, extra: usize) {~ | ~src/session.rs:2619~ | ~docs/orgmode/howto/session.org~ |
-| ~set_factor_shape~ | function | ~pub fn set_factor_shape(&mut self, n: usize, p: usize) {~ | ~src/session.rs:2548~ | ~docs/orgmode/howto/manifolds.org~ |
-| ~set_ff~ | function | ~pub fn set_ff( &mut self, positions: ArrayView1<f64>, terms: FfTerms<'_>, params: &FfParams, ) -> Result<()> {~ | ~src/session.rs:1670~ | ~docs/orgmode/howto/precon.org~ |
-| ~set_fire_abc~ | function | ~pub fn set_fire_abc(&mut self, on: bool) -> Result<()> {~ | ~src/session.rs:8528~ | ~docs/orgmode/howto/fire.org~, ~docs/orgmode/howto/method-catalog.org~, ~docs/orgmode/howto/session.org~ |
-| ~set_fire_cap_two_step_overshoot~ | function | ~pub fn set_fire_cap_two_step_overshoot(&mut self, on: bool) -> Result<()> {~ | ~src/session.rs:8499~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_fire_config~ | function | ~pub fn set_fire_config(&mut self, config: FireConfig) -> Result<()> {~ | ~src/session.rs:8472~ | ~docs/orgmode/reference/python.org~ |
-| ~set_fire_metric_kick~ | function | ~pub fn set_fire_metric_kick(&mut self, on: bool) -> Result<()> {~ | ~src/session.rs:8516~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_fire_mix_pre_kick~ | function | ~pub fn set_fire_mix_pre_kick(&mut self, on: bool) -> Result<()> {~ | ~src/session.rs:8547~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_fire_preset~ | function | ~pub fn set_fire_preset(&mut self, preset: FirePreset) -> Result<()> {~ | ~src/session.rs:8387~ | ~docs/orgmode/howto/fire.org~, ~docs/orgmode/howto/session.org~, ~docs/orgmode/reference/python.org~ |
-| ~set_fire_variant~ | function | ~pub fn set_fire_variant(&mut self, variant: FireVariant) {~ | ~src/session.rs:3764~ | ~docs/orgmode/howto/session.org~ |
-| ~set_fire_vdfmax~ | function | ~pub fn set_fire_vdfmax(&mut self, limit: usize) {~ | ~src/session.rs:3803~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_fixed_h0~ | function | ~pub fn set_fixed_h0(&mut self, h0: f64) -> Result<()> {~ | ~src/session.rs:1909~ | ~docs/orgmode/reference/python.org~ |
-| ~set_frozen~ | function | ~pub fn set_frozen(&mut self, frozen: &[u8]) {~ | ~src/session.rs:2330~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_geometry_step~ | function | ~pub fn set_geometry_step(&mut self, on: bool) {~ | ~src/session.rs:2243~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_gpmin_config~ | function | ~pub fn set_gpmin_config(&mut self, config: GpMinConfig) -> Result<()> {~ | ~src/session.rs:8421~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_grassmann~ | function | ~pub fn set_grassmann(&mut self, n: usize, p: usize) {~ | ~src/session.rs:2492~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_gromacs_cg_config~ | function | ~pub fn set_gromacs_cg_config(&mut self, config: GromacsCgConfig) -> Result<()> {~ | ~src/session.rs:8450~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_gromacs_lbfgs_config~ | function | ~pub fn set_gromacs_lbfgs_config(&mut self, config: GromacsLbfgsConfig) -> Result<()> {~ | ~src/session.rs:8436~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_gromacs_steep_config~ | function | ~pub fn set_gromacs_steep_config(&mut self, config: GromacsSteepConfig) -> Result<()> {~ | ~src/session.rs:8410~ | ~docs/orgmode/reference/gromacs-steep.org~ |
-| ~set_gtol~ | function | ~pub fn set_gtol(&mut self, gtol: f64) {~ | ~src/session.rs:9809~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_highs~ | function | ~pub fn set_highs(&mut self, enabled: bool) {~ | ~src/session.rs:2648~ | ~docs/orgmode/howto/session.org~ |
-| ~set_highs_callback~ | function | ~pub fn set_highs_callback(&mut self, callback: Option<crate::HighsCallback>) -> bool {~ | ~src/session.rs:2754~ | ~docs/orgmode/howto/fortran.org~ |
-| ~set_highs_crossover~ | function | ~pub fn set_highs_crossover(&mut self, crossover: crate::HighsCrossover) -> bool {~ | ~src/session.rs:2690~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_highs_solver~ | function | ~pub fn set_highs_solver(&mut self, solver: crate::HighsSolverKind) -> bool {~ | ~src/session.rs:2675~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_highs_time_limit~ | function | ~pub fn set_highs_time_limit(&mut self, seconds: Option<f64>) -> bool {~ | ~src/session.rs:2718~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_highs_trust~ | function | ~pub fn set_highs_trust(&mut self, radius: f64) -> bool {~ | ~src/session.rs:2801~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_constant~ | function | ~pub fn set_constant(&mut self, n: usize) {~ | ~src/session.rs:2516~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_descriptor~ | function | ~pub fn set_descriptor( &mut self, descriptor: std::sync::Arc<dyn rgdesc_core::Descriptor>, positions: ArrayView1<f64>, atomic_numbers: Option<Vec<u32>>, cell: rgdesc_core::CellSpec, params: &crate::precon::DescriptorParams, ) -> Result<()> {~ | ~src/session.rs:1692~ | ~docs/orgmode/howto/precon.org~ |
+| ~set_distance_constraints~ | function | ~pub fn set_distance_constraints(&mut self, set: DistanceConstraints) -> Result<()> {~ | ~src/session.rs:8889~ | ~docs/orgmode/howto/constraints.org~, ~docs/orgmode/howto/gromacs-cg.org~, ~docs/orgmode/howto/session.org~ |
+| ~set_error_on_unmet~ | function | ~pub fn set_error_on_unmet(&mut self, on: bool) {~ | ~src/session.rs:8335~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_etol~ | function | ~pub fn set_etol(&mut self, etol: Option<f64>) -> Result<()> {~ | ~src/session.rs:4330~ | ~docs/orgmode/howto/stopping.org~ |
+| ~set_euclidean_complex~ | function | ~pub fn set_euclidean_complex(&mut self, n: usize) {~ | ~src/session.rs:2511~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_exp~ | function | ~pub fn set_exp( &mut self, positions: ArrayView1<f64>, neighbours: &Neighbours, params: &ExpParams, ) -> Result<()> {~ | ~src/session.rs:1634~ | ~docs/orgmode/howto/precon.org~, ~docs/orgmode/howto/session.org~ |
+| ~set_exp_mu_floor~ | function | ~pub fn set_exp_mu_floor(&mut self, on: bool) -> bool {~ | ~src/session.rs:8880~ | ~docs/orgmode/explanation/precon.org~, ~docs/orgmode/howto/session.org~ |
+| ~set_extra_updates~ | function | ~pub fn set_extra_updates(&mut self, extra: usize) {~ | ~src/session.rs:2622~ | ~docs/orgmode/howto/session.org~ |
+| ~set_factor_shape~ | function | ~pub fn set_factor_shape(&mut self, n: usize, p: usize) {~ | ~src/session.rs:2551~ | ~docs/orgmode/howto/manifolds.org~ |
+| ~set_ff~ | function | ~pub fn set_ff( &mut self, positions: ArrayView1<f64>, terms: FfTerms<'_>, params: &FfParams, ) -> Result<()> {~ | ~src/session.rs:1673~ | ~docs/orgmode/howto/precon.org~ |
+| ~set_fire_abc~ | function | ~pub fn set_fire_abc(&mut self, on: bool) -> Result<()> {~ | ~src/session.rs:8568~ | ~docs/orgmode/howto/fire.org~, ~docs/orgmode/howto/method-catalog.org~, ~docs/orgmode/howto/session.org~ |
+| ~set_fire_cap_two_step_overshoot~ | function | ~pub fn set_fire_cap_two_step_overshoot(&mut self, on: bool) -> Result<()> {~ | ~src/session.rs:8539~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_fire_config~ | function | ~pub fn set_fire_config(&mut self, config: FireConfig) -> Result<()> {~ | ~src/session.rs:8512~ | ~docs/orgmode/reference/python.org~ |
+| ~set_fire_metric_kick~ | function | ~pub fn set_fire_metric_kick(&mut self, on: bool) -> Result<()> {~ | ~src/session.rs:8556~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_fire_mix_pre_kick~ | function | ~pub fn set_fire_mix_pre_kick(&mut self, on: bool) -> Result<()> {~ | ~src/session.rs:8587~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_fire_preset~ | function | ~pub fn set_fire_preset(&mut self, preset: FirePreset) -> Result<()> {~ | ~src/session.rs:8427~ | ~docs/orgmode/howto/fire.org~, ~docs/orgmode/howto/session.org~, ~docs/orgmode/reference/python.org~ |
+| ~set_fire_variant~ | function | ~pub fn set_fire_variant(&mut self, variant: FireVariant) {~ | ~src/session.rs:3785~ | ~docs/orgmode/howto/session.org~ |
+| ~set_fire_vdfmax~ | function | ~pub fn set_fire_vdfmax(&mut self, limit: usize) {~ | ~src/session.rs:3824~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_fixed_h0~ | function | ~pub fn set_fixed_h0(&mut self, h0: f64) -> Result<()> {~ | ~src/session.rs:1912~ | ~docs/orgmode/reference/python.org~ |
+| ~set_frozen~ | function | ~pub fn set_frozen(&mut self, frozen: &[u8]) {~ | ~src/session.rs:2333~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_geometry_step~ | function | ~pub fn set_geometry_step(&mut self, on: bool) {~ | ~src/session.rs:2246~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_gpmin_config~ | function | ~pub fn set_gpmin_config(&mut self, config: GpMinConfig) -> Result<()> {~ | ~src/session.rs:8461~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_grassmann~ | function | ~pub fn set_grassmann(&mut self, n: usize, p: usize) {~ | ~src/session.rs:2495~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_gromacs_cg_config~ | function | ~pub fn set_gromacs_cg_config(&mut self, config: GromacsCgConfig) -> Result<()> {~ | ~src/session.rs:8490~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_gromacs_lbfgs_config~ | function | ~pub fn set_gromacs_lbfgs_config(&mut self, config: GromacsLbfgsConfig) -> Result<()> {~ | ~src/session.rs:8476~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_gromacs_steep_config~ | function | ~pub fn set_gromacs_steep_config(&mut self, config: GromacsSteepConfig) -> Result<()> {~ | ~src/session.rs:8450~ | ~docs/orgmode/reference/gromacs-steep.org~ |
+| ~set_gtol~ | function | ~pub fn set_gtol(&mut self, gtol: f64) {~ | ~src/session.rs:9849~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_highs~ | function | ~pub fn set_highs(&mut self, enabled: bool) {~ | ~src/session.rs:2651~ | ~docs/orgmode/howto/session.org~ |
+| ~set_highs_callback~ | function | ~pub fn set_highs_callback(&mut self, callback: Option<crate::HighsCallback>) -> bool {~ | ~src/session.rs:2757~ | ~docs/orgmode/howto/fortran.org~ |
+| ~set_highs_crossover~ | function | ~pub fn set_highs_crossover(&mut self, crossover: crate::HighsCrossover) -> bool {~ | ~src/session.rs:2693~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_highs_solver~ | function | ~pub fn set_highs_solver(&mut self, solver: crate::HighsSolverKind) -> bool {~ | ~src/session.rs:2678~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_highs_time_limit~ | function | ~pub fn set_highs_time_limit(&mut self, seconds: Option<f64>) -> bool {~ | ~src/session.rs:2721~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_highs_trust~ | function | ~pub fn set_highs_trust(&mut self, radius: f64) -> bool {~ | ~src/session.rs:2804~ | ~docs/orgmode/reference/public-api.org~ |
 | ~set_kept_rotation~ | function | ~pub fn set_kept_rotation(&mut self, axis: Option<[f64; 3]>) {~ | ~src/rigid/project.rs:16~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_lbfgs_capped~ | function | ~pub fn set_lbfgs_capped(&mut self, max_atom: f64) -> Result<()> {~ | ~src/session.rs:8637~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_lbfgs_compact_tr~ | function | ~pub fn set_lbfgs_compact_tr(&mut self, on: bool) -> Result<()> {~ | ~src/session.rs:8707~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_lbfgs_euclidean_cap~ | function | ~pub fn set_lbfgs_euclidean_cap(&mut self, on: bool) -> Result<()> {~ | ~src/session.rs:8664~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_lbfgs_fixed_h0~ | function | ~pub fn set_lbfgs_fixed_h0(&mut self, h0: Option<f64>) -> Result<()> {~ | ~src/session.rs:8651~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_lbfgs_model_atom~ | function | ~pub fn set_lbfgs_model_atom(&mut self, on: bool) -> Result<()> {~ | ~src/session.rs:8694~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_lbfgs_neb_guards~ | function | ~pub fn set_lbfgs_neb_guards(&mut self, enabled: bool) {~ | ~src/session.rs:2635~ | ~docs/orgmode/howto/session.org~ |
-| ~set_lbfgs_skip_bad~ | function | ~pub fn set_lbfgs_skip_bad(&mut self, on: bool) -> Result<()> {~ | ~src/session.rs:8720~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_lbfgs_step~ | function | ~pub fn set_lbfgs_step(&mut self, step: LbfgsStep) -> Result<()> {~ | ~src/session.rs:8577~ | ~docs/orgmode/howto/session.org~ |
-| ~set_lbfgs_trust~ | function | ~pub fn set_lbfgs_trust(&mut self, on: bool) -> Result<()> {~ | ~src/session.rs:8677~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_lbfgs_trust_radius~ | function | ~pub fn set_lbfgs_trust_radius(&mut self, radius: f64) {~ | ~src/session.rs:4849~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_level_set~ | function | ~pub fn set_level_set(&mut self, level_set: LevelSetConstraint) -> Result<()> {~ | ~src/session.rs:8875~ | ~docs/orgmode/howto/level-set.org~ |
-| ~set_lindh~ | function | ~pub fn set_lindh( &mut self, positions: ArrayView1<f64>, z: &[i32], ghosts: &[Ghost], params: &LindhParams, ) -> Result<()> {~ | ~src/session.rs:1650~ | ~docs/orgmode/howto/precon.org~ |
-| ~set_lindh_model~ | function | ~pub fn set_lindh_model(&mut self, spec: Option<LindhSpec>) -> Result<()> {~ | ~src/session.rs:8734~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_linesearch~ | function | ~pub fn set_linesearch(&mut self, linesearch: LineSearch) {~ | ~src/session.rs:1823~ | ~docs/orgmode/howto/session.org~, ~docs/orgmode/reference/gromacs-cg.org~ |
-| ~set_manifold~ | function | ~pub fn set_manifold(&mut self, kind: ManifoldKind) {~ | ~src/session.rs:2443~ | ~docs/orgmode/explanation/product-manifold.org~, ~docs/orgmode/howto/manifolds.org~, ~docs/orgmode/howto/session.org~ |
-| ~set_masses~ | function | ~pub fn set_masses(&mut self, masses: Array1<f64>) -> Result<()> {~ | ~src/session.rs:2582~ | ~docs/orgmode/howto/manifolds.org~, ~docs/orgmode/howto/session.org~, ~docs/orgmode/reference/product-manifold.org~ |
-| ~set_max_evals~ | function | ~pub fn set_max_evals(&mut self, max_evals: Option<usize>) -> Result<()> {~ | ~src/session.rs:4327~ | ~docs/orgmode/howto/stopping.org~ |
-| ~set_maxmove~ | function | ~pub fn set_maxmove(&mut self, maxmove: f64) {~ | ~src/session.rs:2059~ | ~docs/orgmode/howto/session.org~, ~docs/orgmode/reference/python.org~ |
+| ~set_lbfgs_capped~ | function | ~pub fn set_lbfgs_capped(&mut self, max_atom: f64) -> Result<()> {~ | ~src/session.rs:8677~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_lbfgs_compact_tr~ | function | ~pub fn set_lbfgs_compact_tr(&mut self, on: bool) -> Result<()> {~ | ~src/session.rs:8747~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_lbfgs_euclidean_cap~ | function | ~pub fn set_lbfgs_euclidean_cap(&mut self, on: bool) -> Result<()> {~ | ~src/session.rs:8704~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_lbfgs_fixed_h0~ | function | ~pub fn set_lbfgs_fixed_h0(&mut self, h0: Option<f64>) -> Result<()> {~ | ~src/session.rs:8691~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_lbfgs_model_atom~ | function | ~pub fn set_lbfgs_model_atom(&mut self, on: bool) -> Result<()> {~ | ~src/session.rs:8734~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_lbfgs_neb_guards~ | function | ~pub fn set_lbfgs_neb_guards(&mut self, enabled: bool) {~ | ~src/session.rs:2638~ | ~docs/orgmode/howto/session.org~ |
+| ~set_lbfgs_skip_bad~ | function | ~pub fn set_lbfgs_skip_bad(&mut self, on: bool) -> Result<()> {~ | ~src/session.rs:8760~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_lbfgs_step~ | function | ~pub fn set_lbfgs_step(&mut self, step: LbfgsStep) -> Result<()> {~ | ~src/session.rs:8617~ | ~docs/orgmode/howto/session.org~ |
+| ~set_lbfgs_trust~ | function | ~pub fn set_lbfgs_trust(&mut self, on: bool) -> Result<()> {~ | ~src/session.rs:8717~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_lbfgs_trust_radius~ | function | ~pub fn set_lbfgs_trust_radius(&mut self, radius: f64) {~ | ~src/session.rs:4872~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_level_set~ | function | ~pub fn set_level_set(&mut self, level_set: LevelSetConstraint) -> Result<()> {~ | ~src/session.rs:8915~ | ~docs/orgmode/howto/level-set.org~ |
+| ~set_lindh~ | function | ~pub fn set_lindh( &mut self, positions: ArrayView1<f64>, z: &[i32], ghosts: &[Ghost], params: &LindhParams, ) -> Result<()> {~ | ~src/session.rs:1653~ | ~docs/orgmode/howto/precon.org~ |
+| ~set_lindh_model~ | function | ~pub fn set_lindh_model(&mut self, spec: Option<LindhSpec>) -> Result<()> {~ | ~src/session.rs:8774~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_linesearch~ | function | ~pub fn set_linesearch(&mut self, linesearch: LineSearch) {~ | ~src/session.rs:1826~ | ~docs/orgmode/howto/session.org~, ~docs/orgmode/reference/gromacs-cg.org~ |
+| ~set_manifold~ | function | ~pub fn set_manifold(&mut self, kind: ManifoldKind) {~ | ~src/session.rs:2446~ | ~docs/orgmode/explanation/product-manifold.org~, ~docs/orgmode/howto/manifolds.org~, ~docs/orgmode/howto/session.org~ |
+| ~set_masses~ | function | ~pub fn set_masses(&mut self, masses: Array1<f64>) -> Result<()> {~ | ~src/session.rs:2585~ | ~docs/orgmode/howto/manifolds.org~, ~docs/orgmode/howto/session.org~, ~docs/orgmode/reference/product-manifold.org~ |
+| ~set_max_evals~ | function | ~pub fn set_max_evals(&mut self, max_evals: Option<usize>) -> Result<()> {~ | ~src/session.rs:4348~ | ~docs/orgmode/howto/stopping.org~ |
+| ~set_maxmove~ | function | ~pub fn set_maxmove(&mut self, maxmove: f64) {~ | ~src/session.rs:2062~ | ~docs/orgmode/howto/session.org~, ~docs/orgmode/reference/python.org~ |
 | ~set_mix_pre_kick~ | function | ~pub fn set_mix_pre_kick(&mut self, on: bool) {~ | ~src/fire.rs:392~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_multinomial_ds~ | function | ~pub fn set_multinomial_ds(&mut self, n: usize) {~ | ~src/session.rs:2519~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_multinomial_sym~ | function | ~pub fn set_multinomial_sym(&mut self, n: usize) {~ | ~src/session.rs:2525~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_objective_roundoff~ | function | ~pub fn set_objective_roundoff(&mut self, relative: f64) -> bool {~ | ~src/session.rs:1895~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_oblique~ | function | ~pub fn set_oblique(&mut self, n: usize, m: usize) {~ | ~src/session.rs:2498~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_pbc_axes~ | function | ~pub fn set_pbc_axes(&mut self, x: bool, y: bool, z: bool) {~ | ~src/session.rs:2304~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_periodic~ | function | ~pub fn set_periodic(&mut self, periodic: bool) {~ | ~src/session.rs:2426~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_positive~ | function | ~pub fn set_positive(&mut self, n: usize) {~ | ~src/session.rs:2536~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_power~ | function | ~pub fn set_power(&mut self, factor: ManifoldKind, block: usize, count: usize) -> bool {~ | ~src/session.rs:2475~ | ~docs/orgmode/explanation/product-manifold.org~ |
-| ~set_precon~ | function | ~pub fn set_precon(&mut self, spec: PreconSpec<'_>) -> Result<()> {~ | ~src/session.rs:1514~ | ~docs/orgmode/howto/method-catalog.org~, ~docs/orgmode/reference/architecture.org~ |
+| ~set_multinomial_ds~ | function | ~pub fn set_multinomial_ds(&mut self, n: usize) {~ | ~src/session.rs:2522~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_multinomial_sym~ | function | ~pub fn set_multinomial_sym(&mut self, n: usize) {~ | ~src/session.rs:2528~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_objective_roundoff~ | function | ~pub fn set_objective_roundoff(&mut self, relative: f64) -> bool {~ | ~src/session.rs:1898~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_oblique~ | function | ~pub fn set_oblique(&mut self, n: usize, m: usize) {~ | ~src/session.rs:2501~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_pbc_axes~ | function | ~pub fn set_pbc_axes(&mut self, x: bool, y: bool, z: bool) {~ | ~src/session.rs:2307~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_periodic~ | function | ~pub fn set_periodic(&mut self, periodic: bool) {~ | ~src/session.rs:2429~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_positive~ | function | ~pub fn set_positive(&mut self, n: usize) {~ | ~src/session.rs:2539~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_power~ | function | ~pub fn set_power(&mut self, factor: ManifoldKind, block: usize, count: usize) -> bool {~ | ~src/session.rs:2478~ | ~docs/orgmode/explanation/product-manifold.org~ |
+| ~set_precon~ | function | ~pub fn set_precon(&mut self, spec: PreconSpec<'_>) -> Result<()> {~ | ~src/session.rs:1517~ | ~docs/orgmode/howto/method-catalog.org~, ~docs/orgmode/reference/architecture.org~ |
 | ~set_preset~ | function | ~pub fn set_preset(&mut self, preset: FirePreset) {~ | ~src/fire.rs:303~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_product~ | function | ~pub fn set_product<I>(&mut self, factors: I) -> Result<()> where I: IntoIterator<Item = crate::manifold::ProductFactor>, {~ | ~src/session.rs:2462~ | ~docs/orgmode/explanation/product-manifold.org~, ~docs/orgmode/howto/manifolds.org~ |
-| ~set_project_rigid~ | function | ~pub fn set_project_rigid(&mut self, enabled: bool) {~ | ~src/session.rs:2252~ | ~docs/orgmode/howto/manifolds.org~, ~docs/orgmode/howto/session.org~, ~docs/orgmode/reference/product-manifold.org~ |
-| ~set_qn_step~ | function | ~pub fn set_qn_step(&mut self, step: QnStep) {~ | ~src/session.rs:1806~ | ~docs/orgmode/howto/session.org~ |
-| ~set_quickmin_adapt~ | function | ~pub fn set_quickmin_adapt(&mut self, enabled: bool) {~ | ~src/session.rs:3833~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_quickmin_cell~ | function | ~pub fn set_quickmin_cell(&mut self, at: usize) -> Result<()> {~ | ~src/session.rs:3813~ | ~docs/orgmode/explanation/quickmin.org~ |
-| ~set_quickmin_options~ | function | ~pub fn set_quickmin_options(&mut self, options: QuickMinOptions) {~ | ~src/session.rs:3843~ | ~docs/orgmode/explanation/quickmin.org~ |
-| ~set_require_convergence~ | function | ~pub fn set_require_convergence(&mut self, on: bool) {~ | ~src/session.rs:8306~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_rigid_mass_metric~ | function | ~pub fn set_rigid_mass_metric(&mut self, enabled: bool) {~ | ~src/session.rs:2283~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_rigid_mass_weighted~ | function | ~pub fn set_rigid_mass_weighted(&mut self, enabled: bool) {~ | ~src/session.rs:2293~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_rigid_mode~ | function | ~pub fn set_rigid_mode(&mut self, mode: RigidMode) {~ | ~src/session.rs:2267~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_rigid_rotation_axis~ | function | ~pub fn set_rigid_rotation_axis(&mut self, x: f64, y: f64, z: f64) {~ | ~src/session.rs:2401~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_sphere_complex~ | function | ~pub fn set_sphere_complex(&mut self, n: usize) {~ | ~src/session.rs:2531~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_stiefel~ | function | ~pub fn set_stiefel(&mut self, n: usize, p: usize) {~ | ~src/session.rs:2487~ | ~docs/orgmode/reference/public-api.org~ |
-| ~set_stop_norm~ | function | ~pub fn set_stop_norm(&mut self, norm: StopNorm) {~ | ~src/session.rs:8287~ | ~docs/orgmode/howto/session.org~, ~docs/orgmode/reference/gromacs-steep.org~, ~docs/orgmode/reference/sota.org~ |
-| ~set_threads~ | function | ~pub fn set_threads(&mut self, threads: usize) -> Result<()> {~ | ~src/session.rs:1475~ | ~docs/orgmode/howto/precon.org~ |
-| ~set_trust~ | function | ~pub fn set_trust(&mut self, radius: f64) -> bool {~ | ~src/session.rs:2786~ | ~docs/orgmode/howto/session.org~ |
-| ~set_unitary~ | function | ~pub fn set_unitary(&mut self, n: usize) {~ | ~src/session.rs:2566~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_product~ | function | ~pub fn set_product<I>(&mut self, factors: I) -> Result<()> where I: IntoIterator<Item = crate::manifold::ProductFactor>, {~ | ~src/session.rs:2465~ | ~docs/orgmode/explanation/product-manifold.org~, ~docs/orgmode/howto/manifolds.org~ |
+| ~set_project_rigid~ | function | ~pub fn set_project_rigid(&mut self, enabled: bool) {~ | ~src/session.rs:2255~ | ~docs/orgmode/howto/manifolds.org~, ~docs/orgmode/howto/session.org~, ~docs/orgmode/reference/product-manifold.org~ |
+| ~set_qn_step~ | function | ~pub fn set_qn_step(&mut self, step: QnStep) {~ | ~src/session.rs:1809~ | ~docs/orgmode/howto/session.org~ |
+| ~set_quickmin_adapt~ | function | ~pub fn set_quickmin_adapt(&mut self, enabled: bool) {~ | ~src/session.rs:3854~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_quickmin_cell~ | function | ~pub fn set_quickmin_cell(&mut self, at: usize) -> Result<()> {~ | ~src/session.rs:3834~ | ~docs/orgmode/explanation/quickmin.org~ |
+| ~set_quickmin_options~ | function | ~pub fn set_quickmin_options(&mut self, options: QuickMinOptions) {~ | ~src/session.rs:3864~ | ~docs/orgmode/explanation/quickmin.org~ |
+| ~set_require_convergence~ | function | ~pub fn set_require_convergence(&mut self, on: bool) {~ | ~src/session.rs:8346~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_rigid_mass_metric~ | function | ~pub fn set_rigid_mass_metric(&mut self, enabled: bool) {~ | ~src/session.rs:2286~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_rigid_mass_weighted~ | function | ~pub fn set_rigid_mass_weighted(&mut self, enabled: bool) {~ | ~src/session.rs:2296~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_rigid_mode~ | function | ~pub fn set_rigid_mode(&mut self, mode: RigidMode) {~ | ~src/session.rs:2270~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_rigid_rotation_axis~ | function | ~pub fn set_rigid_rotation_axis(&mut self, x: f64, y: f64, z: f64) {~ | ~src/session.rs:2404~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_sphere_complex~ | function | ~pub fn set_sphere_complex(&mut self, n: usize) {~ | ~src/session.rs:2534~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_stiefel~ | function | ~pub fn set_stiefel(&mut self, n: usize, p: usize) {~ | ~src/session.rs:2490~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_stop_norm~ | function | ~pub fn set_stop_norm(&mut self, norm: StopNorm) {~ | ~src/session.rs:8327~ | ~docs/orgmode/howto/session.org~, ~docs/orgmode/reference/gromacs-steep.org~, ~docs/orgmode/reference/sota.org~ |
+| ~set_threads~ | function | ~pub fn set_threads(&mut self, threads: usize) -> Result<()> {~ | ~src/session.rs:1478~ | ~docs/orgmode/howto/precon.org~ |
+| ~set_trust~ | function | ~pub fn set_trust(&mut self, radius: f64) -> bool {~ | ~src/session.rs:2789~ | ~docs/orgmode/howto/session.org~ |
+| ~set_unitary~ | function | ~pub fn set_unitary(&mut self, n: usize) {~ | ~src/session.rs:2569~ | ~docs/orgmode/reference/public-api.org~ |
 | ~settle~ | function | ~pub fn settle(&self) -> bool {~ | ~src/holonomic/mod.rs:363~ | ~docs/orgmode/reference/public-api.org~ |
 | ~shape~ | function | ~pub fn shape(&self) -> (usize, usize) {~ | ~src/manifold/riemannian.rs:145~ | ~docs/orgmode/reference/public-api.org~ |
 | ~should_restart~ | function | ~pub fn should_restart(&self, ctx: &ConjugacyContext<'_>) -> bool {~ | ~src/nlcg/mod.rs:138~ | ~docs/orgmode/howto/method-catalog.org~, ~docs/orgmode/tutorials/cg.org~ |
@@ -2326,7 +2326,7 @@ reference entry and a documentation location.
 | ~solve_many~ | function | ~pub fn solve_many(&self, rhs: &[f64], columns: usize) -> Result<Vec<f64>, PeriodicBlockError> {~ | ~src/periodic_block.rs:546~ | ~docs/orgmode/reference/public-api.org~ |
 | ~solve_transpose~ | function | ~pub fn solve_transpose(&self, w: &[f64]) -> Result<Vec<f64>, CyclicError> {~ | ~src/periodic.rs:230~ | ~docs/orgmode/reference/public-api.org~ |
 | ~solver~ | function | ~pub fn solver(&self) -> ConstraintSolver {~ | ~src/holonomic/mod.rs:358~ | ~docs/orgmode/reference/public-api.org~ |
-| ~solver_identity~ | function | ~pub fn solver_identity(&self) -> SolverIdentity {~ | ~src/session.rs:1453~ | ~docs/orgmode/reference/public-api.org~ |
+| ~solver_identity~ | function | ~pub fn solver_identity(&self) -> SolverIdentity {~ | ~src/session.rs:1456~ | ~docs/orgmode/reference/public-api.org~ |
 | ~source~ | function | ~fn source(&self) -> Option<&(dyn Error + 'static)> {~ | ~src/krylov/gmres.rs:62~ | ~docs/orgmode/reference/public-api.org~ |
 | ~source~ | function | ~fn source(&self) -> Option<&(dyn Error + 'static)> {~ | ~src/krylov/gmres.rs:430~ | ~docs/orgmode/reference/public-api.org~ |
 | ~source~ | function | ~fn source(&self) -> Option<&(dyn StdError + 'static)> {~ | ~src/minres.rs:262~ | ~docs/orgmode/reference/public-api.org~ |
@@ -2343,8 +2343,8 @@ reference entry and a documentation location.
 | ~sr1~ | function | ~pub fn sr1(skip: f64) -> Result<Self, SecantError> {~ | ~src/secant.rs:60~ | ~docs/orgmode/howto/lammps-migration.org~, ~docs/orgmode/reference/lammps-min-style.org~, ~docs/orgmode/reference/python.org~ |
 | ~stalled_on_energy~ | function | ~pub fn stalled_on_energy(self, best_decrease: f64) -> bool {~ | ~src/control.rs:65~ | ~docs/orgmode/reference/public-api.org~ |
 | ~start_eon_log~ | function | ~pub fn start_eon_log(&mut self) {~ | ~src/session/drive.rs:113~ | ~docs/orgmode/reference/public-api.org~ |
-| ~start_fire_trace~ | function | ~pub fn start_fire_trace(&mut self) {~ | ~src/session.rs:8558~ | ~docs/orgmode/reference/public-api.org~ |
-| ~stationary_point~ | function | ~pub fn stationary_point( &self, report: &Report, ) -> std::result::Result<StationaryPoint, StationaryError> {~ | ~src/session.rs:1464~ | ~docs/orgmode/reference/public-api.org~ |
+| ~start_fire_trace~ | function | ~pub fn start_fire_trace(&mut self) {~ | ~src/session.rs:8598~ | ~docs/orgmode/reference/public-api.org~ |
+| ~stationary_point~ | function | ~pub fn stationary_point( &self, report: &Report, ) -> std::result::Result<StationaryPoint, StationaryError> {~ | ~src/session.rs:1467~ | ~docs/orgmode/reference/public-api.org~ |
 | ~status~ | function | ~pub fn status(self) -> Status {~ | ~src/report.rs:124~ | ~docs/orgmode/reference/public-api.org~ |
 | ~steepest~ | function | ~pub fn steepest<F>(~ | ~src/nlcg/lammps_line.rs:274~ | ~docs/orgmode/howto/gromacs-steep.org~, ~docs/orgmode/reference/lammps-min-style.org~, ~docs/orgmode/reference/python.org~ |
 | ~steihaug_cg~ | function | ~pub fn steihaug_cg<O>(~ | ~src/hvp.rs:221~ | ~docs/orgmode/reference/public-api.org~ |
@@ -2352,21 +2352,21 @@ reference entry and a documentation location.
 | ~step~ | function | ~fn step<O>(&mut self, objective: &O, x: &mut Array1<f64>) -> Result<Report> where O: DifferentiableObjective<f64> + ?Sized, {~ | ~src/gpmin.rs:1990~ | ~docs/orgmode/reference/public-api.org~ |
 | ~step~ | function | ~pub fn step(self) -> usize {~ | ~src/gromacs.rs:752~ | ~docs/orgmode/reference/gromacs-cg.org~ |
 | ~step~ | function | ~pub fn step(mut self, step: LbfgsStep) -> Self {~ | ~src/lbfgs.rs:173~ | ~docs/orgmode/reference/public-api.org~ |
-| ~step~ | function | ~pub fn step<O>(&mut self, obj: &O, x: &mut Array1<f64>) -> Result<Report> where O: DifferentiableObjective<f64> + ?Sized, {~ | ~src/session.rs:4187~ | ~docs/orgmode/reference/public-api.org~ |
+| ~step~ | function | ~pub fn step<O>(&mut self, obj: &O, x: &mut Array1<f64>) -> Result<Report> where O: DifferentiableObjective<f64> + ?Sized, {~ | ~src/session.rs:4208~ | ~docs/orgmode/reference/public-api.org~ |
 | ~step~ | function | ~pub fn step( &mut self, x: ArrayView1<'_, f64>, energy: f64, gradient: ArrayView1<'_, f64>, ) -> Result<SqnmStep> {~ | ~src/sqnm.rs:237~ | ~docs/orgmode/reference/public-api.org~ |
 | ~step~ | function | ~fn step<O>(&mut self, objective: &O, x: &mut Array1<f64>) -> Result<Report> where O: DifferentiableObjective<f64> + ?Sized, {~ | ~src/stepper.rs:50~ | ~docs/orgmode/reference/public-api.org~ |
 | ~step_constrained~ | function | ~pub fn step_constrained( &mut self, x: ArrayView1<'_, f64>, gradient: ArrayView1<'_, f64>, planes: &[SqnmPlane<'_>], normal: Option<ArrayView1<'_, f64>>, ) -> Result<SqnmStep> {~ | ~src/sqnm.rs:295~ | ~docs/orgmode/explanation/quasi-newton.org~, ~docs/orgmode/howto/sqnm.org~ |
-| ~step_hess~ | function | ~pub fn step_hess<O>(&mut self, obj: &O, x: &mut Array1<f64>) -> Result<Report> where O: HessianObjective + ?Sized, {~ | ~src/session.rs:4396~ | ~docs/orgmode/explanation/python-threads.org~, ~docs/orgmode/explanation/trust-region.org~, ~docs/orgmode/howto/session.org~ |
-| ~step_hvp~ | function | ~pub fn step_hvp<O>(&mut self, obj: &O, x: &mut Array1<f64>) -> Result<Report> where O: HessianVector + ?Sized, {~ | ~src/session.rs:4494~ | ~docs/orgmode/explanation/trust-region.org~, ~docs/orgmode/reference/api.org~, ~docs/orgmode/reference/sota.org~ |
+| ~step_hess~ | function | ~pub fn step_hess<O>(&mut self, obj: &O, x: &mut Array1<f64>) -> Result<Report> where O: HessianObjective + ?Sized, {~ | ~src/session.rs:4419~ | ~docs/orgmode/explanation/python-threads.org~, ~docs/orgmode/explanation/trust-region.org~, ~docs/orgmode/howto/session.org~ |
+| ~step_hvp~ | function | ~pub fn step_hvp<O>(&mut self, obj: &O, x: &mut Array1<f64>) -> Result<Report> where O: HessianVector + ?Sized, {~ | ~src/session.rs:4517~ | ~docs/orgmode/explanation/trust-region.org~, ~docs/orgmode/reference/api.org~, ~docs/orgmode/reference/sota.org~ |
 | ~step_objective~ | function | ~pub fn step_objective<O>( &mut self, obj: &O, pos: &mut Array1<f64>, value: &mut f64, grad: &mut Array1<f64>, istep: &mut f64, linesearch: LineSearch, control: &Control, atom_maxmove: Option<f64>, ) -> bool where O: DifferentiableObjective<f64> + ?Sized, {~ | ~src/lbfgs.rs:2791~ | ~docs/orgmode/reference/public-api.org~ |
 | ~step_size~ | function | ~pub fn step_size(self) -> f64 {~ | ~src/gromacs.rs:268~ | ~docs/orgmode/reference/public-api.org~ |
 | ~step_size~ | function | ~pub fn step_size(&self) -> f64 {~ | ~src/gromacs.rs:507~ | ~docs/orgmode/reference/public-api.org~ |
 | ~steps~ | function | ~pub fn steps(&self) -> usize {~ | ~src/gpmin.rs:1705~ | ~docs/orgmode/reference/public-api.org~ |
-| ~steps~ | function | ~pub fn steps(&self) -> usize {~ | ~src/session.rs:8212~ | ~docs/orgmode/reference/public-api.org~ |
+| ~steps~ | function | ~pub fn steps(&self) -> usize {~ | ~src/session.rs:8252~ | ~docs/orgmode/reference/public-api.org~ |
 | ~stiefel~ | function | ~pub fn stiefel(n: usize, p: usize) -> Self {~ | ~src/manifold/mod.rs:521~ | ~docs/orgmode/reference/public-api.org~ |
 | ~stiefel~ | function | ~pub fn stiefel(n: usize, p: usize, retraction: StiefelRetraction) -> Result<Self> {~ | ~src/manifold/riemannian.rs:375~ | ~docs/orgmode/reference/public-api.org~ |
 | ~stiefel_p~ | function | ~pub fn stiefel_p(&self) -> usize {~ | ~src/manifold/mod.rs:530~ | ~docs/orgmode/reference/sota.org~ |
-| ~stop_norm~ | function | ~pub fn stop_norm(&self) -> StopNorm {~ | ~src/session.rs:8320~ | ~docs/orgmode/reference/public-api.org~ |
+| ~stop_norm~ | function | ~pub fn stop_norm(&self) -> StopNorm {~ | ~src/session.rs:8360~ | ~docs/orgmode/reference/public-api.org~ |
 | ~stop_reason~ | function | ~pub fn stop_reason(&self) -> StopReason {~ | ~src/report.rs:242~ | ~docs/orgmode/reference/public-api.org~ |
 | ~stored_nonzeros~ | function | ~pub fn stored_nonzeros(&self) -> usize {~ | ~src/precon.rs:875~ | ~docs/orgmode/howto/precon.org~ |
 | ~stored_nonzeros~ | function | ~pub fn stored_nonzeros(&self) -> usize {~ | ~src/precon/ff.rs:258~ | ~docs/orgmode/reference/public-api.org~ |
@@ -2385,13 +2385,13 @@ reference entry and a documentation location.
 | ~symmetric_eigh~ | function | ~pub fn symmetric_eigh(a: &[f64], n: usize) -> Result<SymmetricEig, SmallEigenError> {~ | ~src/small_eigen.rs:401~ | ~docs/orgmode/reference/public-api.org~ |
 | ~symmetric_tridiagonalized~ | function | ~pub fn symmetric_tridiagonalized(a: &[f64], n: usize) -> Result<SymmetricEig, SmallEigenError> {~ | ~src/small_eigen.rs:354~ | ~docs/orgmode/reference/public-api.org~ |
 | ~take_eon_log~ | function | ~pub fn take_eon_log(&mut self) -> Vec<EonFeat> {~ | ~src/session/drive.rs:118~ | ~docs/orgmode/reference/public-api.org~ |
-| ~take_fire_trace~ | function | ~pub fn take_fire_trace(&mut self) -> Vec<FireTrace> {~ | ~src/session.rs:8564~ | ~docs/orgmode/reference/public-api.org~ |
+| ~take_fire_trace~ | function | ~pub fn take_fire_trace(&mut self) -> Vec<FireTrace> {~ | ~src/session.rs:8604~ | ~docs/orgmode/reference/public-api.org~ |
 | ~taken_step~ | function | ~pub fn taken_step(h: f64, proposed: &Array1<f64>, taken: &Array1<f64>) -> f64 {~ | ~src/ode12r.rs:265~ | ~docs/orgmode/reference/public-api.org~ |
 | ~talbot_invert~ | function | ~pub fn talbot_invert<F>(~ | ~src/inverse_laplace.rs:1399~ | ~docs/orgmode/reference/public-api.org~ |
 | ~talbot_node~ | function | ~pub fn talbot_node(~ | ~src/inverse_laplace.rs:1261~ | ~docs/orgmode/reference/public-api.org~ |
 | ~tangent_dimension~ | function | ~pub fn tangent_dimension<M>(manifold: &M, metric: &MassMetric, x: &Array1<f64>) -> Result<usize>~ | ~src/manifold/mass.rs:300~ | ~docs/orgmode/reference/public-api.org~ |
 | ~tangent_metric_factor~ | function | ~pub fn tangent_metric_factor(&self) -> Option<usize> {~ | ~src/manifold/product.rs:334~ | ~docs/orgmode/reference/product-manifold.org~ |
-| ~threads~ | function | ~pub fn threads(&self) -> usize {~ | ~src/session.rs:1501~ | ~docs/orgmode/reference/public-api.org~ |
+| ~threads~ | function | ~pub fn threads(&self) -> usize {~ | ~src/session.rs:1504~ | ~docs/orgmode/reference/public-api.org~ |
 | ~to_dense~ | function | ~pub fn to_dense(&self) -> Array2<f64> {~ | ~src/precon.rs:914~ | ~docs/orgmode/reference/public-api.org~ |
 | ~to_dense~ | function | ~pub fn to_dense(&self) -> Array2<f64> {~ | ~src/precon/descriptor.rs:459~ | ~docs/orgmode/reference/public-api.org~ |
 | ~to_dense~ | function | ~pub fn to_dense(&self) -> ndarray::Array2<f64> {~ | ~src/precon/ff.rs:270~ | ~docs/orgmode/reference/public-api.org~ |
@@ -2453,7 +2453,7 @@ reference entry and a documentation location.
 | ~try_lowest_eigenpairs~ | function | ~pub fn try_lowest_eigenpairs<H: TryApplyHessian + ?Sized>(~ | ~src/lowest_mode.rs:1251~ | ~docs/orgmode/reference/public-api.org~ |
 | ~try_lowest_eigenpairs_precond~ | function | ~pub fn try_lowest_eigenpairs_precond<H, P>(~ | ~src/lowest_mode.rs:1330~ | ~docs/orgmode/reference/public-api.org~ |
 | ~try_on~ | function | ~pub fn try_on(device: dlpk::sys::DLDevice, data: Array1<f64>) -> crate::Result<Self> {~ | ~src/vecops.rs:1452~ | ~docs/orgmode/howto/configure.org~ |
-| ~try_step_hvp~ | function | ~pub fn try_step_hvp<O>(&mut self, obj: &O, x: &mut Array1<f64>) -> Result<Report> where O: TryHessianVector + ?Sized, {~ | ~src/session.rs:4564~ | ~docs/orgmode/explanation/trust-region.org~, ~docs/orgmode/reference/api.org~ |
+| ~try_step_hvp~ | function | ~pub fn try_step_hvp<O>(&mut self, obj: &O, x: &mut Array1<f64>) -> Result<Report> where O: TryHessianVector + ?Sized, {~ | ~src/session.rs:4587~ | ~docs/orgmode/explanation/trust-region.org~, ~docs/orgmode/reference/api.org~ |
 | ~ts_bfgs_update~ | function | ~pub fn ts_bfgs_update(b: &mut Array2<f64>, s: &Array1<f64>, y: &Array1<f64>) {~ | ~src/sella_step.rs:196~ | ~docs/orgmode/reference/public-api.org~ |
 | ~two_loop~ | function | ~pub fn two_loop(&self, g: ArrayView1<f64>) -> Array1<f64> {~ | ~src/lbfgs.rs:1192~ | ~docs/orgmode/tutorials/lbfgs-direction.org~ |
 | ~two_loop_h0~ | function | ~pub fn two_loop_h0( &self, gradient: ArrayView1<'_, f64>, h0: LbfgsH0<'_>, ) -> Result<Array1<f64>> {~ | ~src/lbfgs/direction.rs:372~ | ~docs/orgmode/reference/public-api.org~ |
@@ -2558,7 +2558,7 @@ reference entry and a documentation location.
 | ~with_frozen_atoms~ | function | ~pub fn with_frozen_atoms(mut self, frozen_atoms: impl AsRef<[bool]>) -> Self {~ | ~src/manifold/descriptor.rs:550~ | ~docs/orgmode/reference/public-api.org~ |
 | ~with_frozen_coordinates~ | function | ~pub fn with_frozen_coordinates(mut self, frozen_coordinates: Vec<bool>) -> Self {~ | ~src/manifold/descriptor.rs:578~ | ~docs/orgmode/reference/public-api.org~ |
 | ~with_geodesic_retraction~ | function | ~pub fn with_geodesic_retraction(mut self, enabled: bool) -> Self {~ | ~src/manifold/descriptor.rs:518~ | ~docs/orgmode/reference/public-api.org~ |
-| ~with_gtol~ | function | ~pub fn with_gtol(mut self, gtol: f64) -> Self {~ | ~src/session.rs:9803~ | ~docs/orgmode/reference/public-api.org~ |
+| ~with_gtol~ | function | ~pub fn with_gtol(mut self, gtol: f64) -> Self {~ | ~src/session.rs:9843~ | ~docs/orgmode/reference/public-api.org~ |
 | ~with_hyperparam_updates~ | function | ~pub fn with_hyperparam_updates() -> Self {~ | ~src/gpmin.rs:226~ | ~docs/orgmode/reference/public-api.org~ |
 | ~with_kernel~ | function | ~pub fn with_kernel(mut self, kernel: &'a [Vec<f64>]) -> Self {~ | ~src/slq.rs:1916~ | ~docs/orgmode/reference/public-api.org~ |
 | ~with_kind~ | function | ~pub fn with_kind(mut self, kind: ManifoldKind) -> Self {~ | ~src/manifold/product.rs:122~ | ~docs/orgmode/reference/public-api.org~ |
@@ -5203,7 +5203,7 @@ reference entry and a documentation location.
 | ~finish_report~ | function | ~inline Report finish_report(rgmin_status_t st, rgmin_report_t const& out, char const* fallback);~ | ~include/rgmin/optimize.hpp:266~ | ~docs/orgmode/reference/public-api.org~ |
 | ~flag~ | function | ~std::atomic<bool> &flag() noexcept { return flag_; }~ | ~include/rgbind/rgbind.hpp:442~ | ~docs/orgmode/reference/public-api.org~ |
 | ~forget~ | function | ~void forget() { rgmin_solver_forget(ptr_); }~ | ~include/rgmin/optimize.hpp:792~ | ~docs/orgmode/explanation/product-manifold.org~, ~docs/orgmode/explanation/quasi-newton.org~, ~docs/orgmode/explanation/trust-region.org~ |
-| ~forget_evaluation~ | function | ~void forget_evaluation() { rgmin_solver_forget_evaluation(ptr_); }~ | ~include/rgmin/optimize.hpp:839~ | ~docs/orgmode/howto/session.org~, ~docs/orgmode/reference/gromacs-lbfgs.org~ |
+| ~forget_evaluation~ | function | ~void forget_evaluation() { rgmin_solver_forget_evaluation(ptr_); }~ | ~include/rgmin/optimize.hpp:839~ | ~docs/orgmode/howto/session.org~, ~docs/orgmode/reference/gromacs-lbfgs.org~, ~docs/orgmode/reference/sota.org~ |
 | ~from_report~ | function | ~static OptimizeResult from_report(Report const& r) {~ | ~include/rgmin/optimize.hpp:321~ | ~docs/orgmode/reference/public-api.org~ |
 | ~get~ | function | ~rgmin_constraints_t const* get() const noexcept { return ptr_; }~ | ~include/rgmin/optimize.hpp:575~ | ~docs/orgmode/reference/public-api.org~ |
 | ~get~ | function | ~rgmin_precon_t const* get() const noexcept { return &raw_; }~ | ~include/rgmin/optimize.hpp:743~ | ~docs/orgmode/reference/public-api.org~ |
