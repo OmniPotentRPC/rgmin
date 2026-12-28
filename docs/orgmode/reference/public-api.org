@@ -346,7 +346,7 @@ reference entry and a documentation location.
 | ~FgmresStatus~ | enum | ~pub enum FgmresStatus {~ | ~src/krylov.rs:100~ | ~docs/orgmode/reference/public-api.org~ |
 | ~FireKind~ | enum | ~pub enum FireKind {~ | ~src/fire.rs:41~ | ~docs/orgmode/reference/public-api.org~ |
 | ~FirePreset~ | enum | ~pub enum FirePreset {~ | ~src/fire.rs:54~ | ~docs/orgmode/reference/public-api.org~ |
-| ~FireVariant~ | enum | ~pub enum FireVariant {~ | ~src/fire.rs:839~ | ~docs/orgmode/reference/public-api.org~ |
+| ~FireVariant~ | enum | ~pub enum FireVariant {~ | ~src/fire.rs:842~ | ~docs/orgmode/reference/public-api.org~ |
 | ~GeometryKind~ | enum | ~pub enum GeometryKind {~ | ~src/precon/select.rs:5~ | ~docs/orgmode/reference/public-api.org~ |
 | ~GmresFailure~ | enum | ~pub enum GmresFailure<OperatorError, PreconditionerError> {~ | ~src/krylov/gmres.rs:359~ | ~docs/orgmode/reference/public-api.org~ |
 | ~GmresStatus~ | enum | ~pub enum GmresStatus {~ | ~src/krylov/gmres.rs:244~ | ~docs/orgmode/reference/public-api.org~ |
@@ -627,8 +627,8 @@ reference entry and a documentation location.
 | ~FireKind::V2~ | enum variant | ~V2,~ | ~src/fire.rs:49~ | ~docs/orgmode/reference/public-api.org~ |
 | ~FirePreset::Default~ | enum variant | ~Default,~ | ~src/fire.rs:57~ | ~docs/orgmode/reference/public-api.org~ |
 | ~FirePreset::Guenole2020~ | enum variant | ~Guenole2020,~ | ~src/fire.rs:73~ | ~docs/orgmode/howto/strong-scaling.org~, ~docs/orgmode/reference/sota.org~ |
-| ~FireVariant::Guenole2020~ | enum variant | ~Guenole2020,~ | ~src/fire.rs:848~ | ~docs/orgmode/reference/public-api.org~ |
-| ~FireVariant::Rgmin~ | enum variant | ~Rgmin,~ | ~src/fire.rs:843~ | ~docs/orgmode/reference/public-api.org~ |
+| ~FireVariant::Guenole2020~ | enum variant | ~Guenole2020,~ | ~src/fire.rs:851~ | ~docs/orgmode/reference/public-api.org~ |
+| ~FireVariant::Rgmin~ | enum variant | ~Rgmin,~ | ~src/fire.rs:846~ | ~docs/orgmode/reference/public-api.org~ |
 | ~GeometryKind::Bulk~ | enum variant | ~Bulk,~ | ~src/precon/select.rs:7~ | ~docs/orgmode/reference/public-api.org~ |
 | ~GeometryKind::Cluster~ | enum variant | ~Cluster,~ | ~src/precon/select.rs:13~ | ~docs/orgmode/reference/public-api.org~ |
 | ~GeometryKind::Molecule~ | enum variant | ~Molecule,~ | ~src/precon/select.rs:11~ | ~docs/orgmode/reference/public-api.org~ |
@@ -1142,7 +1142,7 @@ reference entry and a documentation location.
 | ~apply~ | function | ~pub fn apply(&self, v: ArrayView1<f64>) -> Array1<f64> {~ | ~src/precon/descriptor.rs:447~ | ~docs/orgmode/reference/public-api.org~ |
 | ~apply~ | function | ~pub fn apply(&self, v: ArrayView1<f64>) -> Array1<f64> {~ | ~src/precon/ff.rs:240~ | ~docs/orgmode/reference/public-api.org~ |
 | ~apply~ | function | ~pub fn apply(&self, v: ArrayView1<f64>) -> Array1<f64> {~ | ~src/precon/lindh.rs:280~ | ~docs/orgmode/reference/public-api.org~ |
-| ~apply_config~ | function | ~pub fn apply_config(&mut self, config: &FireConfig) {~ | ~src/fire.rs:357~ | ~docs/orgmode/reference/public-api.org~ |
+| ~apply_config~ | function | ~pub fn apply_config(&mut self, config: &FireConfig) {~ | ~src/fire.rs:360~ | ~docs/orgmode/reference/public-api.org~ |
 | ~apply_convergence_patch~ | function | ~pub fn apply_convergence_patch(~ | ~src/conf.rs:97~ | ~docs/orgmode/reference/public-api.org~ |
 | ~apply_inverse~ | function | ~pub fn apply_inverse(~ | ~src/lindh.rs:105~ | ~docs/orgmode/reference/public-api.org~ |
 | ~apply_optimizer_patch~ | function | ~pub fn apply_optimizer_patch(~ | ~src/conf.rs:155~ | ~docs/orgmode/reference/public-api.org~ |
@@ -1478,14 +1478,14 @@ reference entry and a documentation location.
 | ~fgmres~ | function | ~pub fn fgmres<A, M, O, E>(~ | ~src/krylov.rs:161~ | ~docs/orgmode/reference/public-api.org~ |
 | ~filter_beta~ | function | ~pub fn filter_beta(self, beta: f64) -> f64 {~ | ~src/gromacs.rs:783~ | ~docs/orgmode/reference/gromacs-cg.org~ |
 | ~fire~ | function | ~pub const fn fire(kind: crate::fire::FireKind) -> Self {~ | ~src/method.rs:331~ | ~docs/orgmode/reference/public-api.org~ |
-| ~fire2_displacement~ | function | ~pub fn fire2_displacement(~ | ~src/fire.rs:931~ | ~docs/orgmode/howto/configure.org~ |
-| ~fire2_displacement_metric~ | function | ~pub fn fire2_displacement_metric(~ | ~src/fire.rs:944~ | ~docs/orgmode/reference/public-api.org~ |
-| ~fire_after_v1~ | function | ~pub fn fire_after_v1(state: &mut FireState, force: &Array1<f64>) {~ | ~src/fire.rs:758~ | ~docs/orgmode/reference/public-api.org~ |
-| ~fire_after_v1_metric~ | function | ~pub fn fire_after_v1_metric(~ | ~src/fire.rs:819~ | ~docs/orgmode/reference/public-api.org~ |
-| ~fire_displacement~ | function | ~pub fn fire_displacement(state: &mut FireState, force: &Array1<f64>) -> Array1<f64> {~ | ~src/fire.rs:644~ | ~docs/orgmode/reference/public-api.org~ |
-| ~fire_displacement_into~ | function | ~pub fn fire_displacement_into(state: &mut FireState, force: &Array1<f64>, dx: &mut Array1<f64>) {~ | ~src/fire.rs:670~ | ~docs/orgmode/reference/public-api.org~ |
-| ~fire_displacement_metric~ | function | ~pub fn fire_displacement_metric<F>(~ | ~src/fire.rs:774~ | ~docs/orgmode/reference/public-api.org~ |
-| ~fire_rescale_velocity~ | function | ~pub fn fire_rescale_velocity(state: &mut FireState, proposed: &Array1<f64>, taken: &Array1<f64>) {~ | ~src/fire.rs:746~ | ~docs/orgmode/reference/public-api.org~ |
+| ~fire2_displacement~ | function | ~pub fn fire2_displacement(~ | ~src/fire.rs:934~ | ~docs/orgmode/howto/configure.org~ |
+| ~fire2_displacement_metric~ | function | ~pub fn fire2_displacement_metric(~ | ~src/fire.rs:947~ | ~docs/orgmode/reference/public-api.org~ |
+| ~fire_after_v1~ | function | ~pub fn fire_after_v1(state: &mut FireState, force: &Array1<f64>) {~ | ~src/fire.rs:761~ | ~docs/orgmode/reference/public-api.org~ |
+| ~fire_after_v1_metric~ | function | ~pub fn fire_after_v1_metric(~ | ~src/fire.rs:822~ | ~docs/orgmode/reference/public-api.org~ |
+| ~fire_displacement~ | function | ~pub fn fire_displacement(state: &mut FireState, force: &Array1<f64>) -> Array1<f64> {~ | ~src/fire.rs:647~ | ~docs/orgmode/reference/public-api.org~ |
+| ~fire_displacement_into~ | function | ~pub fn fire_displacement_into(state: &mut FireState, force: &Array1<f64>, dx: &mut Array1<f64>) {~ | ~src/fire.rs:673~ | ~docs/orgmode/reference/public-api.org~ |
+| ~fire_displacement_metric~ | function | ~pub fn fire_displacement_metric<F>(~ | ~src/fire.rs:777~ | ~docs/orgmode/reference/public-api.org~ |
+| ~fire_rescale_velocity~ | function | ~pub fn fire_rescale_velocity(state: &mut FireState, proposed: &Array1<f64>, taken: &Array1<f64>) {~ | ~src/fire.rs:749~ | ~docs/orgmode/reference/public-api.org~ |
 | ~fit_gpd_zhang_stephens~ | function | ~pub fn fit_gpd_zhang_stephens(exceedances_asc: &[f64]) -> (f64, f64) {~ | ~src/laplace_quad.rs:494~ | ~docs/orgmode/reference/public-api.org~ |
 | ~fit_hyperparameters~ | function | ~pub fn fit_hyperparameters(&mut self, config: &GpMinConfig) -> Result<bool> {~ | ~src/gpmin.rs:1038~ | ~docs/orgmode/reference/public-api.org~ |
 | ~fits~ | function | ~pub fn fits(&self, dim: usize) -> Result<()> {~ | ~src/holonomic/mod.rs:378~ | ~docs/orgmode/reference/public-api.org~ |
@@ -1568,7 +1568,7 @@ reference entry and a documentation location.
 | ~gromacs_steep_config~ | function | ~pub fn gromacs_steep_config(&self) -> Option<GromacsSteepConfig> {~ | ~src/session.rs:8236~ | ~docs/orgmode/reference/public-api.org~ |
 | ~gromacs_steep_max_constraint_shrinks~ | function | ~pub fn gromacs_steep_max_constraint_shrinks(step_size: f64, shrink: f64) -> u32 {~ | ~src/gromacs.rs:81~ | ~docs/orgmode/reference/public-api.org~ |
 | ~gromacs_step_size~ | function | ~pub fn gromacs_step_size(&self) -> Option<f64> {~ | ~src/session.rs:8226~ | ~docs/orgmode/reference/gromacs-steep.org~ |
-| ~guenole2020~ | function | ~pub fn guenole2020(dim: usize, dt0: f64) -> (FireState, Fire2Extras) {~ | ~src/fire.rs:901~ | ~docs/orgmode/reference/public-api.org~ |
+| ~guenole2020~ | function | ~pub fn guenole2020(dim: usize, dt0: f64) -> (FireState, Fire2Extras) {~ | ~src/fire.rs:904~ | ~docs/orgmode/reference/public-api.org~ |
 | ~h~ | function | ~pub const fn h(&self) -> f64 {~ | ~src/certificate.rs:151~ | ~docs/orgmode/reference/public-api.org~ |
 | ~halt~ | function | ~pub fn halt(&self, grad: f64, n_free: usize) -> Option<crate::report::Status> {~ | ~src/control.rs:452~ | ~docs/orgmode/reference/public-api.org~ |
 | ~hessian~ | function | ~fn hessian(&self, x: ArrayView1<f64>) -> Array2<f64> {~ | ~src/newton.rs:124~ | ~docs/orgmode/reference/public-api.org~ |
@@ -1787,7 +1787,7 @@ reference entry and a documentation location.
 | ~minkowski~ | function | ~pub fn minkowski(x: ArrayView1<f64>, y: ArrayView1<f64>) -> f64 {~ | ~src/manifold/hyperbolic.rs:82~ | ~docs/orgmode/reference/public-api.org~ |
 | ~minres_solve_bounded~ | function | ~pub fn minres_solve_bounded<F, PL, PR, E>(~ | ~src/minres.rs:307~ | ~docs/orgmode/reference/public-api.org~ |
 | ~minres_solve_precond~ | function | ~pub fn minres_solve_precond<F, P, E>(~ | ~src/minres.rs:652~ | ~docs/orgmode/reference/public-api.org~ |
-| ~mix_pre_kick~ | function | ~pub fn mix_pre_kick(&self) -> bool {~ | ~src/fire.rs:444~ | ~docs/orgmode/reference/public-api.org~ |
+| ~mix_pre_kick~ | function | ~pub fn mix_pre_kick(&self) -> bool {~ | ~src/fire.rs:447~ | ~docs/orgmode/reference/public-api.org~ |
 | ~mode~ | function | ~pub fn mode(self) -> CenterMode {~ | ~src/manifold/centered.rs:67~ | ~docs/orgmode/reference/public-api.org~ |
 | ~model_atom~ | function | ~pub fn model_atom(mut self, on: bool) -> Self {~ | ~src/lbfgs.rs:216~ | ~docs/orgmode/reference/public-api.org~ |
 | ~model_below_energy_noise~ | function | ~pub fn model_below_energy_noise(self, predicted: f64) -> bool {~ | ~src/control.rs:76~ | ~docs/orgmode/reference/public-api.org~ |
@@ -1813,8 +1813,8 @@ reference entry and a documentation location.
 | ~new~ | function | ~pub fn new(tol: f64, max_support: usize) -> Self {~ | ~src/aaa.rs:100~ | ~docs/orgmode/reference/public-api.org~ |
 | ~new~ | function | ~pub fn new(eps_g: f64) -> Self {~ | ~src/control.rs:31~ | ~docs/orgmode/howto/noise.org~ |
 | ~new~ | function | ~pub fn new(point: Array1<f64>, normal: Array1<f64>) -> Result<Self, Error> {~ | ~src/dynamics/mod.rs:233~ | ~docs/orgmode/reference/public-api.org~ |
-| ~new~ | function | ~pub fn new(kind: FireKind, dim: usize, dt: f64) -> Self {~ | ~src/fire.rs:253~ | ~docs/orgmode/reference/public-api.org~ |
-| ~new~ | function | ~pub fn new(dt0: f64) -> Self {~ | ~src/fire.rs:882~ | ~docs/orgmode/reference/public-api.org~ |
+| ~new~ | function | ~pub fn new(kind: FireKind, dim: usize, dt: f64) -> Self {~ | ~src/fire.rs:254~ | ~docs/orgmode/reference/public-api.org~ |
+| ~new~ | function | ~pub fn new(dt0: f64) -> Self {~ | ~src/fire.rs:885~ | ~docs/orgmode/reference/public-api.org~ |
 | ~new~ | function | ~pub fn new(weight: f64, scale: f64) -> Result<Self> {~ | ~src/gpmin.rs:383~ | ~docs/orgmode/reference/public-api.org~ |
 | ~new~ | function | ~pub fn new(dim: usize, config: &GpMinConfig) -> Result<Self> {~ | ~src/gpmin.rs:746~ | ~docs/orgmode/reference/public-api.org~ |
 | ~new~ | function | ~pub fn new(config: GpMinConfig, dim: usize) -> Result<Self> {~ | ~src/gpmin.rs:1641~ | ~docs/orgmode/reference/public-api.org~ |
@@ -1985,7 +1985,7 @@ reference entry and a documentation location.
 | ~predict~ | function | ~pub fn predict(&self, x: ArrayView1<'_, f64>) -> Result<(f64, Array1<f64>)> {~ | ~src/gpmin.rs:909~ | ~docs/orgmode/reference/public-api.org~ |
 | ~predict~ | function | ~pub fn predict(&self, x: ArrayView1<'_, f64>) -> Result<(f64, Array1<f64>)> {~ | ~src/gpmin.rs:1716~ | ~docs/orgmode/reference/public-api.org~ |
 | ~predicted_reduction~ | function | ~pub fn predicted_reduction(hess: &Array2<f64>, grad: &Array1<f64>, p: &Array1<f64>) -> f64 {~ | ~src/trust.rs:87~ | ~docs/orgmode/reference/public-api.org~ |
-| ~preset~ | function | ~pub fn preset(&self) -> FirePreset {~ | ~src/fire.rs:341~ | ~docs/orgmode/reference/python.org~ |
+| ~preset~ | function | ~pub fn preset(&self) -> FirePreset {~ | ~src/fire.rs:344~ | ~docs/orgmode/reference/python.org~ |
 | ~prfo_restricted~ | function | ~pub fn prfo_restricted(~ | ~src/sella_step.rs:110~ | ~docs/orgmode/reference/public-api.org~ |
 | ~prior_mean~ | function | ~pub fn prior_mean(&self) -> f64 {~ | ~src/gpmin.rs:792~ | ~docs/orgmode/reference/public-api.org~ |
 | ~prior_mean~ | function | ~pub fn prior_mean(&self) -> f64 {~ | ~src/gpmin.rs:1699~ | ~docs/orgmode/reference/public-api.org~ |
@@ -2100,7 +2100,7 @@ reference entry and a documentation location.
 | ~required_dim~ | function | ~fn required_dim(&self, n: usize) -> std::result::Result<(), usize> {~ | ~src/manifold/subspace_sphere.rs:159~ | ~docs/orgmode/reference/public-api.org~ |
 | ~required_dim~ | function | ~fn required_dim(&self, n: usize) -> Result<(), usize> {~ | ~src/manifold/symmetric.rs:87~ | ~docs/orgmode/reference/public-api.org~ |
 | ~required_dim~ | function | ~fn required_dim(&self, dim: usize) -> Result<(), usize> {~ | ~src/manifold/unitary.rs:395~ | ~docs/orgmode/reference/public-api.org~ |
-| ~reset~ | function | ~pub fn reset(&mut self) {~ | ~src/fire.rs:469~ | ~docs/orgmode/reference/public-api.org~ |
+| ~reset~ | function | ~pub fn reset(&mut self) {~ | ~src/fire.rs:472~ | ~docs/orgmode/reference/public-api.org~ |
 | ~reset~ | function | ~pub fn reset(&mut self, config: &GpMinConfig) -> Result<()> {~ | ~src/gpmin.rs:803~ | ~docs/orgmode/reference/public-api.org~ |
 | ~reset~ | function | ~pub fn reset(&mut self) -> Result<()> {~ | ~src/gpmin.rs:1675~ | ~docs/orgmode/reference/public-api.org~ |
 | ~reset~ | function | ~pub fn reset(&mut self, step_size: f64) {~ | ~src/gromacs.rs:294~ | ~docs/orgmode/reference/public-api.org~ |
@@ -2256,7 +2256,7 @@ reference entry and a documentation location.
 | ~set_masses~ | function | ~pub fn set_masses(&mut self, masses: Array1<f64>) -> Result<()> {~ | ~src/session.rs:2589~ | ~docs/orgmode/howto/manifolds.org~, ~docs/orgmode/howto/session.org~, ~docs/orgmode/reference/product-manifold.org~ |
 | ~set_max_evals~ | function | ~pub fn set_max_evals(&mut self, max_evals: Option<usize>) -> Result<()> {~ | ~src/session.rs:4334~ | ~docs/orgmode/howto/stopping.org~ |
 | ~set_maxmove~ | function | ~pub fn set_maxmove(&mut self, maxmove: f64) {~ | ~src/session.rs:2066~ | ~docs/orgmode/howto/session.org~, ~docs/orgmode/reference/python.org~ |
-| ~set_mix_pre_kick~ | function | ~pub fn set_mix_pre_kick(&mut self, on: bool) {~ | ~src/fire.rs:438~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_mix_pre_kick~ | function | ~pub fn set_mix_pre_kick(&mut self, on: bool) {~ | ~src/fire.rs:441~ | ~docs/orgmode/reference/public-api.org~ |
 | ~set_multinomial_ds~ | function | ~pub fn set_multinomial_ds(&mut self, n: usize) {~ | ~src/session.rs:2526~ | ~docs/orgmode/reference/public-api.org~ |
 | ~set_multinomial_sym~ | function | ~pub fn set_multinomial_sym(&mut self, n: usize) {~ | ~src/session.rs:2532~ | ~docs/orgmode/reference/public-api.org~ |
 | ~set_objective_roundoff~ | function | ~pub fn set_objective_roundoff(&mut self, relative: f64) -> bool {~ | ~src/session.rs:1902~ | ~docs/orgmode/reference/public-api.org~ |
@@ -2266,7 +2266,7 @@ reference entry and a documentation location.
 | ~set_positive~ | function | ~pub fn set_positive(&mut self, n: usize) {~ | ~src/session.rs:2543~ | ~docs/orgmode/reference/public-api.org~ |
 | ~set_power~ | function | ~pub fn set_power(&mut self, factor: ManifoldKind, block: usize, count: usize) -> bool {~ | ~src/session.rs:2482~ | ~docs/orgmode/explanation/product-manifold.org~ |
 | ~set_precon~ | function | ~pub fn set_precon(&mut self, spec: PreconSpec<'_>) -> Result<()> {~ | ~src/session.rs:1521~ | ~docs/orgmode/howto/method-catalog.org~, ~docs/orgmode/reference/architecture.org~ |
-| ~set_preset~ | function | ~pub fn set_preset(&mut self, preset: FirePreset) {~ | ~src/fire.rs:316~ | ~docs/orgmode/reference/public-api.org~ |
+| ~set_preset~ | function | ~pub fn set_preset(&mut self, preset: FirePreset) {~ | ~src/fire.rs:319~ | ~docs/orgmode/reference/public-api.org~ |
 | ~set_product~ | function | ~pub fn set_product<I>(&mut self, factors: I) -> Result<()> where I: IntoIterator<Item = crate::manifold::ProductFactor>, {~ | ~src/session.rs:2469~ | ~docs/orgmode/explanation/product-manifold.org~, ~docs/orgmode/howto/manifolds.org~ |
 | ~set_project_rigid~ | function | ~pub fn set_project_rigid(&mut self, enabled: bool) {~ | ~src/session.rs:2259~ | ~docs/orgmode/howto/manifolds.org~, ~docs/orgmode/howto/session.org~, ~docs/orgmode/reference/product-manifold.org~ |
 | ~set_qn_step~ | function | ~pub fn set_qn_step(&mut self, step: QnStep) {~ | ~src/session.rs:1813~ | ~docs/orgmode/howto/session.org~ |
@@ -3080,7 +3080,7 @@ reference entry and a documentation location.
 | ~dihedrals~ | public field | ~pub dihedrals: bool,~ | ~src/precon/lindh.rs:129~ | ~docs/orgmode/reference/public-api.org~ |
 | ~dim~ | public field | ~pub dim: usize,~ | ~src/laplace_quad.rs:281~ | ~docs/orgmode/reference/public-api.org~ |
 | ~dimension~ | public field | ~pub dimension: usize,~ | ~src/newton.rs:1720~ | ~docs/orgmode/reference/public-api.org~ |
-| ~direction~ | public field | ~pub direction: f64,~ | ~src/fire.rs:489~ | ~docs/orgmode/reference/public-api.org~ |
+| ~direction~ | public field | ~pub direction: f64,~ | ~src/fire.rs:492~ | ~docs/orgmode/reference/public-api.org~ |
 | ~discretization_estimate~ | public field | ~pub discretization_estimate: f64,~ | ~src/inverse_laplace.rs:1181~ | ~docs/orgmode/reference/public-api.org~ |
 | ~discretization_estimate~ | public field | ~pub discretization_estimate: f64,~ | ~src/inverse_laplace.rs:1549~ | ~docs/orgmode/reference/public-api.org~ |
 | ~distance_reset~ | public field | ~pub distance_reset: bool,~ | ~src/lbfgs.rs:616~ | ~docs/orgmode/reference/sota.org~ |
@@ -3096,7 +3096,7 @@ reference entry and a documentation location.
 | ~dt_max~ | public field | ~pub dt_max: f64,~ | ~src/fire.rs:198~ | ~docs/orgmode/reference/public-api.org~ |
 | ~dt_max~ | public field | ~pub dt_max: f64,~ | ~src/quickmin.rs:57~ | ~docs/orgmode/reference/public-api.org~ |
 | ~dt_min~ | public field | ~pub dt_min: Option<f64>,~ | ~src/fire.rs:100~ | ~docs/orgmode/reference/public-api.org~ |
-| ~dt_min~ | public field | ~pub dt_min: f64,~ | ~src/fire.rs:860~ | ~docs/orgmode/reference/public-api.org~ |
+| ~dt_min~ | public field | ~pub dt_min: f64,~ | ~src/fire.rs:863~ | ~docs/orgmode/reference/public-api.org~ |
 | ~dx~ | public field | ~pub dx: f64,~ | ~src/irc_trust.rs:33~ | ~docs/orgmode/reference/public-api.org~ |
 | ~eigenvalue~ | public field | ~pub eigenvalue: f64,~ | ~src/slq.rs:1110~ | ~docs/orgmode/reference/public-api.org~ |
 | ~energy~ | public field | ~pub energy: f64,~ | ~src/cell_filter.rs:52~ | ~docs/orgmode/reference/public-api.org~ |
@@ -3219,7 +3219,7 @@ reference entry and a documentation location.
 | ~im~ | public field | ~pub im: f64,~ | ~src/aaa.rs:123~ | ~docs/orgmode/reference/public-api.org~ |
 | ~im~ | public field | ~pub im: f64,~ | ~src/inverse_laplace.rs:240~ | ~docs/orgmode/reference/public-api.org~ |
 | ~include_ccd_corners~ | public field | ~pub include_ccd_corners: bool,~ | ~src/laplace_quad.rs:186~ | ~docs/orgmode/reference/public-api.org~ |
-| ~initial_delay~ | public field | ~pub initial_delay: bool,~ | ~src/fire.rs:866~ | ~docs/orgmode/reference/public-api.org~ |
+| ~initial_delay~ | public field | ~pub initial_delay: bool,~ | ~src/fire.rs:869~ | ~docs/orgmode/reference/public-api.org~ |
 | ~initial_step~ | public field | ~pub initial_step: f64,~ | ~src/ffi.rs:1491~ | ~docs/orgmode/reference/public-api.org~ |
 | ~initial_step~ | public field | ~pub initial_step: f64,~ | ~src/rcg.rs:133~ | ~docs/orgmode/reference/public-api.org~ |
 | ~inner_iterations~ | public field | ~pub inner_iterations: usize,~ | ~src/rtr.rs:402~ | ~docs/orgmode/reference/product-manifold.org~ |
@@ -3416,12 +3416,12 @@ reference entry and a documentation location.
 | ~n~ | public field | ~pub n: usize,~ | ~src/manifold/sphere_complex.rs:26~ | ~docs/orgmode/reference/public-api.org~ |
 | ~n~ | public field | ~pub n: usize,~ | ~src/manifold/stiefel.rs:94~ | ~docs/orgmode/reference/public-api.org~ |
 | ~n~ | public field | ~pub n: usize,~ | ~src/manifold/unitary.rs:77~ | ~docs/orgmode/reference/public-api.org~ |
-| ~n_delay~ | public field | ~pub n_delay: usize,~ | ~src/fire.rs:863~ | ~docs/orgmode/reference/public-api.org~ |
+| ~n_delay~ | public field | ~pub n_delay: usize,~ | ~src/fire.rs:866~ | ~docs/orgmode/reference/public-api.org~ |
 | ~n_min~ | public field | ~pub n_min: usize,~ | ~src/fire.rs:102~ | ~docs/orgmode/reference/public-api.org~ |
 | ~n_min~ | public field | ~pub n_min: usize,~ | ~src/fire.rs:219~ | ~docs/orgmode/reference/public-api.org~ |
 | ~n_min~ | public field | ~pub n_min: usize,~ | ~src/quickmin.rs:61~ | ~docs/orgmode/reference/public-api.org~ |
-| ~n_neg~ | public field | ~pub n_neg: usize,~ | ~src/fire.rs:870~ | ~docs/orgmode/reference/public-api.org~ |
-| ~n_neg_max~ | public field | ~pub n_neg_max: usize,~ | ~src/fire.rs:874~ | ~docs/orgmode/reference/public-api.org~ |
+| ~n_neg~ | public field | ~pub n_neg: usize,~ | ~src/fire.rs:873~ | ~docs/orgmode/reference/public-api.org~ |
+| ~n_neg_max~ | public field | ~pub n_neg_max: usize,~ | ~src/fire.rs:877~ | ~docs/orgmode/reference/public-api.org~ |
 | ~n_pos~ | public field | ~pub n_pos: usize,~ | ~src/fire.rs:167~ | ~docs/orgmode/reference/public-api.org~ |
 | ~n_pos~ | public field | ~pub n_pos: usize,~ | ~src/fire.rs:207~ | ~docs/orgmode/reference/public-api.org~ |
 | ~n_pos~ | public field | ~pub n_pos: usize,~ | ~src/quickmin.rs:59~ | ~docs/orgmode/reference/public-api.org~ |
@@ -3661,7 +3661,7 @@ reference entry and a documentation location.
 | ~steps~ | public field | ~pub steps: usize,~ | ~src/chord.rs:347~ | ~docs/orgmode/reference/public-api.org~ |
 | ~steps~ | public field | ~pub steps: Vec<NaturalStep>,~ | ~src/continuation.rs:273~ | ~docs/orgmode/reference/public-api.org~ |
 | ~steps~ | public field | ~pub steps: usize,~ | ~src/ffi.rs:412~ | ~docs/orgmode/reference/public-api.org~ |
-| ~steps~ | public field | ~pub steps: usize,~ | ~src/fire.rs:868~ | ~docs/orgmode/reference/public-api.org~ |
+| ~steps~ | public field | ~pub steps: usize,~ | ~src/fire.rs:871~ | ~docs/orgmode/reference/public-api.org~ |
 | ~steps~ | public field | ~pub steps: usize,~ | ~src/nlcg/lammps_line.rs:220~ | ~docs/orgmode/reference/public-api.org~ |
 | ~steps~ | public field | ~pub steps: usize,~ | ~src/report.rs:188~ | ~docs/orgmode/reference/public-api.org~ |
 | ~steps~ | public field | ~pub steps: usize,~ | ~src/slq.rs:394~ | ~docs/orgmode/reference/public-api.org~ |
@@ -3750,7 +3750,7 @@ reference entry and a documentation location.
 | ~vectors~ | public field | ~pub vectors: Vec<f64>,~ | ~src/small_eigen.rs:87~ | ~docs/orgmode/reference/public-api.org~ |
 | ~vectors~ | public field | ~pub vectors: Option<Vec<f64>>,~ | ~src/small_eigen.rs:103~ | ~docs/orgmode/reference/public-api.org~ |
 | ~vel~ | public field | ~pub vel: Array1<f64>,~ | ~src/fire.rs:190~ | ~docs/orgmode/reference/public-api.org~ |
-| ~vel~ | public field | ~pub vel: f64,~ | ~src/fire.rs:487~ | ~docs/orgmode/reference/public-api.org~ |
+| ~vel~ | public field | ~pub vel: f64,~ | ~src/fire.rs:490~ | ~docs/orgmode/reference/public-api.org~ |
 | ~vel~ | public field | ~pub vel: Array1<f64>,~ | ~src/mdmin.rs:30~ | ~docs/orgmode/reference/public-api.org~ |
 | ~vel~ | public field | ~pub vel: Array1<f64>,~ | ~src/quickmin.rs:53~ | ~docs/orgmode/reference/public-api.org~ |
 | ~velocity~ | public field | ~pub velocity: Array1<f64>,~ | ~src/dynamics/mod.rs:82~ | ~docs/orgmode/reference/public-api.org~ |
@@ -4486,9 +4486,9 @@ reference entry and a documentation location.
 | ~Fgmres~ | struct | ~pub struct Fgmres {~ | ~src/krylov.rs:61~ | ~docs/orgmode/reference/public-api.org~ |
 | ~FgmresReport~ | struct | ~pub struct FgmresReport {~ | ~src/krylov.rs:128~ | ~docs/orgmode/reference/public-api.org~ |
 | ~FgmresStep~ | struct | ~pub struct FgmresStep {~ | ~src/krylov.rs:114~ | ~docs/orgmode/reference/public-api.org~ |
-| ~Fire2Extras~ | struct | ~pub struct Fire2Extras {~ | ~src/fire.rs:858~ | ~docs/orgmode/reference/public-api.org~ |
+| ~Fire2Extras~ | struct | ~pub struct Fire2Extras {~ | ~src/fire.rs:861~ | ~docs/orgmode/reference/public-api.org~ |
 | ~FireConfig~ | struct | ~pub struct FireConfig {~ | ~src/fire.rs:89~ | ~docs/orgmode/reference/public-api.org~ |
-| ~FireMix~ | struct | ~pub struct FireMix {~ | ~src/fire.rs:485~ | ~docs/orgmode/reference/public-api.org~ |
+| ~FireMix~ | struct | ~pub struct FireMix {~ | ~src/fire.rs:488~ | ~docs/orgmode/reference/public-api.org~ |
 | ~FireState~ | struct | ~pub struct FireState {~ | ~src/fire.rs:186~ | ~docs/orgmode/reference/public-api.org~ |
 | ~FireTrace~ | struct | ~pub struct FireTrace {~ | ~src/fire.rs:157~ | ~docs/orgmode/reference/public-api.org~ |
 | ~GaussLegendre~ | struct | ~pub struct GaussLegendre {~ | ~src/quadrature.rs:67~ | ~docs/orgmode/howto/configure.org~ |

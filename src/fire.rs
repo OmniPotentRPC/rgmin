@@ -212,7 +212,7 @@ pub struct FireState {
     /// Integration steps since the last cold start of the preset integrator.
     steps: usize,
     /// Whether this state has taken a step. A cold start and
-    /// [`Self::set_preset`] keep it.
+    /// [`Self::set_preset`] keep it, and a refused step does not count.
     stepped: bool,
     /// Delay before growing `dt`. For [`FirePreset::Guenole2020`] this is
     /// `N_delay`.
@@ -246,6 +246,7 @@ pub(crate) struct FireCheckpoint {
     n_pos: usize,
     n_neg: usize,
     steps: usize,
+    stepped: bool,
 }
 
 impl FireState {
@@ -293,6 +294,7 @@ impl FireState {
             n_pos: self.n_pos,
             n_neg: self.n_neg,
             steps: self.steps,
+            stepped: self.stepped,
         }
     }
 
@@ -304,6 +306,7 @@ impl FireState {
         self.n_pos = saved.n_pos;
         self.n_neg = saved.n_neg;
         self.steps = saved.steps;
+        self.stepped = saved.stepped;
         if self.vel.len() == self.saved_vel.len() {
             self.vel.assign(&self.saved_vel);
         } else {
