@@ -102,6 +102,12 @@ endif
 # check the box and trust-region setters during configuration.
 _rgmin_features = get_option('rgmin_features').replace(',', ' ').split()
 rgmin_has_highs = 'highs' in _rgmin_features
+if rgmin_has_highs and cpp.get_argument_syntax() != 'msvc'
+    # HiGHS object files live inside the archive. A C link driver does
+    # not supply the C++ runtime. Keep the toolchain's library search path.
+    _cxx_runtime = cpp.has_header_symbol('cstddef', '_LIBCPP_VERSION') ? 'c++' : 'stdc++'
+    _rust_sys_deps += declare_dependency(link_args: ['-l' + _cxx_runtime])
+endif
 
 # The shared library is the C ABI users link. Install it from this
 # build. The static archive stays a link input and is not installed.
@@ -153,6 +159,11 @@ rgmin_dep = declare_dependency(
 meson.override_dependency('rgmin', rgmin_dep)
 
 if not meson.is_subproject() and 'capi' in _rgmin_features
+    # Use the C linker on the archive, as a parent project does.
+    test(
+        'c-archive',
+        executable('c-archive', 'tests/cinstall/smoke.c', dependencies: rgmin_dep),
+    )
     install_subdir('include', install_dir: get_option('includedir'), strip_directory: true)
     pkg = import('pkgconfig')
     pkg.generate(
