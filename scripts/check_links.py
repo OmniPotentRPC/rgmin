@@ -36,7 +36,7 @@ SKIP_FILES = {"Cargo.lock", "scripts/check_links.py"}
 SKIP_HOSTS = {"crates.io", "localhost", "127.0.0.1", "example.com"}
 URL = re.compile(r"https?://[^\s<>\"')\]}`~|]+")
 DOI_URL = re.compile(r"https?://(?:dx\.)?doi\.org/(10\.\d{4,9}/[^\s\[\]<>\"'`|}]+)", re.I)
-DOI_ROLE = re.compile(r"\bdoi:(10\.\d{4,9}/[^\s,;\]\)]+)")
+DOI_ROLE = re.compile(r"\bdoi:(10\.\d{4,9}/[^\s,;\]<>\"'|}]+)")
 BIB_DOI = re.compile(r"^\s*doi\s*=\s*\{([^}]+)\}", re.M | re.I)
 AGENT = "Mozilla/5.0 (compatible; rgmin-link-check)"
 
@@ -55,9 +55,10 @@ def tracked_files() -> list[Path]:
 
 
 def clean_doi(raw: str) -> str:
-    doi = urllib.parse.unquote(raw).rstrip(".,;:*)")
-    if doi.count("(") > doi.count(")"):
-        doi += ")"
+    doi = urllib.parse.unquote(raw).rstrip(".,;:*")
+    # Parentheses can belong to the identifier or enclose the whole citation.
+    while doi.endswith(")") and doi.count(")") > doi.count("("):
+        doi = doi[:-1].rstrip(".,;:*")
     return doi.lower()
 
 
@@ -79,7 +80,11 @@ def collect(files: list[Path]) -> tuple[dict[str, set[str]], dict[str, set[str]]
             dois.setdefault(clean_doi(match.group(1)), set()).add(rel)
         for match in URL.finditer(text):
             url = match.group(0).rstrip(".,;:*")
-            host = urllib.parse.urlparse(url).hostname or ""
+            parsed = urllib.parse.urlparse(url)
+            host = parsed.hostname or ""
+            # Python patterns for matching links have an escaped host and a group or class.
+            if path.suffix == ".py" and r"\." in host and parsed.path.startswith(("/(", "/[")):
+                continue
             if DOI_URL.match(url) or host in SKIP_HOSTS or host.endswith("doi.org"):
                 continue
             if "${" in url or "{{" in url or "@" in url.split("/", 3)[-1]:

@@ -34,6 +34,36 @@ class ReleaseLinks(unittest.TestCase):
                     )
                     self.assertEqual(dois, {doi: {"README.org"}})
 
+    def test_parentheses_inside_and_after_a_doi(self):
+        andersen = "10.1016/0021-9991(83)90014-1"
+        balanced = "10.1234/end(12)"
+        with tempfile.TemporaryDirectory() as tmp, patch.object(check_links, "ROOT", Path(tmp)):
+            guide = Path(tmp) / "guide.org"
+            guide.write_text(f"(RATTLE, doi:{andersen}).\n(doi:{balanced}).\n")
+            urls, dois = check_links.collect([guide])
+            self.assertEqual(dois, {andersen: {"guide.org"}, balanced: {"guide.org"}})
+            self.assertEqual(urls, {})
+
+    def test_python_patterns_and_literal_links_in_the_same_file(self):
+        base = "https://rgmin.rgoswami.me"
+        escaped_host = base.replace(".", r"\.")
+        with tempfile.TemporaryDirectory() as tmp, patch.object(check_links, "ROOT", Path(tmp)):
+            source = Path(tmp) / "guide.py"
+            source.write_text(
+                f'group = r"{escaped_host}/(.*)"\n'
+                f'chars = r"{escaped_host}/[^>]+"\n'
+                f'url = "{base}/tutorials/quickstart.html"\n'
+                f'broken = "{base}/missing.html"\n'
+            )
+            urls, _ = check_links.collect([source])
+            self.assertEqual(
+                urls,
+                {
+                    base + "/tutorials/quickstart.html": {"guide.py"},
+                    base + "/missing.html": {"guide.py"},
+                },
+            )
+
     def test_missing_release_is_an_error(self):
         repo = "https://github.com/OmniPotentRPC/rgmin"
         with patch.object(check_links, "fetch", return_value=(404, "")) as fetch:
