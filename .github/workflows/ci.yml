@@ -291,7 +291,11 @@ jobs:
           export LAMMPS_POTENTIALS="$HOME/lammps/potentials"
           export RGMIN_LAMMPS_LMP="$HOME/lammps/build/lmp"
           export RGMIN_LAMMPS_PLUGIN="$PWD/build-lammps/rgminplugin.so"
-          export RGMIN_LAMMPS_RUNNER="valgrind --error-exitcode=99 --track-origins=yes --quiet --suppressions=/usr/share/openmpi/openmpi-valgrind.supp --suppressions=$PWD/ci/pmix_valgrind.supp"
+          # Save the failing system call and its origin separately for each
+          # process. The plugin assertion prints only the tail of the run log.
+          shopt -s nullglob
+          trap 'for report in "$RUNNER_TEMP"/rgmin-memcheck-*.log; do cat "$report"; done' EXIT
+          export RGMIN_LAMMPS_RUNNER="valgrind --error-exitcode=99 --track-origins=yes --quiet --log-file=$RUNNER_TEMP/rgmin-memcheck-%p.log --suppressions=/usr/share/openmpi/openmpi-valgrind.supp --suppressions=$PWD/ci/pmix_valgrind.supp"
           python -m pytest -q lammps/tests -k "not rank_counts"
 
   strong-scale:
