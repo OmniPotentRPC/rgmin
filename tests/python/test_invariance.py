@@ -150,12 +150,12 @@ def _blocked(name: str) -> bool:
 def assert_numpy_dispatch_disabled() -> None:
     """Confirm this process disabled NumPy's AVX-512 and X86_V3/V4 paths.
 
-    ``numpy.show_runtime`` prints the enabled dispatch targets and
-    returns None. The same split comes from ``__cpu_features__``. CPUID
-    bits that are not dispatch targets stay enabled. This pins ASE's
-    LennardJones and EMT, which are NumPy-dispatched, and not rgmin.
+    Cross-check the runtime report against the enabled dispatch targets.
+    CPUID bits outside that list can stay enabled. This pins the NumPy
+    kernels used by ASE's LennardJones and EMT calculators.
     """
     import contextlib
+    import inspect
     import io
     import re
 
@@ -163,12 +163,19 @@ def assert_numpy_dispatch_disabled() -> None:
     from numpy._core._multiarray_umath import __cpu_dispatch__, __cpu_features__
 
     buffer = io.StringIO()
+    # Keep the child process's JSON stream free of optional dependency warnings.
     with contextlib.redirect_stdout(buffer):
-        shown = np.show_runtime()
-    assert shown is None
-    match = re.search(r"'found': \[(.*?)\]", buffer.getvalue(), re.DOTALL)
-    assert match is not None
-    found = re.findall(r"'([^']+)'", match.group(1))
+        if "mode" in inspect.signature(np.show_runtime).parameters:
+            report = np.show_runtime(mode="dicts")
+            (simd,) = (block["simd_extensions"] for block in report if "simd_extensions" in block)
+            found = simd["found"]
+        else:
+            # NumPy through 2.5 only prints the report.
+            assert np.show_runtime() is None
+            match = re.search(r"'found': \[(.*?)\]", buffer.getvalue(), re.DOTALL)
+            assert match is not None
+            found = re.findall(r"'([^']+)'", match.group(1))
+    assert found == [name for name in __cpu_dispatch__ if __cpu_features__[name]]
     for name in found:
         assert not _blocked(name), name
     for name in __cpu_dispatch__:
