@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- towncrier release notes start -->
 
+## [2.3.3] - 2026-12-29
+
+### Changed
+
+- Run the LJ38 and Pt7 trajectory probes without importing the test runner in each child. The checks compare the frames, energies and digests under the same NumPy, Python and Rayon settings.
+
+### Fixed
+
+- Check the CPU paths used by the ASE trajectory tests against NumPy's dispatch flags, including the structured runtime report in NumPy 2.6.
+- Keep a Memcheck log per MPI rank. Match the indexed `writev` argument on the PMIx event thread in Ubuntu 26.04 so that the three-rank cell comparison runs to completion.
+
+
 ## [2.3.2] - 2026-12-29
 
 ### Fixed
