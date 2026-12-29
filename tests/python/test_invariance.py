@@ -20,7 +20,6 @@ import os
 import platform
 import subprocess
 import sys
-from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import numpy as np
@@ -79,184 +78,12 @@ _PT7_ENERGY_RTOL = 1e-12
 # The solver uses the default per-atom cap of 0.2.
 RGMIN_QUADRATIC = "6c35b2a183c3a3c63191434e541dcb6bac1f5230dfe728e44873e7fe2a117e16"
 
-# NumPy 2.2 still dispatches AVX512F and AVX512_ICL by those names.
-# NumPy 2.5 dispatches X86_V3, X86_V4, and AVX512_ICL. A name that is
-# not in this build's dispatch list makes the import warn, so the pin
-# is the intersection, discovered before the golden process starts.
-_STEPS = 5
 _SCALES = (1.0, 4.0, 9.0, 16.0, 2.0, 3.0)
 _QUADRATIC_X0 = (0.4, -0.2, 0.7, 0.1, -0.3, 0.5)
-
-_PT7_THREADS = """
-from test_invariance import assert_numpy_dispatch_disabled, pt7_hashes
-assert_numpy_dispatch_disabled()
-for workers in (1, 2, 8):
-    hashes = pt7_hashes(workers)
-    if len(set(hashes)) != 1:
-        raise SystemExit(repr(hashes))
-    print(hashes[0])
-"""
-
-_PT7_ONCE = """
-from test_invariance import assert_numpy_dispatch_disabled, trajectory_sha256
-assert_numpy_dispatch_disabled()
-print(trajectory_sha256("pt7"))
-"""
-
-_PT7_RUN = """
-import json
-import numpy as np
-from test_invariance import PT7_PROBE, assert_numpy_dispatch_disabled, trajectory_frames
-assert_numpy_dispatch_disabled()
-record = trajectory_frames("pt7")
-record["exp"] = float(np.exp(np.array([PT7_PROBE]))[0])
-print(json.dumps(record))
-"""
-
-_LJ38_THREADS = """
-from test_invariance import assert_numpy_dispatch_disabled, lj38_hashes
-assert_numpy_dispatch_disabled()
-for workers in (1, 2, 8):
-    print(" ".join(lj38_hashes(workers)))
-"""
-
-_LJ38_ONCE = """
-from test_invariance import assert_numpy_dispatch_disabled, trajectory_sha256
-assert_numpy_dispatch_disabled()
-print(trajectory_sha256("lj38"))
-"""
-
-_LJ38_RUN = """
-import json
-import numpy as np
-from test_invariance import LJ38_PROBE, assert_numpy_dispatch_disabled, trajectory_frames
-assert_numpy_dispatch_disabled()
-record = trajectory_frames("lj38")
-record["cube"] = float((np.array([LJ38_PROBE]) ** 3)[0])
-print(json.dumps(record))
-"""
-
-_DISPATCH_PROBE = """
-import json
-from numpy._core._multiarray_umath import __cpu_dispatch__
-print(json.dumps(list(__cpu_dispatch__)))
-"""
-
-
-def _blocked(name: str) -> bool:
-    return name in {"X86_V3", "X86_V4"} or name.startswith("AVX512")
-
-
-def assert_numpy_dispatch_disabled() -> None:
-    """Confirm this process disabled NumPy's AVX-512 and X86_V3/V4 paths.
-
-    Cross-check the runtime report against the enabled dispatch targets.
-    CPUID bits outside that list can stay enabled. This pins the NumPy
-    kernels used by ASE's LennardJones and EMT calculators.
-    """
-    import contextlib
-    import inspect
-    import io
-    import re
-
-    import numpy as np
-    from numpy._core._multiarray_umath import __cpu_dispatch__, __cpu_features__
-
-    buffer = io.StringIO()
-    # Keep the child process's JSON stream free of optional dependency warnings.
-    with contextlib.redirect_stdout(buffer):
-        if "mode" in inspect.signature(np.show_runtime).parameters:
-            report = np.show_runtime(mode="dicts")
-            (simd,) = (block["simd_extensions"] for block in report if "simd_extensions" in block)
-            found = simd["found"]
-        else:
-            # NumPy through 2.5 only prints the report.
-            assert np.show_runtime() is None
-            match = re.search(r"'found': \[(.*?)\]", buffer.getvalue(), re.DOTALL)
-            assert match is not None
-            found = re.findall(r"'([^']+)'", match.group(1))
-    assert found == [name for name in __cpu_dispatch__ if __cpu_features__[name]]
-    for name in found:
-        assert not _blocked(name), name
-    for name in __cpu_dispatch__:
-        if _blocked(name):
-            assert not __cpu_features__[name], name
-
-
-def _lj38() -> object:
-    pytest.importorskip("ase")
-    from ase import Atoms
-    from ase.calculators.lj import LennardJones
-
-    positions = np.random.default_rng(38).normal(scale=0.8, size=(38, 3))
-    atoms = Atoms(numbers=[1] * 38, positions=positions)
-    atoms.calc = LennardJones()
-    return atoms
-
-
-def _pt7() -> object:
-    pytest.importorskip("ase")
-    from ase import Atoms
-    from ase.calculators.emt import EMT
-
-    a = 2.7
-    base = np.array(
-        [
-            [0.0, 0.0, 0.0],
-            [a, 0.0, 0.0],
-            [-a, 0.0, 0.0],
-            [0.0, a, 0.0],
-            [0.0, -a, 0.0],
-            [0.0, 0.0, a],
-            [0.0, 0.0, -a],
-        ]
-    )
-    atoms = Atoms("Pt7", positions=base + np.random.default_rng(7).normal(scale=0.02, size=base.shape))
-    atoms.calc = EMT()
-    return atoms
-
-
-def _trajectory(kind: str, energies: list[float] | None = None) -> list[np.ndarray]:
-    """Positions at every frame of the five-step run. Energies only on request."""
-    from rgmin.ase import LBFGS
-
-    atoms = _lj38() if kind == "lj38" else _pt7()
-    frames: list[np.ndarray] = []
-
-    def grab() -> None:
-        frames.append(np.array(atoms.get_positions(), dtype=np.float64))
-        if energies is not None:
-            energies.append(float(atoms.get_potential_energy()))
-
-    opt = LBFGS(atoms, logfile=None, maxstep=0.1)
-    opt.attach(grab, interval=1)
-    opt.run(fmax=0.0, steps=_STEPS)
-    return frames
 
 
 def _frames_sha256(frames: Any) -> str:
     return hashlib.sha256(np.asarray(frames, dtype=np.float64).tobytes()).hexdigest()
-
-
-def trajectory_sha256(kind: str) -> str:
-    return _frames_sha256(_trajectory(kind))
-
-
-def trajectory_frames(kind: str) -> dict[str, object]:
-    """Energies and positions at every frame, as lists for JSON."""
-    energies: list[float] = []
-    frames = _trajectory(kind, energies)
-    return {"energies": energies, "positions": [frame.tolist() for frame in frames]}
-
-
-def lj38_hashes(workers: int) -> list[str]:
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        return list(pool.map(lambda _i: trajectory_sha256("lj38"), range(workers)))
-
-
-def pt7_hashes(workers: int) -> list[str]:
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        return list(pool.map(lambda _i: trajectory_sha256("pt7"), range(workers)))
 
 
 def _diagonal(x: np.ndarray) -> tuple[float, np.ndarray]:
@@ -272,8 +99,6 @@ def _diagonal(x: np.ndarray) -> tuple[float, np.ndarray]:
 
 def _child_env(pin: str | None, **extra: str) -> dict[str, str]:
     env = os.environ.copy()
-    root = os.path.dirname(__file__)
-    env["PYTHONPATH"] = root + os.pathsep + env.get("PYTHONPATH", "")
     env.pop("NPY_DISABLE_CPU_FEATURES", None)
     env.pop("PYTHONWARNINGS", None)
     if pin:
@@ -282,9 +107,9 @@ def _child_env(pin: str | None, **extra: str) -> dict[str, str]:
     return env
 
 
-def _run_child(code: str, *, pin: str | None, **extra: str) -> list[str]:
+def _run_child(*args: str, pin: str | None, **extra: str) -> list[str]:
     completed = subprocess.run(
-        [sys.executable, "-c", code],
+        [sys.executable, "_trajectory_probe.py", *args],
         check=False,
         capture_output=True,
         text=True,
@@ -298,10 +123,13 @@ def _run_child(code: str, *, pin: str | None, **extra: str) -> list[str]:
     return [line.strip() for line in completed.stdout.splitlines() if line.strip()]
 
 
+# NumPy 2.2 still dispatches AVX512F and AVX512_ICL by those names.
+# NumPy 2.5 dispatches X86_V3, X86_V4, and AVX512_ICL. A name that is
+# not in this build's dispatch list makes the import warn, so the pin
+# is the intersection, discovered before the golden process starts.
 def _numpy_pin() -> str | None:
     """Dispatch names for the AVX-512 and X86_V3/V4 paths, if this build has them."""
-    names = json.loads(_run_child(_DISPATCH_PROBE, pin=None)[-1])
-    blocked = [name for name in names if _blocked(name)]
+    blocked = json.loads(_run_child("dispatch", pin=None)[-1])
     if not blocked:
         return None
     return ",".join(blocked)
@@ -315,7 +143,8 @@ def lj38_run() -> dict[str, Any]:
     of LJ38_PROBE.
     """
     pytest.importorskip("ase")
-    run: dict[str, Any] = json.loads(_run_child(_LJ38_RUN, pin=_numpy_pin())[-1])
+    lines = _run_child("frames", "lj38", LJ38_PROBE.hex(), pin=_numpy_pin())
+    run: dict[str, Any] = json.loads(lines[-1])
     run["digest"] = _frames_sha256(run["positions"])
     return run
 
@@ -328,7 +157,8 @@ def pt7_run() -> dict[str, Any]:
     exponential of PT7_PROBE.
     """
     pytest.importorskip("ase")
-    run: dict[str, Any] = json.loads(_run_child(_PT7_RUN, pin=_numpy_pin())[-1])
+    lines = _run_child("frames", "pt7", PT7_PROBE.hex(), pin=_numpy_pin())
+    run: dict[str, Any] = json.loads(lines[-1])
     run["digest"] = _frames_sha256(run["positions"])
     return run
 
@@ -363,7 +193,7 @@ def _assert_golden_trajectory(
 def test_python_thread_invariance(lj38_run: dict[str, Any]) -> None:
     """Lennard-Jones matches this machine's run at 1, 2 and 8 Python threads, pinned."""
     digest = lj38_run["digest"]
-    lines = _run_child(_LJ38_THREADS, pin=_numpy_pin())
+    lines = _run_child("threads", "lj38", pin=_numpy_pin())
     assert [line.split() for line in lines] == [[digest] * workers for workers in (1, 2, 8)]
 
 
@@ -372,7 +202,8 @@ def test_lj38_rayon_env_invariance(lj38_run: dict[str, Any]) -> None:
     pin = _numpy_pin()
     for threads in ("1", "2", "3", "8"):
         lines = _run_child(
-            _LJ38_ONCE,
+            "once",
+            "lj38",
             pin=pin,
             RAYON_NUM_THREADS=threads,
             OMP_NUM_THREADS=threads,
@@ -418,10 +249,12 @@ def test_pt7_emt_thread_invariance(pt7_run: dict[str, Any]) -> None:
     ``RGMIN_PT7_DIGEST_OUT`` names a file for that record.
     """
     pin = _numpy_pin()
-    observed = {f"python_threads_{w}": h for w, h in zip((1, 2, 8), _run_child(_PT7_THREADS, pin=pin))}
+    lines = _run_child("threads", "pt7", pin=pin)
+    observed = {f"python_threads_{w}": h for w, h in zip((1, 2, 8), lines, strict=True)}
     for threads in ("1", "2", "3", "8"):
         for digest in _run_child(
-            _PT7_ONCE,
+            "once",
+            "pt7",
             pin=pin,
             RAYON_NUM_THREADS=threads,
             OMP_NUM_THREADS=threads,
