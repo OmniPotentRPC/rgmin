@@ -632,3 +632,880 @@ pub fn log_det_change(
         relative,
     })
 }
+
+/// Smallest positive binary64 subnormal (`2^-1074`).
+const MIN_SUBNORMAL: f64 = f64::from_bits(1);
+
+/// Half unit roundoff (`2^-53`) for IEEE 754 binary64.
+const HALF_EPS: f64 = 0.5 * f64::EPSILON;
+
+/// Verify that gradual underflow is active (not flush-to-zero / denormals-are-zero).
+fn check_gradual_underflow() -> Result<(), CertificateError> {
+    let half_min = std::hint::black_box(f64::MIN_POSITIVE) * 0.5;
+    if half_min == 0.0 {
+        return Err(CertificateError::InvalidMajorant {
+            input: "ieee_gradual_underflow",
+            value: half_min,
+        });
+    }
+    Ok(())
+}
+
+/// Outward upper bound on `a + b` for finite nonnegative `a, b`.
+#[inline]
+fn add_up(a: f64, b: f64) -> f64 {
+    if a == 0.0 {
+        b
+    } else if b == 0.0 {
+        a
+    } else {
+        (a + b).next_up()
+    }
+}
+
+/// Outward upper bound on `a * b` for finite nonnegative `a, b`.
+#[inline]
+fn mul_up(a: f64, b: f64) -> f64 {
+    if a == 0.0 || b == 0.0 {
+        0.0
+    } else {
+        (a * b).next_up()
+    }
+}
+
+/// Outward upper bound on `a / b` for finite `a >= 0, b > 0`.
+#[inline]
+fn div_up(a: f64, b: f64) -> f64 {
+    if a == 0.0 { 0.0 } else { (a / b).next_up() }
+}
+
+/// Outward lower bound on `max(0, a - b)` for finite `a, b`.
+#[inline]
+fn sub_down_pos(a: f64, b: f64) -> f64 {
+    if a <= b {
+        0.0
+    } else {
+        (a - b).next_down().max(0.0)
+    }
+}
+
+/// Outward upper bound on `sqrt(a)` for finite `a >= 0`.
+#[inline]
+fn sqrt_up(a: f64) -> f64 {
+    if a == 0.0 { 0.0 } else { a.sqrt().next_up() }
+}
+
+/// Outward upper bound on `log((1 + t) / (1 - t))` for `0 <= t < 1`.
+fn atanh_upper(t: f64) -> f64 {
+    if t == 0.0 {
+        return 0.0;
+    }
+    let t2 = mul_up(t, t);
+    let den = sub_down_pos(1.0, t2);
+    if den.is_nan() || den <= 0.0 {
+        return f64::INFINITY;
+    }
+    let mut p = t;
+    let mut s = t;
+    let mut k = 3_u32;
+    while k <= 47 {
+        p = mul_up(p, t2);
+        s = add_up(s, div_up(p, f64::from(k)));
+        k += 2;
+    }
+    p = mul_up(p, t2);
+    let tail = div_up(div_up(p, 49.0), den);
+    mul_up(2.0, add_up(s, tail))
+}
+
+/// Outward upper bound on `phi(q) = -log(1 - q) - q` for `0 <= q < 1`
+/// without cancellation at tiny `q`.
+fn phi_upper(q: f64) -> f64 {
+    if q == 0.0 {
+        return 0.0;
+    }
+    if q <= 0.5 {
+        let mut p = mul_up(q, q);
+        let mut s = div_up(p, 2.0);
+        for k in 3_u32..=32 {
+            p = mul_up(p, q);
+            s = add_up(s, div_up(p, f64::from(k)));
+        }
+        p = mul_up(p, q);
+        let den = sub_down_pos(1.0, q);
+        if den.is_nan() || den <= 0.0 {
+            return f64::INFINITY;
+        }
+        add_up(s, div_up(div_up(p, 33.0), den))
+    } else {
+        let delta = (1.0 - q).next_down();
+        if delta.is_nan() || delta <= 0.0 {
+            return f64::INFINITY;
+        }
+        let (f, e) = libm::frexp(delta);
+        let num = if f >= 1.0 { 0.0 } else { (1.0 - f).next_up() };
+        let den = (1.0 + f).next_down();
+        let t = div_up(num, den);
+        let l2 = atanh_upper(div_up(1.0, 3.0));
+        let neg_log = add_up(atanh_upper(t), mul_up(f64::from(-e), l2));
+        if !neg_log.is_finite() {
+            return f64::INFINITY;
+        }
+        (neg_log - q).next_up().max(0.0)
+    }
+}
+
+/// Iterative Tarjan strongly connected components over a dense `n x n` adjacency table.
+///
+/// Returns `(component_id, component_count)` where each vertex has an ID in
+/// `0..component_count`.
+fn tarjan_scc(edge: &[bool], n: usize) -> (Vec<usize>, usize) {
+    const UNSEEN: usize = usize::MAX;
+    let mut index = vec![UNSEEN; n];
+    let mut low = vec![0_usize; n];
+    let mut on_stack = vec![false; n];
+    let mut comp = vec![UNSEEN; n];
+    let mut stack = Vec::with_capacity(n);
+    let mut frames: Vec<(usize, usize)> = Vec::with_capacity(n);
+    let mut tick = 0_usize;
+    let mut nc = 0_usize;
+
+    for root in 0..n {
+        if index[root] != UNSEEN {
+            continue;
+        }
+        frames.push((root, 0));
+        while let Some(frame) = frames.last_mut() {
+            let v = frame.0;
+            let mut w = frame.1;
+            if w == 0 && index[v] == UNSEEN {
+                index[v] = tick;
+                low[v] = tick;
+                tick += 1;
+                stack.push(v);
+                on_stack[v] = true;
+            }
+            let row = v * n;
+            while w < n && !edge[row + w] {
+                w += 1;
+            }
+            if w < n {
+                frame.1 = w + 1;
+                if index[w] == UNSEEN {
+                    frames.push((w, 0));
+                } else if on_stack[w] {
+                    low[v] = low[v].min(index[w]);
+                }
+                continue;
+            }
+            frames.pop();
+            if let Some(&(parent, _)) = frames.last() {
+                low[parent] = low[parent].min(low[v]);
+            }
+            if low[v] == index[v] {
+                while let Some(node) = stack.pop() {
+                    on_stack[node] = false;
+                    comp[node] = nc;
+                    if node == v {
+                        break;
+                    }
+                }
+                nc += 1;
+            }
+        }
+    }
+    (comp, nc)
+}
+
+/// Outward-positive Schur elimination over each strongly connected component of `m`.
+fn schur_scc_remainder(
+    m: &mut [f64],
+    edge: &[bool],
+    comp: &[usize],
+    nc: usize,
+    n: usize,
+) -> Result<(f64, usize, u64), CertificateError> {
+    let mut rem = 0.0_f64;
+    let mut largest = 0_usize;
+    let mut work = 0_u64;
+    let mut ids = Vec::with_capacity(n);
+
+    for c in 0..nc {
+        ids.clear();
+        for (i, &ci) in comp.iter().enumerate() {
+            if ci == c {
+                ids.push(i);
+            }
+        }
+        let r = ids.len();
+        largest = largest.max(r);
+        if r == 1 && !edge[ids[0] * n + ids[0]] {
+            continue;
+        }
+        for a in 0..r {
+            let k = ids[a];
+            let p = m[k * n + k];
+            if !p.is_finite() {
+                return Err(CertificateError::InvalidMajorant {
+                    input: "feedback_logdet_pivot",
+                    value: p,
+                });
+            }
+            if p.is_nan() || p >= 1.0 {
+                return Err(CertificateError::LargePerturbation { relative: p });
+            }
+            rem = add_up(rem, phi_upper(p));
+            let den = sub_down_pos(1.0, p);
+            if den.is_nan() || den <= 0.0 {
+                return Err(CertificateError::LargePerturbation { relative: p });
+            }
+            for h in (a + 1)..r {
+                let i = ids[h];
+                let mik = m[i * n + k];
+                if mik == 0.0 {
+                    continue;
+                }
+                for w in (a + 1)..r {
+                    let j = ids[w];
+                    let mkj = m[k * n + j];
+                    if mkj == 0.0 {
+                        continue;
+                    }
+                    let inc = div_up(mul_up(mik, mkj), den);
+                    m[i * n + j] = add_up(m[i * n + j], inc);
+                    if i == j {
+                        rem = add_up(rem, inc);
+                    }
+                    work = work.saturating_add(1);
+                }
+            }
+        }
+    }
+    if !rem.is_finite() {
+        return Err(CertificateError::InvalidMajorant {
+            input: "feedback_logdet_remainder",
+            value: rem,
+        });
+    }
+    Ok((rem, largest, work))
+}
+
+/// Outwardly certified feedback-cycle log-determinant and inertia bound.
+///
+/// Constructed by [`feedback_logdet_gate`] or [`feedback_logdet_majorant`].
+/// Every bound is accumulated with outward directed steps in IEEE 754 binary64
+/// round-to-nearest mode with gradual underflow.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct FeedbackLogDet {
+    /// Outward upper bound on the first-order term `|tr(A^{-1} E)|`.
+    pub first_order: f64,
+    /// Outward upper bound on `-log det(I - M) - tr(M) = sum_{k >= 2} tr(M^k) / k`,
+    /// which bounds `|log|det(I + A^{-1} E)| - tr(A^{-1} E)|`.
+    pub remainder: f64,
+    /// Outward upper bound on `first_order + remainder`.
+    pub total: f64,
+    /// Number of strongly connected components in the support of `M`.
+    pub components: usize,
+    /// Size of the largest strongly connected component.
+    pub largest_component: usize,
+    /// Number of positive Schur fill updates executed inside SCCs.
+    pub work: u64,
+}
+
+/// Reusable certified signed block pre-product profile for proportional updates
+/// `A + alpha * E` with block-diagonal perturbation `E`.
+///
+/// Constructed by [`signed_block_profile`] and evaluated at any nonnegative
+/// scalar step `alpha` by [`feedback_logdet_scaled`].
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct SignedBlockProfile {
+    /// Number of diagonal blocks `n`.
+    pub blocks: usize,
+    /// Approximate signed first-order trace center `tr(Z E)`.
+    pub center: f64,
+    /// Outward error radius covering `|tr(A^{-1} E) - center|`.
+    pub trace_radius: f64,
+    /// Row-major `n x n` nonnegative majorant `M` satisfying `M_ij >= ||(A^{-1} E)_ij||_F`.
+    pub majorant: Vec<f64>,
+}
+
+/// Outwardly certified signed enclosure on `log|det(A + alpha E)| - log|det A|`.
+///
+/// The exact change lies in `[center - total_radius, center + total_radius]`,
+/// and the inertia of `A + s E` is invariant for all `0 <= s <= alpha`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct SignedLogDetChange {
+    /// Signed first-order trace center `alpha * tr(Z E)`.
+    pub center: f64,
+    /// Outward radius on `|alpha * tr(A^{-1} E) - center|`.
+    pub trace_radius: f64,
+    /// Outward bound on `|log|det(I + alpha A^{-1} E)| - alpha tr(A^{-1} E)|`.
+    pub remainder: f64,
+    /// Outward upper bound on `trace_radius + remainder`.
+    pub total_radius: f64,
+    /// Number of strongly connected components in the support of `alpha M`.
+    pub components: usize,
+    /// Size of the largest strongly connected component.
+    pub largest_component: usize,
+    /// Number of positive Schur fill updates executed inside SCCs.
+    pub work: u64,
+}
+
+/// Certified infinity-norm residual and operator-norm inverse error bound for
+/// an approximate inverse `Z` of a matrix `A`.
+///
+/// Constructed by [`inverse_residual_bound`]. For symmetric `A` and `Z`,
+/// `||A^{-1} - Z||_2 <= ||A^{-1} - Z||_inf <= error_bound`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct InverseResidualBound {
+    /// Outward upper bound on `||I - A Z||_inf < 1`.
+    pub residual_inf: f64,
+    /// Outward upper bound on `||Z||_inf`.
+    pub inverse_inf: f64,
+    /// Outward upper bound on `||Z||_inf * residual_inf / (1 - residual_inf)`.
+    pub error_bound: f64,
+}
+
+/// Outwardly certified feedback-cycle log-determinant and inertia bound from
+/// block norm tables `inverse`, `nuclear`, and `frobenius` (each row-major `n x n`).
+///
+/// Only closed walks in the support graph of `M = inverse * frobenius`
+/// contribute to `tr(M^k)` for `k >= 2`. Partitioning the support graph into
+/// strongly connected components (Tarjan) skips feed-forward couplings across
+/// components, and outward positive Schur elimination of `I - M` inside each
+/// component certifies `rho(M) < 1` (hence unchanged inertia of `A + s E` for
+/// `0 <= s <= 1`) while accumulating `-log det(I - M) - tr(M)` without
+/// catastrophic cancellation.
+///
+/// Unlike [`log_det_change`], this gate handles unbalanced diagonal scales and
+/// acyclic couplings exactly (returning `remainder == 0.0` on a DAG) and uses
+/// outward rounding throughout.
+pub fn feedback_logdet_gate(
+    inverse: &[f64],
+    nuclear: &[f64],
+    frobenius: &[f64],
+    n: usize,
+) -> Result<FeedbackLogDet, CertificateError> {
+    check_gradual_underflow()?;
+    norms("inverse", inverse, n, n)?;
+    norms("nuclear", nuclear, n, n)?;
+    norms("frobenius", frobenius, n, n)?;
+    if n == 0 {
+        return Ok(FeedbackLogDet {
+            first_order: 0.0,
+            remainder: 0.0,
+            total: 0.0,
+            components: 0,
+            largest_component: 0,
+            work: 0,
+        });
+    }
+
+    let mut first_order = 0.0_f64;
+    for i in 0..n {
+        for j in 0..n {
+            first_order = add_up(first_order, mul_up(inverse[i * n + j], nuclear[j * n + i]));
+        }
+    }
+    if !first_order.is_finite() {
+        return Err(CertificateError::InvalidMajorant {
+            input: "feedback_logdet_first_order",
+            value: first_order,
+        });
+    }
+
+    let mut edge = vec![false; n * n];
+    for k in 0..n {
+        let f_row = k * n;
+        for j in 0..n {
+            if frobenius[f_row + j] == 0.0 {
+                continue;
+            }
+            for i in 0..n {
+                if inverse[i * n + k] > 0.0 {
+                    edge[i * n + j] = true;
+                }
+            }
+        }
+    }
+
+    let (comp, nc) = tarjan_scc(&edge, n);
+    let mut m = vec![0.0_f64; n * n];
+    for k in 0..n {
+        let f_row = k * n;
+        for j in 0..n {
+            let val = frobenius[f_row + j];
+            if val == 0.0 {
+                continue;
+            }
+            let cj = comp[j];
+            for i in 0..n {
+                if comp[i] != cj {
+                    continue;
+                }
+                let b_ik = inverse[i * n + k];
+                if b_ik == 0.0 {
+                    continue;
+                }
+                m[i * n + j] = add_up(m[i * n + j], mul_up(b_ik, val));
+            }
+        }
+    }
+
+    let (remainder, largest_component, work) = schur_scc_remainder(&mut m, &edge, &comp, nc, n)?;
+    let total = add_up(first_order, remainder);
+    if !total.is_finite() {
+        return Err(CertificateError::InvalidMajorant {
+            input: "feedback_logdet_total",
+            value: total,
+        });
+    }
+    Ok(FeedbackLogDet {
+        first_order,
+        remainder,
+        total,
+        components: nc,
+        largest_component,
+        work,
+    })
+}
+
+/// Outwardly certified feedback-cycle remainder and inertia gate directly on a
+/// nonnegative `n x n` block majorant `M` with `M_ij >= ||(A^{-1} E)_ij||_F`.
+///
+/// Sets `first_order = 0.0` and `total = remainder`.
+pub fn feedback_logdet_majorant(
+    majorant: &[f64],
+    n: usize,
+) -> Result<FeedbackLogDet, CertificateError> {
+    check_gradual_underflow()?;
+    norms("majorant", majorant, n, n)?;
+    if n == 0 {
+        return Ok(FeedbackLogDet {
+            first_order: 0.0,
+            remainder: 0.0,
+            total: 0.0,
+            components: 0,
+            largest_component: 0,
+            work: 0,
+        });
+    }
+    let edge: Vec<bool> = majorant.iter().map(|&v| v > 0.0).collect();
+    let (comp, nc) = tarjan_scc(&edge, n);
+    let mut m = vec![0.0_f64; n * n];
+    for i in 0..n {
+        let ci = comp[i];
+        let row = i * n;
+        for j in 0..n {
+            if comp[j] == ci {
+                m[row + j] = majorant[row + j];
+            }
+        }
+    }
+    let (remainder, largest_component, work) = schur_scc_remainder(&mut m, &edge, &comp, nc, n)?;
+    Ok(FeedbackLogDet {
+        first_order: 0.0,
+        remainder,
+        total: remainder,
+        components: nc,
+        largest_component,
+        work,
+    })
+}
+
+/// Outwardly certify an approximate inverse `Z` of an `n x n` matrix `A`
+/// (both row-major) using the exact nonzero row pattern of `A`.
+///
+/// Certifies `r_inf = ||I - A Z||_inf < 1` and returns an outward upper bound
+/// on `||A^{-1} - Z||_inf <= ||Z||_inf * r_inf / (1 - r_inf)`. When `A` and `Z`
+/// are symmetric, this also bounds `||A^{-1} - Z||_2`.
+pub fn inverse_residual_bound(
+    a: &[f64],
+    z: &[f64],
+    n: usize,
+) -> Result<InverseResidualBound, CertificateError> {
+    check_gradual_underflow()?;
+    let expected = n.saturating_mul(n);
+    if a.len() != expected {
+        return Err(CertificateError::Dimension {
+            input: "a",
+            len: a.len(),
+            expected,
+        });
+    }
+    if z.len() != expected {
+        return Err(CertificateError::Dimension {
+            input: "z",
+            len: z.len(),
+            expected,
+        });
+    }
+    if n == 0 {
+        return Err(CertificateError::InvalidMajorant {
+            input: "n",
+            value: 0.0,
+        });
+    }
+    let mut val = Vec::with_capacity(n);
+    let mut ind = Vec::with_capacity(n);
+    let mut r_inf = 0.0_f64;
+    let mut z_inf = 0.0_f64;
+
+    for i in 0..n {
+        val.clear();
+        ind.clear();
+        let mut zn = 0.0_f64;
+        let row = i * n;
+        for k in 0..n {
+            let a_ik = a[row + k];
+            let z_ik = z[row + k];
+            if !a_ik.is_finite() {
+                return Err(CertificateError::InvalidMajorant {
+                    input: "a",
+                    value: a_ik,
+                });
+            }
+            if !z_ik.is_finite() {
+                return Err(CertificateError::InvalidMajorant {
+                    input: "z",
+                    value: z_ik,
+                });
+            }
+            if a_ik != 0.0 {
+                ind.push(k);
+                val.push(a_ik);
+            }
+            zn = add_up(zn, z_ik.abs());
+        }
+        z_inf = z_inf.max(zn);
+
+        let nz = val.len();
+        let tx = mul_up((2 * nz + 4) as f64, HALF_EPS);
+        let den_tx = sub_down_pos(1.0, tx);
+        if den_tx.is_nan() || den_tx <= 0.0 {
+            return Err(CertificateError::InvalidMajorant {
+                input: "gamma_row",
+                value: tx,
+            });
+        }
+        let g = div_up(tx, den_tx);
+        let den_g = sub_down_pos(1.0, g);
+        if den_g.is_nan() || den_g <= 0.0 {
+            return Err(CertificateError::InvalidMajorant {
+                input: "gamma_row",
+                value: g,
+            });
+        }
+        let under = mul_up((4 * nz + 16) as f64, MIN_SUBNORMAL);
+
+        let mut rr = 0.0_f64;
+        for j in 0..n {
+            let mut s = 0.0_f64;
+            let mut sa = 0.0_f64;
+            for (&col, &aik) in ind.iter().zip(&val) {
+                let pr = aik * z[col * n + j];
+                s += pr;
+                sa += pr.abs();
+            }
+            if !s.is_finite() || !sa.is_finite() {
+                return Err(CertificateError::InvalidMajorant {
+                    input: "residual_dot",
+                    value: if !s.is_finite() { s } else { sa },
+                });
+            }
+            let er = add_up(mul_up(g, div_up(add_up(sa, under), den_g)), under);
+            let mag = if i == j {
+                let d = (1.0 - s).abs();
+                if d == 0.0 { 0.0 } else { d.next_up() }
+            } else {
+                s.abs()
+            };
+            rr = add_up(rr, add_up(mag, er));
+        }
+        r_inf = r_inf.max(rr);
+    }
+
+    if !r_inf.is_finite() || !z_inf.is_finite() {
+        return Err(CertificateError::InvalidMajorant {
+            input: "inverse_residual",
+            value: if !r_inf.is_finite() { r_inf } else { z_inf },
+        });
+    }
+    if r_inf.is_nan() || r_inf >= 1.0 {
+        return Err(CertificateError::LargePerturbation { relative: r_inf });
+    }
+    let den = sub_down_pos(1.0, r_inf);
+    if den.is_nan() || den <= 0.0 {
+        return Err(CertificateError::LargePerturbation { relative: r_inf });
+    }
+    let error_bound = div_up(mul_up(z_inf, r_inf), den);
+    if !error_bound.is_finite() {
+        return Err(CertificateError::InvalidMajorant {
+            input: "inverse_error_bound",
+            value: error_bound,
+        });
+    }
+    Ok(InverseResidualBound {
+        residual_inf: r_inf,
+        inverse_inf: z_inf,
+        error_bound,
+    })
+}
+
+/// Form a certified signed block pre-product profile for a block-diagonal
+/// perturbation `E = diag(E_0, ..., E_{n-1})` against an approximate inverse `Z`
+/// whose spectral error satisfies `||A^{-1} - Z||_2 <= inv_error`.
+///
+/// `z` is `(n_blocks * block_dim) x (n_blocks * block_dim)` row-major and
+/// `e_blocks` stores the `n_blocks` contiguous `block_dim x block_dim`
+/// row-major diagonal blocks of `E`.
+pub fn signed_block_profile(
+    z: &[f64],
+    e_blocks: &[f64],
+    n_blocks: usize,
+    block_dim: usize,
+    inv_error: f64,
+) -> Result<SignedBlockProfile, CertificateError> {
+    check_gradual_underflow()?;
+    let inv_error = nonnegative("inv_error", inv_error)?;
+    if n_blocks == 0 || block_dim == 0 {
+        return Err(CertificateError::InvalidMajorant {
+            input: "block_dimensions",
+            value: 0.0,
+        });
+    }
+    let p = n_blocks.saturating_mul(block_dim);
+    let expected_z = p.saturating_mul(p);
+    if z.len() != expected_z {
+        return Err(CertificateError::Dimension {
+            input: "z",
+            len: z.len(),
+            expected: expected_z,
+        });
+    }
+    let block_len = block_dim.saturating_mul(block_dim);
+    let expected_e = n_blocks.saturating_mul(block_len);
+    if e_blocks.len() != expected_e {
+        return Err(CertificateError::Dimension {
+            input: "e_blocks",
+            len: e_blocks.len(),
+            expected: expected_e,
+        });
+    }
+    for &entry in z {
+        if !entry.is_finite() {
+            return Err(CertificateError::InvalidMajorant {
+                input: "z",
+                value: entry,
+            });
+        }
+    }
+
+    let under = mul_up((4 * block_dim + 16) as f64, MIN_SUBNORMAL);
+    let tx = mul_up((2 * block_dim + 4) as f64, HALF_EPS);
+    let den_tx = sub_down_pos(1.0, tx);
+    if den_tx.is_nan() || den_tx <= 0.0 {
+        return Err(CertificateError::InvalidMajorant {
+            input: "gamma_block",
+            value: tx,
+        });
+    }
+    let g = div_up(tx, den_tx);
+    let den_g = sub_down_pos(1.0, g);
+    if den_g.is_nan() || den_g <= 0.0 {
+        return Err(CertificateError::InvalidMajorant {
+            input: "gamma_block",
+            value: g,
+        });
+    }
+
+    let tx_p = mul_up((2 * p + 4) as f64, HALF_EPS);
+    let den_tx_p = sub_down_pos(1.0, tx_p);
+    if den_tx_p.is_nan() || den_tx_p <= 0.0 {
+        return Err(CertificateError::InvalidMajorant {
+            input: "gamma_trace",
+            value: tx_p,
+        });
+    }
+    let gtag = div_up(tx_p, den_tx_p);
+
+    let sqrt_d = sqrt_up(block_dim as f64);
+    let mut fn_norm = vec![0.0_f64; n_blocks];
+    let mut trace_radius = 0.0_f64;
+    for i in 0..n_blocks {
+        let mut sq = 0.0_f64;
+        let base = i * block_len;
+        for &entry in &e_blocks[base..base + block_len] {
+            if !entry.is_finite() {
+                return Err(CertificateError::InvalidMajorant {
+                    input: "e_blocks",
+                    value: entry,
+                });
+            }
+            let mag = entry.abs();
+            sq = add_up(sq, mul_up(mag, mag));
+        }
+        fn_norm[i] = sqrt_up(sq);
+        let nu = mul_up(sqrt_d, fn_norm[i]);
+        trace_radius = add_up(trace_radius, mul_up(inv_error, nu));
+    }
+
+    let mut majorant = vec![0.0_f64; n_blocks * n_blocks];
+    let mut center = 0.0_f64;
+    let mut total_abs = 0.0_f64;
+    for j in 0..n_blocks {
+        if fn_norm[j] == 0.0 {
+            continue;
+        }
+        let e_base = j * block_len;
+        let inv_term = mul_up(inv_error, fn_norm[j]);
+        for i in 0..n_blocks {
+            let mut sq = 0.0_f64;
+            for a in 0..block_dim {
+                let z_row = (i * block_dim + a) * p + j * block_dim;
+                for b in 0..block_dim {
+                    let mut s = 0.0_f64;
+                    let mut sa = 0.0_f64;
+                    for k in 0..block_dim {
+                        let pr = z[z_row + k] * e_blocks[e_base + k * block_dim + b];
+                        s += pr;
+                        sa += pr.abs();
+                    }
+                    if !s.is_finite() || !sa.is_finite() {
+                        return Err(CertificateError::InvalidMajorant {
+                            input: "signed_block_dot",
+                            value: if !s.is_finite() { s } else { sa },
+                        });
+                    }
+                    let er = add_up(mul_up(g, div_up(add_up(sa, under), den_g)), under);
+                    let mag = add_up(s.abs(), er);
+                    sq = add_up(sq, mul_up(mag, mag));
+                    if i == j && a == b {
+                        center += s;
+                        total_abs = add_up(total_abs, s.abs());
+                        trace_radius = add_up(trace_radius, er);
+                    }
+                }
+            }
+            majorant[i * n_blocks + j] = add_up(sqrt_up(sq), inv_term);
+        }
+    }
+
+    trace_radius = add_up(
+        trace_radius,
+        add_up(
+            mul_up(gtag, total_abs),
+            mul_up((4 * p + 16) as f64, MIN_SUBNORMAL),
+        ),
+    );
+    if !center.is_finite() || !trace_radius.is_finite() || majorant.iter().any(|v| !v.is_finite()) {
+        return Err(CertificateError::InvalidMajorant {
+            input: "signed_block_profile",
+            value: if !center.is_finite() {
+                center
+            } else {
+                trace_radius
+            },
+        });
+    }
+
+    Ok(SignedBlockProfile {
+        blocks: n_blocks,
+        center,
+        trace_radius,
+        majorant,
+    })
+}
+
+/// Evaluate a cached [`SignedBlockProfile`] at any nonnegative step length `alpha`
+/// for the proportional perturbation `A + alpha * E`.
+pub fn feedback_logdet_scaled(
+    profile: &SignedBlockProfile,
+    alpha: f64,
+) -> Result<SignedLogDetChange, CertificateError> {
+    check_gradual_underflow()?;
+    let alpha = nonnegative("alpha", alpha)?;
+    let n = profile.blocks;
+    if n == 0 {
+        return Err(CertificateError::InvalidMajorant {
+            input: "blocks",
+            value: 0.0,
+        });
+    }
+    norms("majorant", &profile.majorant, n, n)?;
+    let base_radius = nonnegative("trace_radius", profile.trace_radius)?;
+    if !profile.center.is_finite() {
+        return Err(CertificateError::InvalidMajorant {
+            input: "center",
+            value: profile.center,
+        });
+    }
+
+    let scaled: Vec<f64> = if alpha == 1.0 {
+        profile.majorant.clone()
+    } else {
+        profile
+            .majorant
+            .iter()
+            .map(|&entry| mul_up(alpha, entry))
+            .collect()
+    };
+    let center = alpha * profile.center;
+    if !center.is_finite() {
+        return Err(CertificateError::InvalidMajorant {
+            input: "scaled_center",
+            value: center,
+        });
+    }
+    let round_err = if alpha == 0.0 || profile.center == 0.0 || alpha == 1.0 {
+        0.0
+    } else {
+        let abs_c = center.abs();
+        (abs_c.next_up() - abs_c).max(MIN_SUBNORMAL)
+    };
+    let trace_radius = add_up(mul_up(alpha, base_radius), round_err);
+    if !trace_radius.is_finite() {
+        return Err(CertificateError::InvalidMajorant {
+            input: "scaled_trace_radius",
+            value: trace_radius,
+        });
+    }
+
+    let gate = feedback_logdet_majorant(&scaled, n)?;
+    let total_radius = add_up(trace_radius, gate.remainder);
+    if !total_radius.is_finite() {
+        return Err(CertificateError::InvalidMajorant {
+            input: "scaled_total_radius",
+            value: total_radius,
+        });
+    }
+    Ok(SignedLogDetChange {
+        center,
+        trace_radius,
+        remainder: gate.remainder,
+        total_radius,
+        components: gate.components,
+        largest_component: gate.largest_component,
+        work: gate.work,
+    })
+}
+
+/// One-shot signed block pre-product and feedback-cycle log-determinant
+/// certificate for `A + E` with block-diagonal `E`.
+///
+/// Equivalent to [`signed_block_profile`] followed by
+/// [`feedback_logdet_scaled`] at `alpha = 1.0`.
+pub fn feedback_logdet_direct(
+    z: &[f64],
+    e_blocks: &[f64],
+    n_blocks: usize,
+    block_dim: usize,
+    inv_error: f64,
+) -> Result<SignedLogDetChange, CertificateError> {
+    let profile = signed_block_profile(z, e_blocks, n_blocks, block_dim, inv_error)?;
+    feedback_logdet_scaled(&profile, 1.0)
+}
