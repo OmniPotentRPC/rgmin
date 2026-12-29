@@ -12,3 +12,17 @@
    fun:pmix_ptl_base_send_handler
    obj:*/libevent_core*.so*
 }
+# Memcheck 3.26 on Ubuntu 26.04 names the individual iovec entry.
+# Match the PMIx event thread through its return to the thread launcher.
+{
+   pmix_ptl_base_send_handler_writev_event_vector_1
+   Memcheck:Param
+   writev(vector[1])
+   fun:writev
+   fun:pmix_ptl_base_send_handler
+   obj:*/libevent_core*.so*
+   fun:event_base_loop
+   obj:*/libpmix.so.2.*
+   fun:start_thread
+   fun:clone
+}
