@@ -799,7 +799,9 @@ class ReferenceBuildTests(unittest.TestCase):
                 inventory.DOC_INDEX: "Index\n",
                 inventory.DOC_MANUAL: "Full documentation\n",
             }
-            stack.enter_context(mock.patch.object(inventory, "generated", return_value=files))
+            stack.enter_context(
+                mock.patch.object(inventory, "generated", return_value=files)
+            )
             stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
             self.assertEqual(_run_inventory("--write"), 0)
             refs = (inventory.INVENTORY, inventory.DOC_MANUAL)
@@ -832,7 +834,9 @@ class CheckLeavesTrackedFilesTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         if not inventory.INVENTORY.exists() or not inventory.DOC_MANUAL.exists():
             if _run_inventory("--build") != 0:
-                raise RuntimeError("documentation hashes differ from the rendered sources")
+                raise RuntimeError(
+                    "documentation hashes differ from the rendered sources"
+                )
 
     def setUp(self) -> None:
         self.paths = (inventory.INVENTORY, inventory.DOC_INDEX, inventory.DOC_MANUAL)

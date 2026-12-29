@@ -2825,9 +2825,15 @@ def _matches(outputs: dict[Path, str]) -> bool:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--write", action="store_true", help="update the index, hashes and references")
-    mode.add_argument("--check", action="store_true", help="verify all tracked and present files")
-    mode.add_argument("--build", action="store_true", help="build references from verified sources")
+    mode.add_argument(
+        "--write", action="store_true", help="update the index, hashes and references"
+    )
+    mode.add_argument(
+        "--check", action="store_true", help="verify all tracked and present files"
+    )
+    mode.add_argument(
+        "--build", action="store_true", help="build references from verified sources"
+    )
     args = parser.parse_args()
     outputs = generated()
     references = {path: outputs[path] for path in (INVENTORY, DOC_MANUAL)}
