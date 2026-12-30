@@ -3,8 +3,9 @@
 
 use rgmin::slq::sym_eigh;
 use rgmin::{
-    BunchKaufman, CertificateError, block_inverse_bounds, log_det_change,
-    partitioned_inverse_bounds,
+    BunchKaufman, CertificateError, block_inverse_bounds, feedback_logdet_direct,
+    feedback_logdet_gate, feedback_logdet_majorant, feedback_logdet_scaled, inverse_residual_bound,
+    log_det_change, partitioned_inverse_bounds, signed_block_profile,
 };
 
 const U: f64 = 0.5 * f64::EPSILON;
@@ -444,4 +445,109 @@ fn unusable_tables_are_refused() {
         })
     ));
     assert_eq!(block_inverse_bounds(&[], &[]), Ok(Vec::new()));
+}
+
+#[test]
+fn feedback_logdet_gate_certifies_acyclic_feedforward_with_exact_zero_remainder() {
+    let inverse = [1.0, 0.0, 0.0, 1.0];
+    let frobenius = [0.0, 1e100, 0.0, 0.0];
+    let nuclear = [0.0, 1e100, 0.0, 0.0];
+    assert!(matches!(
+        log_det_change(&inverse, &nuclear, &frobenius, 2),
+        Err(CertificateError::LargePerturbation { .. })
+    ));
+    let cert = feedback_logdet_gate(&inverse, &nuclear, &frobenius, 2).expect("DAG exact zero");
+    assert_eq!(cert.first_order, 0.0);
+    assert_eq!(cert.remainder, 0.0);
+    assert_eq!(cert.total, 0.0);
+    assert_eq!(cert.components, 2);
+    assert_eq!(cert.largest_component, 1);
+}
+
+#[test]
+fn feedback_logdet_gate_certifies_unbalanced_feedback_cycles() {
+    let exact = -(-0.0625_f64).ln_1p();
+    for exp in [20_i32, 60, 120, 200] {
+        let s = (2.0_f64).powi(exp);
+        let inverse = [1.0, 0.0, 0.0, 1.0];
+        let coupling = [0.0, s, 0.0625 / s, 0.0];
+        assert!(matches!(
+            log_det_change(&inverse, &coupling, &coupling, 2),
+            Err(CertificateError::LargePerturbation { .. })
+        ));
+        let cert = feedback_logdet_gate(&inverse, &coupling, &coupling, 2).expect("cycle rho=0.25");
+        assert!(cert.remainder >= exact);
+        assert!((cert.remainder - exact) <= 1e-12);
+        assert_eq!(cert.components, 1);
+        assert_eq!(cert.largest_component, 2);
+    }
+}
+
+#[test]
+fn signed_profile_and_inverse_residual_enclose_ray_of_block_diagonal_perturbations() {
+    let mut rng = Lcg(42);
+    let blocks = 5;
+    let d = 3;
+    let order = blocks * d;
+    let a = random_matrix(&mut rng, blocks, 3, d);
+    let before = BunchKaufman::factor(&a, order).expect("A");
+    let z = before.inverse().expect("regular");
+    let inv_cert = inverse_residual_bound(&a, &z, order).expect("residual < 1");
+    assert!(inv_cert.residual_inf < 1e-10);
+    assert!(inv_cert.error_bound > 0.0 && inv_cert.error_bound < 1e-8);
+
+    let mut e_blocks = vec![0.0; blocks * d * d];
+    let mut e_full = vec![0.0; order * order];
+    for b in 0..blocks {
+        let blk = rng.symmetric(d, 0.04);
+        for r in 0..d {
+            for c in 0..d {
+                e_blocks[b * d * d + r * d + c] = blk[r * d + c];
+                e_full[(b * d + r) * order + (b * d + c)] = blk[r * d + c];
+            }
+        }
+    }
+
+    let profile =
+        signed_block_profile(&z, &e_blocks, blocks, d, inv_cert.error_bound).expect("profile");
+    let direct =
+        feedback_logdet_direct(&z, &e_blocks, blocks, d, inv_cert.error_bound).expect("direct");
+    let scaled_one = feedback_logdet_scaled(&profile, 1.0).expect("alpha=1");
+    assert_eq!(direct, scaled_one);
+
+    let base_inertia = before.inertia_with_backward_bound().expect("inertia");
+    for alpha in [0.0, 0.125, 0.5, 1.0, 2.0] {
+        let cert = feedback_logdet_scaled(&profile, alpha).expect("ray scale");
+        let moved: Vec<f64> = a
+            .iter()
+            .zip(&e_full)
+            .map(|(&ai, &ei)| ai + alpha * ei)
+            .collect();
+        let after = BunchKaufman::factor(&moved, order).expect("A + alpha E");
+        let change = after.log_abs_det() - before.log_abs_det();
+        let moved_inertia = after.inertia_with_backward_bound().expect("inertia");
+        assert_eq!(moved_inertia.negative, base_inertia.negative);
+        assert!(
+            (change - cert.center).abs() <= cert.total_radius + 1e-11,
+            "alpha={alpha}: change={change}, center={}, radius={}",
+            cert.center,
+            cert.total_radius
+        );
+    }
+}
+
+#[test]
+fn feedback_logdet_and_inverse_residual_refuse_invalid_and_singular_inputs() {
+    assert!(matches!(
+        feedback_logdet_majorant(&[0.0, 1.0, 1.0, 0.0], 2),
+        Err(CertificateError::LargePerturbation { .. })
+    ));
+    assert!(matches!(
+        feedback_logdet_majorant(&[-0.1], 1),
+        Err(CertificateError::InvalidMajorant { .. })
+    ));
+    assert!(matches!(
+        inverse_residual_bound(&[2.0, 0.0, 0.0, 2.0], &[0.0; 4], 2),
+        Err(CertificateError::LargePerturbation { .. })
+    ));
 }

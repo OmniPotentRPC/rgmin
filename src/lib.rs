@@ -214,9 +214,11 @@ pub use banded::{BandedError, BandedLogDet, BandedOptions, BandedSymmetric, Lead
 pub use bb::bb1_length;
 pub use cell_filter::{CellCoordinates, CellFilter, CellFilterError, CellSample};
 pub use certificate::{
-    AdjointFunctionalBar, CertificateError, KantorovichBall, LogDetChange, MorseGap,
-    adjoint_functional_bar, block_inverse_bounds, certify_morse_gap, kantorovich_ball,
-    log_det_change, partitioned_inverse_bounds,
+    AdjointFunctionalBar, CertificateError, FeedbackLogDet, InverseResidualBound, KantorovichBall,
+    LogDetChange, MorseGap, SignedBlockProfile, SignedLogDetChange, adjoint_functional_bar,
+    block_inverse_bounds, certify_morse_gap, feedback_logdet_direct, feedback_logdet_gate,
+    feedback_logdet_majorant, feedback_logdet_scaled, inverse_residual_bound, kantorovich_ball,
+    log_det_change, partitioned_inverse_bounds, signed_block_profile,
 };
 pub use chord::{
     ChordError, ChordMeasure, ChordOptions, ChordProblem, ChordResult, ChordSolution, ChordStatus,
