@@ -651,48 +651,12 @@ fn check_gradual_underflow() -> Result<(), CertificateError> {
     Ok(())
 }
 
-/// Outward upper bound on `a + b` for finite nonnegative `a, b`.
-#[inline]
-fn add_up(a: f64, b: f64) -> f64 {
-    if a == 0.0 {
-        b
-    } else if b == 0.0 {
-        a
-    } else {
-        (a + b).next_up()
-    }
-}
-
-/// Outward upper bound on `a * b` for finite nonnegative `a, b`.
-#[inline]
-fn mul_up(a: f64, b: f64) -> f64 {
-    if a == 0.0 || b == 0.0 {
-        0.0
-    } else {
-        (a * b).next_up()
-    }
-}
-
-/// Outward upper bound on `a / b` for finite `a >= 0, b > 0`.
-#[inline]
-fn div_up(a: f64, b: f64) -> f64 {
-    if a == 0.0 { 0.0 } else { (a / b).next_up() }
-}
+use rgsafemath_core::outward::{add_up, div_up, mul_up, sqrt_up, sub_down};
 
 /// Outward lower bound on `max(0, a - b)` for finite `a, b`.
 #[inline]
 fn sub_down_pos(a: f64, b: f64) -> f64 {
-    if a <= b {
-        0.0
-    } else {
-        (a - b).next_down().max(0.0)
-    }
-}
-
-/// Outward upper bound on `sqrt(a)` for finite `a >= 0`.
-#[inline]
-fn sqrt_up(a: f64) -> f64 {
-    if a == 0.0 { 0.0 } else { a.sqrt().next_up() }
+    if a <= b { 0.0 } else { sub_down(a, b).max(0.0) }
 }
 
 /// Outward upper bound on `log((1 + t) / (1 - t))` for `0 <= t < 1`.
@@ -1150,110 +1114,48 @@ pub fn inverse_residual_bound(
             value: 0.0,
         });
     }
-    let mut val = Vec::with_capacity(n);
-    let mut ind = Vec::with_capacity(n);
-    let mut r_inf = 0.0_f64;
-    let mut z_inf = 0.0_f64;
-
-    for i in 0..n {
-        val.clear();
-        ind.clear();
-        let mut zn = 0.0_f64;
-        let row = i * n;
-        for k in 0..n {
-            let a_ik = a[row + k];
-            let z_ik = z[row + k];
-            if !a_ik.is_finite() {
-                return Err(CertificateError::InvalidMajorant {
-                    input: "a",
-                    value: a_ik,
-                });
-            }
-            if !z_ik.is_finite() {
-                return Err(CertificateError::InvalidMajorant {
-                    input: "z",
-                    value: z_ik,
-                });
-            }
-            if a_ik != 0.0 {
-                ind.push(k);
-                val.push(a_ik);
-            }
-            zn = add_up(zn, z_ik.abs());
-        }
-        z_inf = z_inf.max(zn);
-
-        let nz = val.len();
-        let tx = mul_up((2 * nz + 4) as f64, HALF_EPS);
-        let den_tx = sub_down_pos(1.0, tx);
-        if den_tx.is_nan() || den_tx <= 0.0 {
+    for &a_ik in a {
+        if !a_ik.is_finite() {
             return Err(CertificateError::InvalidMajorant {
-                input: "gamma_row",
-                value: tx,
+                input: "a",
+                value: a_ik,
             });
         }
-        let g = div_up(tx, den_tx);
-        let den_g = sub_down_pos(1.0, g);
-        if den_g.is_nan() || den_g <= 0.0 {
+    }
+    for &z_ik in z {
+        if !z_ik.is_finite() {
             return Err(CertificateError::InvalidMajorant {
-                input: "gamma_row",
-                value: g,
+                input: "z",
+                value: z_ik,
             });
         }
-        let under = mul_up((4 * nz + 16) as f64, MIN_SUBNORMAL);
-
-        let mut rr = 0.0_f64;
-        for j in 0..n {
-            let mut s = 0.0_f64;
-            let mut sa = 0.0_f64;
-            for (&col, &aik) in ind.iter().zip(&val) {
-                let pr = aik * z[col * n + j];
-                s += pr;
-                sa += pr.abs();
-            }
-            if !s.is_finite() || !sa.is_finite() {
-                return Err(CertificateError::InvalidMajorant {
-                    input: "residual_dot",
-                    value: if !s.is_finite() { s } else { sa },
-                });
-            }
-            let er = add_up(mul_up(g, div_up(add_up(sa, under), den_g)), under);
-            let mag = if i == j {
-                let d = (1.0 - s).abs();
-                if d == 0.0 { 0.0 } else { d.next_up() }
-            } else {
-                s.abs()
-            };
-            rr = add_up(rr, add_up(mag, er));
+    }
+    match rgsafemath_core::inverse_residual_bound(n, a, z) {
+        Ok(bound) => Ok(InverseResidualBound {
+            residual_inf: bound.r_inf,
+            inverse_inf: bound.z_inf,
+            error_bound: bound.inv_error,
+        }),
+        Err(rgsafemath_core::ResidualBoundError::NotContracting) => {
+            Err(CertificateError::LargePerturbation { relative: 1.0 })
         }
-        r_inf = r_inf.max(rr);
+        Err(rgsafemath_core::ResidualBoundError::Overflow) => {
+            Err(CertificateError::InvalidMajorant {
+                input: "inverse_residual",
+                value: f64::INFINITY,
+            })
+        }
+        Err(rgsafemath_core::ResidualBoundError::Shape) => Err(CertificateError::InvalidMajorant {
+            input: "n",
+            value: n as f64,
+        }),
+        Err(rgsafemath_core::ResidualBoundError::InvalidValue) => {
+            Err(CertificateError::InvalidMajorant {
+                input: "inverse_residual",
+                value: f64::NAN,
+            })
+        }
     }
-
-    if !r_inf.is_finite() || !z_inf.is_finite() {
-        return Err(CertificateError::InvalidMajorant {
-            input: "inverse_residual",
-            value: if !r_inf.is_finite() { r_inf } else { z_inf },
-        });
-    }
-    if r_inf.is_nan() || r_inf >= 1.0 {
-        return Err(CertificateError::LargePerturbation { relative: r_inf });
-    }
-    let den = sub_down_pos(1.0, r_inf);
-    if den.is_nan() || den <= 0.0 {
-        return Err(CertificateError::LargePerturbation { relative: r_inf });
-    }
-    let error_bound = div_up(mul_up(z_inf, r_inf), den);
-    if !error_bound.is_finite() {
-        return Err(CertificateError::InvalidMajorant {
-            input: "inverse_error_bound",
-            value: error_bound,
-        });
-    }
-    Ok(InverseResidualBound {
-        residual_inf: r_inf,
-        inverse_inf: z_inf,
-        error_bound,
-    })
 }
 
 /// Form a certified signed block pre-product profile for a block-diagonal

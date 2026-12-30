@@ -10,8 +10,8 @@ authors:
     affiliation: "TurtleTech ehf"
 repository-code: "https://github.com/OmniPotentRPC/rgmin"
 url: "https://rgmin.rgoswami.me/"
-version: "2.3.3"
-date-released: 2026-12-29
+version: "2.4.0"
+date-released: 2026-12-30
 license: MIT
 doi: 10.5281/zenodo.24437655
 identifiers:

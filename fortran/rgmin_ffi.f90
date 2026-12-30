@@ -244,8 +244,8 @@ module rgmin_ffi
 
   ! Release version. scripts/sync_header_version.py writes these from Cargo.toml.
   integer(c_int32_t), parameter, public :: RGMIN_H_MAJOR = 2_c_int32_t
-  integer(c_int32_t), parameter, public :: RGMIN_H_MINOR = 3_c_int32_t
-  integer(c_int32_t), parameter, public :: RGMIN_H_PATCH = 3_c_int32_t
+  integer(c_int32_t), parameter, public :: RGMIN_H_MINOR = 4_c_int32_t
+  integer(c_int32_t), parameter, public :: RGMIN_H_PATCH = 0_c_int32_t
   integer(c_int32_t), parameter, public :: RGMIN_ABI_VERSION_MAJOR = 1_c_int32_t
   integer(c_int32_t), parameter, public :: RGMIN_ABI_VERSION_MINOR = 83_c_int32_t
   integer(c_int32_t), parameter, public :: RGMIN_ABI_LAYOUT_REVISION = 8_c_int32_t
