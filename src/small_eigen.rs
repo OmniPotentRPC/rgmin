@@ -13,7 +13,7 @@
 //! `symmetric_eigh` uses cyclic Jacobi at every order, because it keeps the
 //! relative accuracy of a small eigenvalue. On the graded family in
 //! `examples/graded_cutoff.rs`, a release run of
-//! `cargo +1.89.0 run --locked --release --example graded_cutoff` piped to
+//! `cargo +1.91.1 run --locked --release --example graded_cutoff` piped to
 //! `python3 examples/graded_reference.py` keeps the Jacobi error of the
 //! smallest eigenvalue at `1.5224245e-16` or smaller through order 60.
 //! Householder tridiagonalization from the same run is `2.8474693e-8`

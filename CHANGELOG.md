@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- towncrier release notes start -->
 
+## [2.3.4] - 2026-12-30
+
+### Changed
+
+- CON checkpoints preserve isotope masses in separate type blocks. Each atom keeps its coordinates and fixed axes. Mixing a missing mass with a known mass for the same element still fails before the writer opens the file.
+- The central composite rule reuses all axial evaluations. For five dimensions
+  it calls the target 42 times instead of 52 after evaluating the mode. The axial
+  estimate and the full estimate keep their own weights and summation order.
+- The constraint solver, the positive definite manifold and the descriptor metric pass matrices directly to rgsafemath. Each factorization avoids copying an entire square matrix.
+- The minimizers, Gauss-Jacobi quadrature and optional rgdesc charts use the same rgsafemath release. The configuration reader uses rgconf 0.10, and the checkpoint reader uses readcon-core 0.27.4. Rust 1.91.1 builds the full set of features.
+
+
 ## [2.3.3] - 2026-12-29
 
 ### Changed
