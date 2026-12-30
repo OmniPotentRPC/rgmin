@@ -1704,7 +1704,7 @@ mod tests {
     #[test]
     fn a_small_negative_pivot_takes_the_first_positive_shift() {
         let a = vec![1.0, 0.0, 0.0, -1.0e-18];
-        assert!(SpdFactor::factor(a.clone(), 2, StorageOrder::RowMajor).is_err());
+        assert!(SpdFactor::factor(&a, 2, StorageOrder::RowMajor).is_err());
         let factor = factor_with_jitter(&a, 2).expect("first jitter");
         assert_eq!(factor.shift(), cholesky_init_jitter(1.0));
     }
