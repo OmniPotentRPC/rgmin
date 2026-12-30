@@ -8,7 +8,7 @@
 //! [`crate::minimize`] `init`. [`crate::Solver::step`] does not open a path.
 //! [`crate::Report`] gains no path field.
 //!
-//! CON groups atoms by symbol. Each atom is stored with its index in
+//! CON groups atoms by symbol and mass. Each atom retains its index in
 //! `report.coords` as `atom_id`. The read places each row back at that
 //! index, so a resumed minimization sees the same bits as one that
 //! never left memory. Ids that are not a permutation of `0..n-1` are
@@ -34,9 +34,10 @@ const CHECKPOINT_CON_VERSION: u32 = 3;
 
 /// Write one CON 3.1 frame for `report`.
 ///
-/// `symbols`, `masses`, and `report.coords` are parallel: the coordinate
-/// vector is `3 * symbols.len()` and there is one mass per symbol, in
-/// that same order. An empty `fixed` mask leaves every atom free.
+/// Each atom has a symbol, a mass and three consecutive coordinates in
+/// `report.coords`. Isotopes share a symbol. The writer gives them separate
+/// type blocks when their masses differ by more than readcon's tolerance.
+/// An empty `fixed` mask leaves every atom free.
 /// Otherwise it has one `[x, y, z]` mask per atom. `header` is line 1
 /// and must not contain a newline. The rows of `cell` are the lattice
 /// vectors. A zero row stands for an axis without one, as a slab, a wire
@@ -45,10 +46,9 @@ const CHECKPOINT_CON_VERSION: u32 = 3;
 ///
 /// A finite [`Report::value`] is stored with `set_energy`. A non-finite
 /// value omits the energy key, because `set_energy` of that value is
-/// `NonFiniteValue` on the way back in. Two masses for one symbol are
-/// `MassMismatch` from the builder, and a NaN or an infinity in `cell` is
-/// `NonFiniteValue`. The frame is built before the path is created, so
-/// neither refusal truncates an existing file.
+/// `NonFiniteValue` on the way back in. The builder rejects a missing
+/// mass (zero) paired with a known mass for the same symbol. It also
+/// rejects non-finite cell entries. Both checks precede file creation.
 ///
 /// # Errors
 ///

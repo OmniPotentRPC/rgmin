@@ -1,0 +1,1 @@
+CON checkpoints preserve isotope masses in separate type blocks. Each atom keeps its coordinates and fixed axes. Mixing a missing mass with a known mass for the same element still fails before the writer opens the file.
