@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- towncrier release notes start -->
 
+## [2.4.0] - 2026-12-30
+
+### Added
+
+- Added feedback-cycle log-determinant and inertia certificates (`feedback_logdet_majorant`, `feedback_logdet_gate`, `feedback_logdet_scaled`), signed block perturbation profiles (`signed_block_profile`), and outward Neumann inverse residual bounds (`inverse_residual_bound`) delegating outward arithmetic to `rgsafemath_core`.
+
+
 ## [2.3.4] - 2026-12-30
 
 ### Changed
