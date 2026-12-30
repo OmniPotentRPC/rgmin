@@ -1,4 +1,4 @@
-//! Gauss–Legendre rules and Lobatto shape functions on `[-1, 1]`.
+//! Central composite designs, Gauss–Legendre rules and Lobatto shape functions.
 //!
 //! [`gauss_legendre`](crate::quadrature::gauss_legendre) takes its rule from
 //! the `gauss-jacobi-quad` crate, where every node and weight is a
@@ -21,6 +21,12 @@ use thiserror::Error;
 #[derive(Debug, Clone, Copy, PartialEq, Error)]
 #[non_exhaustive]
 pub enum QuadratureError {
+    /// The dimension, point count or radius cannot form a finite design.
+    #[error("invalid central composite dimension, point count or radius")]
+    InvalidDesign,
+    /// The point index lies outside the design.
+    #[error("central composite point index is out of range")]
+    InvalidDesignPoint,
     /// A rule needs at least one node.
     #[error("a Gauss–Legendre rule needs at least one node")]
     EmptyRule,
@@ -56,6 +62,114 @@ pub enum QuadratureError {
         /// Requested coordinate.
         xi: f64,
     },
+}
+
+/// Points in the independent coordinates of a central composite design.
+///
+/// The centre is followed by a positive and a negative probe on each axis.
+/// Each optional corner has the same norm as an axial probe. Bit zero of
+/// the corner number selects the sign on the first axis. The caller maps
+/// the points into physical coordinates and supplies the quadrature weights.
+#[derive(Clone, Copy, Debug)]
+pub struct CentralComposite {
+    dimension: usize,
+    points: usize,
+    corners: usize,
+    radius: f64,
+    corner_coordinate: f64,
+}
+
+impl CentralComposite {
+    /// Construct a design without materialising the hypercube.
+    ///
+    /// A nonpositive radius selects `sqrt(dimension + 2)`. In one dimension
+    /// the two axial points already include both corners.
+    ///
+    /// # Errors
+    /// The dimension must fit a nonempty slice of doubles, the radius must
+    /// be finite and the point count must fit `usize`.
+    pub fn new(
+        dimension: usize,
+        radius: f64,
+        include_corners: bool,
+    ) -> Result<Self, QuadratureError> {
+        let invalid = QuadratureError::InvalidDesign;
+        if dimension == 0
+            || dimension > isize::MAX as usize / size_of::<f64>()
+            || !radius.is_finite()
+        {
+            return Err(invalid);
+        }
+        let radius = if radius > 0.0 {
+            radius
+        } else {
+            (dimension as f64 + 2.0).sqrt()
+        };
+        let corners = if include_corners && dimension > 1 {
+            let shift = u32::try_from(dimension).map_err(|_| invalid)?;
+            1usize.checked_shl(shift).ok_or(invalid)?
+        } else {
+            0
+        };
+        let points = (2 * dimension + 1).checked_add(corners).ok_or(invalid)?;
+        let corner_coordinate = if corners == 0 {
+            0.0
+        } else {
+            radius / (dimension as f64).sqrt()
+        };
+        Ok(Self {
+            dimension,
+            points,
+            corners,
+            radius,
+            corner_coordinate,
+        })
+    }
+
+    /// Total including the centre, axial probes and corners.
+    pub fn point_count(&self) -> usize {
+        self.points
+    }
+
+    /// Number of distinct factorial corners beyond the axial probes.
+    pub fn corner_count(&self) -> usize {
+        self.corners
+    }
+
+    /// Euclidean distance of each noncentral point from the origin.
+    pub fn radius(&self) -> f64 {
+        self.radius
+    }
+
+    /// Stream one zero-based point in axis order.
+    ///
+    /// # Errors
+    /// The index must be smaller than [Self::point_count].
+    pub fn point(
+        &self,
+        index: usize,
+    ) -> Result<impl ExactSizeIterator<Item = f64> + '_, QuadratureError> {
+        if index >= self.points {
+            return Err(QuadratureError::InvalidDesignPoint);
+        }
+        let first_corner = self.points - self.corners;
+        Ok((0..self.dimension).map(move |axis| {
+            if index >= first_corner {
+                let mask = index - first_corner;
+                if (mask >> axis) & 1 == 1 {
+                    self.corner_coordinate
+                } else {
+                    -self.corner_coordinate
+                }
+            } else if index == 0 || (index - 1) / 2 != axis {
+                0.0
+            } else if index & 1 == 1 {
+                self.radius
+            } else {
+                -self.radius
+            }
+        }))
+    }
 }
 
 /// Nodes in ascending order and their weights on `[-1, 1]`.
