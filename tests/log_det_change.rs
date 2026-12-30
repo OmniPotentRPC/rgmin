@@ -449,8 +449,6 @@ fn unusable_tables_are_refused() {
 
 #[test]
 fn feedback_logdet_gate_certifies_acyclic_feedforward_with_exact_zero_remainder() {
-    // Strictly upper-triangular perturbation with huge entry: no closed walks,
-    // so det(I + A^-1 E) == 1 identically, while Frobenius-based log_det_change refuses.
     let inverse = [1.0, 0.0, 0.0, 1.0];
     let frobenius = [0.0, 1e100, 0.0, 0.0];
     let nuclear = [0.0, 1e100, 0.0, 0.0];
@@ -468,8 +466,6 @@ fn feedback_logdet_gate_certifies_acyclic_feedforward_with_exact_zero_remainder(
 
 #[test]
 fn feedback_logdet_gate_certifies_unbalanced_feedback_cycles() {
-    // B = I, F = [[0, s], [0.0625 / s, 0]] has spectral radius sqrt(0.0625) = 0.25
-    // and exact remainder -ln(1 - 0.0625) = 0.06453852113757118, independent of s.
     let exact = -(-0.0625_f64).ln_1p();
     for exp in [20_i32, 60, 120, 200] {
         let s = (2.0_f64).powi(exp);
@@ -500,7 +496,6 @@ fn signed_profile_and_inverse_residual_enclose_ray_of_block_diagonal_perturbatio
     assert!(inv_cert.residual_inf < 1e-10);
     assert!(inv_cert.error_bound > 0.0 && inv_cert.error_bound < 1e-8);
 
-    // Block-diagonal symmetric perturbation E0.
     let mut e_blocks = vec![0.0; blocks * d * d];
     let mut e_full = vec![0.0; order * order];
     for b in 0..blocks {
@@ -543,17 +538,14 @@ fn signed_profile_and_inverse_residual_enclose_ray_of_block_diagonal_perturbatio
 
 #[test]
 fn feedback_logdet_and_inverse_residual_refuse_invalid_and_singular_inputs() {
-    // Singular cycle M = [[0, 1], [1, 0]] has rho = 1.
     assert!(matches!(
         feedback_logdet_majorant(&[0.0, 1.0, 1.0, 0.0], 2),
         Err(CertificateError::LargePerturbation { .. })
     ));
-    // Negative entry refused.
     assert!(matches!(
         feedback_logdet_majorant(&[-0.1], 1),
         Err(CertificateError::InvalidMajorant { .. })
     ));
-    // Bad inverse residual (Z = 0 gives ||I - A Z||_inf = 1).
     assert!(matches!(
         inverse_residual_bound(&[2.0, 0.0, 0.0, 2.0], &[0.0; 4], 2),
         Err(CertificateError::LargePerturbation { .. })

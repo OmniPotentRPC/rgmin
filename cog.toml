@@ -36,3 +36,13 @@ chore = { changelog_title = "Changed" }
 style = { changelog_title = "Changed" }
 revert = { changelog_title = "Changed" }
 release = { changelog_title = "Changed" }
+
+[changelog]
+path = "CHANGELOG.md"
+template = "remote"
+remote = "github.com"
+repository = "rgmin"
+owner = "OmniPotentRPC"
+authors = [
+  { signature = "Rohit Goswami", username = "HaoZeke" },
+]
