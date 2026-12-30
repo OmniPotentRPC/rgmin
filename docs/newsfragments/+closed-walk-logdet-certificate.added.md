@@ -1,0 +1,1 @@
+Added feedback-cycle log-determinant and inertia certificates (`feedback_logdet_majorant`, `feedback_logdet_gate`, `feedback_logdet_scaled`), signed block perturbation profiles (`signed_block_profile`), and outward Neumann inverse residual bounds (`inverse_residual_bound`) delegating outward arithmetic to `rgsafemath_core`.

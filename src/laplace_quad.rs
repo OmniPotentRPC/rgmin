@@ -1209,6 +1209,48 @@ where
     out
 }
 
+/// Accumulate both central composite design rules in the same point order.
+/// They use the same axial probes but different weights.
+fn inla_corrections(
+    d: usize,
+    include_corners: bool,
+    mut evaluate: impl FnMut(&[f64]) -> f64,
+) -> (f64, f64) {
+    let corners = include_corners && d <= INLA_CCD_MAX_CORNER_DIM;
+    let f0 = ((d + 2) as f64).sqrt();
+    let w_ax = 1.0 / (2.0 * f0 * f0);
+    let w_ax_ccd = 0.5 / (2.0 * f0 * f0);
+    let mut axial = 1.0 - (d as f64) / (f0 * f0);
+    let mut ccd = axial;
+    let mut z = vec![0.0; d];
+    for j in 0..d {
+        for coordinate in [f0, -f0] {
+            z[j] = coordinate;
+            let value = evaluate(&z);
+            axial += w_ax * value;
+            if corners {
+                ccd += w_ax_ccd * value;
+            }
+        }
+        z[j] = 0.0;
+    }
+    let log_axial = axial.max(TINY).ln();
+    if !corners {
+        return (log_axial, f64::INFINITY);
+    }
+    let n = 1usize << d;
+    let radius = f0 / (d as f64).sqrt();
+    let weight = 0.5 * (d as f64) / (f0 * f0 * n as f64);
+    for mask in 0..n {
+        for (j, coordinate) in z.iter_mut().enumerate() {
+            *coordinate = if mask >> j & 1 == 1 { radius } else { -radius };
+        }
+        ccd += weight * evaluate(&z);
+    }
+    let log_ccd = ccd.max(TINY).ln();
+    (log_ccd, (log_ccd - log_axial).abs())
+}
+
 /// Evaluate `Z = ∫_Ω exp(ℓ(x)) dx` for a general `d`-dimensional smooth log-target
 /// when `(mode, hessian)` are already known (e.g. from `rgmin::minimize_newton` or MAP).
 pub fn integrate_laplace_nd_at_mode<F>(
@@ -1371,14 +1413,14 @@ where
             .iter()
             .map(|&ev| 1.0 / ev.max(ev_floor).sqrt())
             .collect();
+        let mut x = vec![0.0; d];
         let eval_z = |z: &[f64]| -> f64 {
-            let mut x = mode.to_vec();
             for i in 0..d {
                 let mut acc = 0.0;
                 for j in 0..d {
                     acc += evecs[i * d + j] * inv_sqrt_lam[j] * z[j];
                 }
-                x[i] += acc;
+                x[i] = mode[i] + acc;
             }
             if !in_box(&x, lower, upper) {
                 return 0.0;
@@ -1390,53 +1432,8 @@ where
             let z2: f64 = z.iter().map(|v| v * v).sum();
             (lv - l_map + 0.5 * z2).exp()
         };
-        let f0 = ((d + 2) as f64).sqrt();
-        let w_ax = 1.0 / (2.0 * f0 * f0);
-        let w_0_ax = 1.0 - (d as f64) / (f0 * f0);
-        let mut c_axial = w_0_ax;
-        let mut z = vec![0.0; d];
-        for j in 0..d {
-            z[j] = f0;
-            c_axial += w_ax * eval_z(&z);
-            z[j] = -f0;
-            c_axial += w_ax * eval_z(&z);
-            z[j] = 0.0;
-        }
-        let log_c_axial = c_axial.max(TINY).ln();
-
-        if opts.include_ccd_corners && d <= INLA_CCD_MAX_CORNER_DIM {
-            let n_corners = 1usize << d;
-            let w_ax_ccd = 0.5 / (2.0 * f0 * f0);
-            let corner_r = f0 / (d as f64).sqrt();
-            let w_cor = 0.5 * (d as f64) / (f0 * f0 * n_corners as f64);
-            let w_0_ccd = 1.0 - (d as f64) / (f0 * f0);
-            let mut c_ccd = w_0_ccd;
-            for j in 0..d {
-                z[j] = f0;
-                c_ccd += w_ax_ccd * eval_z(&z);
-                z[j] = -f0;
-                c_ccd += w_ax_ccd * eval_z(&z);
-                z[j] = 0.0;
-            }
-            for mask in 0..n_corners {
-                for j in 0..d {
-                    z[j] = if (mask >> j) & 1 == 1 {
-                        corner_r
-                    } else {
-                        -corner_r
-                    };
-                }
-                c_ccd += w_cor * eval_z(&z);
-            }
-            let log_c_ccd = c_ccd.max(TINY).ln();
-            (
-                DynamicTier::InlaCcd,
-                log_c_ccd,
-                (log_c_ccd - log_c_axial).abs(),
-            )
-        } else {
-            (DynamicTier::InlaCcd, log_c_axial, f64::INFINITY)
-        }
+        let (log_c, gap) = inla_corrections(d, opts.include_ccd_corners, eval_z);
+        (DynamicTier::InlaCcd, log_c, gap)
     };
 
     // Tier 2: d-dimensional Student-t PSIS-Laplace
@@ -1668,6 +1665,41 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn axial_and_corner_rules_share_each_axis_probe() {
+        let mut points = Vec::new();
+        let (full, gap) = inla_corrections(2, true, |z| {
+            points.push([z[0], z[1]]);
+            if z.contains(&0.0) { 2.0 } else { 4.0 }
+        });
+        let r = 2.0 / 2.0_f64.sqrt();
+        assert_eq!(
+            points,
+            [
+                [2.0, 0.0],
+                [-2.0, 0.0],
+                [0.0, 2.0],
+                [0.0, -2.0],
+                [-r, -r],
+                [r, -r],
+                [-r, r],
+                [r, r],
+            ]
+        );
+        assert_eq!(full.to_bits(), 2.0_f64.ln().to_bits());
+        assert_eq!(gap.to_bits(), (2.0_f64.ln() - 1.5_f64.ln()).to_bits());
+        for (dim, include) in [(2, false), (6, true)] {
+            let mut calls = 0;
+            let (_, gap) = inla_corrections(dim, include, |z| {
+                calls += 1;
+                assert_eq!(z.iter().filter(|&&v| v != 0.0).count(), 1);
+                1.0
+            });
+            assert_eq!(calls, 2 * dim);
+            assert_eq!(gap, f64::INFINITY);
+        }
+    }
 
     #[test]
     fn a_small_negative_pivot_takes_the_first_positive_shift() {
