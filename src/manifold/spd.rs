@@ -65,7 +65,7 @@ fn symm(n: usize, a: &[f64]) -> Vec<f64> {
 /// Factor of a row-major matrix. A pivot is accepted when it is finite and
 /// positive, including when the entries themselves are small.
 fn factor_matrix(n: usize, a: &[f64]) -> Option<SpdFactor> {
-    SpdFactor::factor(a.to_vec(), n, StorageOrder::RowMajor).ok()
+    SpdFactor::factor(a, n, StorageOrder::RowMajor).ok()
 }
 
 /// Shifts for a retraction factor: `0`, then `1e-14`, then that value times

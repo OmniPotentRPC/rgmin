@@ -12,15 +12,15 @@ prefix_dir="$work/prefix"
 
 cd "$root"
 
-# Meson runs `cargo` from PATH. A rustup proxy whose default is older than
-# 1.89 cannot read this crate, so prefer the 1.89 toolchain bin when rustup
-# has it. The bin is cargo itself, not the proxy, and it rejects `+1.89.0`.
-if command -v rustup >/dev/null 2>&1 && cargo +1.89.0 --version >/dev/null 2>&1; then
-  toolchain_cargo="$(rustup which --toolchain 1.89.0 cargo)"
+# Meson invokes Cargo through PATH. Test with the minimum version that
+# Cargo.toml declares, including when PATH points to a toolchain directly.
+msrv="$(sed -n 's/^rust-version = "\([0-9.]*\)"$/\1/p' Cargo.toml)"
+test -n "$msrv"
+if command -v rustup >/dev/null 2>&1 && toolchain_cargo="$(rustup which --toolchain "$msrv" cargo 2>/dev/null)"; then
   export PATH="$(dirname "$toolchain_cargo"):$PATH"
 fi
-if ! cargo --version | grep -q 'cargo 1\.89\.'; then
-  echo "rgmin needs Rust 1.89; $(cargo --version) is first on PATH" >&2
+if [[ "$(cargo --version)" != "cargo $msrv "* ]]; then
+  echo "This check requires Rust $msrv. Found $(cargo --version) on PATH." >&2
   exit 1
 fi
 

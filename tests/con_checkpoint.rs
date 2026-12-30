@@ -258,24 +258,64 @@ fn length_mismatches_write_nothing() {
 }
 
 #[test]
-fn two_masses_for_one_symbol_are_refused() {
-    let path = scratch("mass");
-    let _ = std::fs::remove_file(&path);
+fn copper_isotopes_keep_their_masses_ids_coordinates_and_masks() {
+    let path = scratch("isotopes");
+    let symbols = symbols();
     let mut masses = masses();
     masses[2] = 62.0;
-    let err = write_checkpoint(
-        &path,
-        &host_report(),
-        &symbols(),
-        &masses,
-        cell(),
-        &fixed(),
-        HEADER,
-    )
-    .unwrap_err();
-    assert!(err.to_string().contains("Cu"), "{err}");
-    assert!(err.to_string().contains("62"), "{err}");
-    assert!(!path.exists());
+    let mut fixed = fixed();
+    fixed[2] = [false, true, true];
+    fixed[3] = [true; 3];
+    let report = host_report();
+    write_checkpoint(&path, &report, &symbols, &masses, cell(), &fixed, HEADER).unwrap();
+
+    let frame = readcon_core::iterators::read_first_frame(&path).unwrap();
+    assert_eq!(frame.header.natm_types, 3);
+    assert_eq!(frame.header.natms_per_type, [1, 2, 1]);
+    assert_bits(
+        &frame.header.masses_per_type,
+        &[masses[0], masses[1], masses[2]],
+    );
+    let xyz = frame.positions.f64_slice().unwrap();
+    let original = report.coords.as_slice().unwrap();
+    assert_eq!(frame.atom_data.len(), symbols.len());
+    for (row, id) in [0, 1, 3, 2].into_iter().enumerate() {
+        let atom = &frame.atom_data[row];
+        assert_eq!(atom.atom_id, id as u64);
+        assert_eq!(atom.symbol.as_ref(), symbols[id]);
+        assert_eq!(frame.masses.get_f64(row).to_bits(), masses[id].to_bits());
+        assert_eq!(atom.fixed(), fixed[id]);
+        assert_bits(&xyz[3 * row..][..3], &original[3 * id..][..3]);
+    }
+    let (restored, energy) = read_checkpoint(&path).unwrap();
+    assert_bits(restored.as_slice().unwrap(), original);
+    assert_eq!(energy, Some(ENERGY));
+}
+
+#[test]
+fn missing_and_known_masses_for_one_symbol_are_refused() {
+    let path = scratch("mass");
+    let _ = std::fs::remove_file(&path);
+    for missing in [0, 2] {
+        let mut masses = masses();
+        masses[missing] = 0.0;
+        let err = write_checkpoint(
+            &path,
+            &host_report(),
+            &symbols(),
+            &masses,
+            cell(),
+            &fixed(),
+            HEADER,
+        )
+        .unwrap_err();
+        let message = err.to_string();
+        assert!(message.contains("Cu"), "{err}");
+        assert!(message.contains("63.546"), "{err}");
+        let absent = if missing == 0 { "first 0," } else { "has 0 " };
+        assert!(message.contains(absent), "{err}");
+        assert!(!path.exists());
+    }
 }
 
 /// A slab, a wire and a molecule: a zero row has no length, the angles at

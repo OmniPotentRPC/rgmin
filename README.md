@@ -16,12 +16,12 @@ For saddles, bands and intrinsic reaction coordinates, see [rgsaddle](https://gi
 
 ## Minimize the Rosenbrock function in Rust
 
-Use Rust 1.89 or newer to create a project and install the release from crates.io.
+Use Rust 1.91.1 or newer to create a project and install the release from crates.io.
 
 ``` bash
 cargo new rosenbrock
 cd rosenbrock
-cargo add rgmin@=2.3.3 ndarray@0.17 eindir-core@0.6.0
+cargo add rgmin@=2.3.4 ndarray@0.17 eindir-core@0.6.0
 ```
 
 Save this program as `src/main.rs` and run `cargo run`.
