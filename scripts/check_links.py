@@ -161,11 +161,57 @@ def check_url(url: str) -> tuple[str, str]:
     return "warn", f"HTTP {status}"
 
 
+def release_url() -> str:
+    """Check the deposit against the package version and the source template."""
+    manifest = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]
+    version = manifest["version"]
+    expected = f"{manifest['repository']}/tree/v{version}"
+    deposit = json.loads((ROOT / ".zenodo.json").read_text())
+    if deposit["version"] != version or not any(
+        item.get("relation") == "isSupplementTo" and item.get("identifier") == expected
+        for item in deposit["related_identifiers"]
+    ):
+        raise ValueError(f"expected the {version} deposit to cite {expected}")
+    return expected
+
+
+def check_source(url: str, where: set[str], candidate: str | None) -> tuple[str, str]:
+    """Resolve only the pending deposit template against the proposed source."""
+    result = check_url(url)
+    if (result != ("fail", "HTTP 404") or url != candidate or where != {"meerkat.toml"}):
+        return result
+    repo, tag = url.rsplit("/tree/", 1)
+    # Exit code 2 means the remote answered and this exact ref is absent.
+    # A failed lookup or a broken published URL remains a failure.
+    lookup = subprocess.run(
+        ["git", "ls-remote", "--exit-code", "--refs", repo, f"refs/tags/{tag}"],
+        cwd=ROOT, capture_output=True, timeout=30,
+    )
+    if lookup.returncode != 2:
+        return result
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    target = f"{repo}/tree/{commit}"
+    print(f"{tag} has no tag yet. Checking the candidate source at {target}")
+    return check_url(target)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--offline", action="store_true", help="list, do not fetch")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--candidate", action="store_true", help="check the untagged deposit against this commit")
+    mode.add_argument("--release", action="store_true", help="verify the tagged source in the deposit")
     args = parser.parse_args()
     urls, dois = collect(tracked_files())
+    candidate = None
+    if args.candidate or args.release:
+        target = release_url()
+        if "meerkat.toml" not in urls.get(target, set()):
+            parser.error(f"missing version template for {target}")
+        if args.release:
+            urls, dois = {target: urls[target]}, {}
+        else:
+            candidate = target
     print(f"{len(dois)} DOIs and {len(urls)} other URLs")
     if args.offline:
         return 0
@@ -176,7 +222,7 @@ def main() -> int:
 
     def run(job: tuple[str, str, set[str]]) -> tuple[str, str, str, str, set[str]]:
         kind, target, where = job
-        verdict, note = check_doi(target) if kind == "doi" else check_url(target)
+        verdict, note = check_doi(target) if kind == "doi" else check_source(target, where, candidate)
         return verdict, note, kind, target, where
 
     with futures.ThreadPoolExecutor(max_workers=8) as pool:
