@@ -64,6 +64,41 @@ class ReleaseLinks(unittest.TestCase):
                 },
             )
 
+    def test_only_the_unpublished_deposit_uses_the_candidate_source(self):
+        repo = "https://github.com/OmniPotentRPC/rgmin"
+        target = repo + "/tree/v1.2.3"
+        candidate = repo + "/tree/" + "b" * 40
+        missing = ("fail", "HTTP 404")
+        with (
+            patch.object(check_links, "check_url", side_effect=lambda u: ("ok", "") if u == candidate else missing),
+            patch.object(check_links.subprocess, "run") as lookup,
+            patch.object(check_links.subprocess, "check_output", return_value="b" * 40),
+        ):
+            only = {"meerkat.toml"}
+            lookup.return_value.returncode = 2
+            self.assertEqual(check_links.check_source(target, only, target), ("ok", ""))
+            self.assertEqual(lookup.call_args.args[0][-1], "refs/tags/v1.2.3")
+            for paths, pending in [(only, None), (only, target + "0"), (only | {"guide.org"}, target)]:
+                self.assertEqual(check_links.check_source(target, paths, pending), missing)
+            self.assertEqual(lookup.call_count, 1)
+            for code in (0, 128):
+                lookup.return_value.returncode = code
+                self.assertEqual(check_links.check_source(target, only, target), missing)
+
+    def test_deposit_must_refer_to_the_manifest_version(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(check_links, "ROOT", Path(tmp)):
+            root = Path(tmp)
+            (root / "Cargo.toml").write_text('[package]\nrepository="https://example.com/code"\nversion="1.2.3"')
+            dest = root / ".zenodo.json"
+            template = ('{"version":"1.2.3","related_identifiers":[{"relation":"isSupplementTo",'
+                        '"identifier":"https://example.com/code/tree/v1.2.3"}]}')
+            dest.write_text(template)
+            self.assertEqual(check_links.release_url(), "https://example.com/code/tree/v1.2.3")
+            for bad in (template.replace("v1.", "v2."), template.replace('"1.2.3"', '"1.2.4"')):
+                dest.write_text(bad)
+                with self.assertRaises(ValueError):
+                    check_links.release_url()
+
     def test_missing_release_is_an_error(self):
         repo = "https://github.com/OmniPotentRPC/rgmin"
         with patch.object(check_links, "fetch", return_value=(404, "")) as fetch:
