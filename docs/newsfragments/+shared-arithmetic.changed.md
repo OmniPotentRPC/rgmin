@@ -1,1 +1,0 @@
-The minimizers, Gauss-Jacobi quadrature and optional rgdesc charts use the same rgsafemath release. The configuration reader uses rgconf 0.10, and the checkpoint reader uses readcon-core 0.27.4. Rust 1.91.1 builds the full set of features.

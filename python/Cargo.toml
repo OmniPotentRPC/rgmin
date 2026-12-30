@@ -1,6 +1,6 @@
 [package]
 name = "rgmin-py"
-version = "2.3.3"
+version = "2.3.4"
 edition = "2024"
 rust-version = "1.91.1"
 license = "MIT"
