@@ -81,7 +81,7 @@ fn rotate(a: &mut [f64], n: usize, p: usize, q: usize) {
 /// Factor of the symmetric positive definite row-major `a`, or `None`
 /// when a pivot is not finite and positive.
 pub(super) fn factor_coupling(a: &[f64], n: usize) -> Option<SpdFactor> {
-    SpdFactor::factor(a.to_vec(), n, StorageOrder::RowMajor).ok()
+    SpdFactor::factor(a, n, StorageOrder::RowMajor).ok()
 }
 
 /// Gaussian elimination with partial pivoting on the row-major `a`.

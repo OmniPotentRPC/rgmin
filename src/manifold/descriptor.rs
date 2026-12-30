@@ -233,7 +233,7 @@ pub(crate) fn factor_metric(entries: &[f64], k: usize) -> Option<SpdFactor> {
     if k.checked_mul(k) != Some(entries.len()) {
         return None;
     }
-    SpdFactor::factor(entries.to_vec(), k, StorageOrder::RowMajor).ok()
+    SpdFactor::factor(entries, k, StorageOrder::RowMajor).ok()
 }
 
 /// Assembled horizontal unit-trace pullback metric \(\widehat{G}(x)\) used by
