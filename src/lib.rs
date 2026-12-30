@@ -163,7 +163,7 @@ mod qn;
 /// Sella QuasiNewton / QuasiNewtonIRC restricted step.
 pub mod qn_irc;
 mod qn_step;
-/// Gauss–Legendre rules and Lobatto shape functions on `[-1, 1]`.
+/// Standard coordinates for central composite designs and one-dimensional rules.
 pub mod quadrature;
 /// Quick-min projection and Euler step.
 pub mod quickmin;

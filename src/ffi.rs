@@ -119,7 +119,7 @@ pub struct rgmin_abi_stamp_t {
 }
 
 pub const RGMIN_ABI_VERSION_MAJOR: u16 = 1;
-pub const RGMIN_ABI_VERSION_MINOR: u16 = 83;
+pub const RGMIN_ABI_VERSION_MINOR: u16 = 84;
 pub const RGMIN_ABI_LAYOUT_REVISION: u16 = 8;
 
 /// Method tag. Keep this a closed C enum; Rust [`Method`] is the source.
@@ -705,6 +705,90 @@ pub unsafe extern "C" fn rgmin_abi_compatible(stamp: *const rgmin_abi_stamp_t) -
         stamp.abi_major == RGMIN_ABI_VERSION_MAJOR
             && stamp.layout_revision == RGMIN_ABI_LAYOUT_REVISION,
     )
+}
+
+fn ccd_from_c(
+    dimension: usize,
+    radius: f64,
+    include_corners: i32,
+) -> Option<crate::quadrature::CentralComposite> {
+    if !matches!(include_corners, 0 | 1) {
+        set_last_error("include_corners must be 0 or 1");
+        return None;
+    }
+    match crate::quadrature::CentralComposite::new(dimension, radius, include_corners == 1) {
+        Ok(design) => Some(design),
+        Err(error) => {
+            set_last_error(&error.to_string());
+            None
+        }
+    }
+}
+
+/// Report the point count, corner count and effective radius without allocating.
+///
+/// # Safety
+/// Each output is null or points to a distinct writable object of the declared type.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rgmin_ccd_layout(
+    dimension: usize,
+    radius: f64,
+    include_corners: i32,
+    points: *mut usize,
+    corners: *mut usize,
+    effective_radius: *mut f64,
+) -> rgmin_status_t {
+    guarded("rgmin_ccd_layout", || {
+        if points.is_null() || corners.is_null() || effective_radius.is_null() {
+            set_last_error("rgmin_ccd_layout: null output");
+            return rgmin_status_t::RGMIN_INVALID_PARAMETER;
+        }
+        let Some(design) = ccd_from_c(dimension, radius, include_corners) else {
+            return rgmin_status_t::RGMIN_INVALID_PARAMETER;
+        };
+        // All three addresses are writable by contract. Report only a complete design.
+        unsafe {
+            points.write(design.point_count());
+            corners.write(design.corner_count());
+            effective_radius.write(design.radius());
+        }
+        rgmin_status_t::RGMIN_SUCCESS
+    })
+}
+
+/// Write a single point of a central composite design in standard coordinates.
+///
+/// # Safety
+/// For valid dimensions, index and capacity, `out` is null or points to at
+/// least `dimension` writable doubles. The buffer may be uninitialised.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rgmin_ccd_point(
+    dimension: usize,
+    radius: f64,
+    include_corners: i32,
+    index: usize,
+    out: *mut f64,
+    capacity: usize,
+) -> rgmin_status_t {
+    guarded("rgmin_ccd_point", || {
+        if out.is_null() || capacity < dimension {
+            set_last_error("rgmin_ccd_point: null or short output");
+            return rgmin_status_t::RGMIN_INVALID_PARAMETER;
+        }
+        let Some(design) = ccd_from_c(dimension, radius, include_corners) else {
+            return rgmin_status_t::RGMIN_INVALID_PARAMETER;
+        };
+        let Ok(point) = design.point(index) else {
+            set_last_error("rgmin_ccd_point: point index is out of range");
+            return rgmin_status_t::RGMIN_INVALID_PARAMETER;
+        };
+        for (axis, value) in point.enumerate() {
+            // The iterator produces exactly dimension coordinates. Its byte
+            // extent fits isize and the caller supplies the checked capacity.
+            unsafe { out.add(axis).write(value) };
+        }
+        rgmin_status_t::RGMIN_SUCCESS
+    })
 }
 
 fn conjugacy_from_c(raw: i32) -> Result<Conjugacy, rgmin_status_t> {

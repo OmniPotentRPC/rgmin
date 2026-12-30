@@ -3,7 +3,7 @@
 
 /* Crate version. cargo cinstall ships this header. */
 #define RGMIN_H_MAJOR 2
-#define RGMIN_H_MINOR 4
+#define RGMIN_H_MINOR 5
 #define RGMIN_H_PATCH 0
 
 #ifdef __cplusplus
@@ -94,7 +94,7 @@ typedef struct rgmin_abi_stamp_t {
 } rgmin_abi_stamp_t;
 
 #define RGMIN_ABI_VERSION_MAJOR 1
-#define RGMIN_ABI_VERSION_MINOR 83
+#define RGMIN_ABI_VERSION_MINOR 84
 /* 37 linesearch, 38 lbfgs_direction, 39 rgmin_lowest_eigenpairs.
  * 40 is the 0.6.0 union with the 0.5.2 C surface.
  * 41 rgmin_manifold_handle_t, 42 rgmin_lowest_eigenpairs_ex,
@@ -179,7 +179,8 @@ typedef struct rgmin_abi_stamp_t {
  *    No struct changes, so the layout revision stays 8.
  * 83 RGMIN_MDMIN. The time step is istep, the per-atom cap is the
  *    session atom cap, and a positive maxmove also caps the Euclidean
- *    step. No struct changes, so the layout revision stays 8. */
+ *    step. No struct changes, so the layout revision stays 8.
+ * 84 rgmin_ccd_layout and rgmin_ccd_point. Layout revision 8. */
 #define RGMIN_ABI_LAYOUT_REVISION 8
 /* Layout revision 8. rgmin_control_t is maxiter, gtol, istep, memory,
  * maxmove, noise_eps, noise_c, require_convergence, noise_eps_f,
@@ -447,6 +448,24 @@ const char *rgmin_version(void);
 rgmin_abi_stamp_t rgmin_abi_stamp(void);
 /** Return nonzero when a stamp is compatible with this build. */
 int32_t rgmin_abi_compatible(const rgmin_abi_stamp_t *stamp);
+/** Return the number of points, number of corners and effective radius.
+ *  Use the number of independent coordinates for dimension. A finite
+ *  nonpositive radius selects sqrt(dimension + 2). Set include_corners to
+ *  0 or 1. In one dimension the two axial probes cover both corners.
+ *  All outputs must be distinct and writable. A null output, zero dimension,
+ *  unrepresentable size, invalid flag or nonfinite radius returns
+ *  RGMIN_INVALID_PARAMETER without writing any output. ABI minor 84. */
+rgmin_status_t rgmin_ccd_layout(size_t dimension, double radius, int32_t include_corners,
+                                size_t *points, size_t *corners, double *effective_radius);
+/** Write one zero-based point with the same inputs as rgmin_ccd_layout.
+ *  The centre comes first, then the positive and negative probe for each
+ *  axis, then the corners in increasing mask order. Bit zero sets the sign
+ *  of the first coordinate. A set bit means positive. The caller supplies
+ *  at least dimension writable doubles. An invalid design or index, null
+ *  buffer or short capacity returns RGMIN_INVALID_PARAMETER without writes.
+ *  The caller supplies weights separately. ABI minor 84. */
+rgmin_status_t rgmin_ccd_point(size_t dimension, double radius, int32_t include_corners,
+                               size_t index, double *out, size_t capacity);
 /** Thread-local detail of the last failing call on this thread.
  *  The pointer is borrowed. It stays valid until the next rgmin call
  *  on this thread, and the caller does not free it. Null when this
