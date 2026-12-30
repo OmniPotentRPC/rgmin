@@ -535,9 +535,9 @@ dependencies = [
 
 [[package]]
 name = "gauss-jacobi-quad"
-version = "0.6.4"
+version = "0.6.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ba9a39640a3c1c4639c1c409fbf19deffb170b50b3ae732e05cd058c91649af"
+checksum = "c80d725b7ccf89418f5b7f3dca2463a2de4c198d2d0cf3645e89e3bd27f19350"
 dependencies = [
  "rgsafemath-core",
  "rustfft",
@@ -1408,9 +1408,9 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-core"
-version = "0.5.0"
+version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "906a1a964af5e6794786476eae475c03c8e1f23907e558cd0d8110d7768bd28a"
+checksum = "47e036c4436f201db30c4becf1b6a72861d46973ce8240487b26087f78d7cae0"
 dependencies = [
  "faer",
  "libm",
@@ -1454,9 +1454,9 @@ dependencies = [
 
 [[package]]
 name = "rgsafemath-core"
-version = "0.20.3"
+version = "0.20.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cbc52c3ebf3e609ac2d39bc1fbeba5b056535dfbdd118d90f778d6e136bd6d15"
+checksum = "d04a0c624418eda6db4bb3417b40ae2e6dbde8c9a5360f3e87a9565111bd0169"
 
 [[package]]
 name = "rug"
