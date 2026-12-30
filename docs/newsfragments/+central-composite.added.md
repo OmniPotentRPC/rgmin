@@ -1,0 +1,1 @@
+The Rust, C and Fortran interfaces return the centre, axial probes and optional corners of a central composite design one point at a time. The Laplace integral uses the same coordinates. ABI minor 84 keeps layout revision 8.

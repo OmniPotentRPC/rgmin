@@ -247,7 +247,7 @@ module rgmin_ffi
   integer(c_int32_t), parameter, public :: RGMIN_H_MINOR = 4_c_int32_t
   integer(c_int32_t), parameter, public :: RGMIN_H_PATCH = 0_c_int32_t
   integer(c_int32_t), parameter, public :: RGMIN_ABI_VERSION_MAJOR = 1_c_int32_t
-  integer(c_int32_t), parameter, public :: RGMIN_ABI_VERSION_MINOR = 83_c_int32_t
+  integer(c_int32_t), parameter, public :: RGMIN_ABI_VERSION_MINOR = 84_c_int32_t
   integer(c_int32_t), parameter, public :: RGMIN_ABI_LAYOUT_REVISION = 8_c_int32_t
   integer(c_size_t), parameter, public :: RGMIN_CONTROL_REVISION5_SIZE = 56_c_size_t
   integer(c_size_t), parameter, public :: RGMIN_CONTROL_REVISION6_SIZE = 64_c_size_t
@@ -459,6 +459,7 @@ module rgmin_ffi
   public :: rgmin_version
   public :: rgmin_abi_stamp
   public :: rgmin_abi_compatible
+  public :: rgmin_ccd_layout, rgmin_ccd_point
   public :: rgmin_last_error
   public :: rgmin_last_error_message
   public :: rgmin_tensor_borrow_cpu_f64
@@ -704,6 +705,26 @@ module rgmin_ffi
       type(c_ptr), value :: stamp
       integer(c_int32_t) :: fn_result
     end function rgmin_abi_compatible
+
+    function rgmin_ccd_layout(dimension, radius, include_corners, points, corners, effective_radius) &
+      bind(C, name="rgmin_ccd_layout") result(fn_result)
+      import :: c_ptr, c_int, c_size_t, c_double, c_int32_t
+      integer(c_size_t), value :: dimension
+      real(c_double), value :: radius
+      integer(c_int32_t), value :: include_corners
+      type(c_ptr), value :: points, corners, effective_radius
+      integer(c_int) :: fn_result
+    end function rgmin_ccd_layout
+
+    function rgmin_ccd_point(dimension, radius, include_corners, index, out, capacity) &
+      bind(C, name="rgmin_ccd_point") result(fn_result)
+      import :: c_ptr, c_int, c_size_t, c_double, c_int32_t
+      integer(c_size_t), value :: dimension, index, capacity
+      real(c_double), value :: radius
+      integer(c_int32_t), value :: include_corners
+      type(c_ptr), value :: out
+      integer(c_int) :: fn_result
+    end function rgmin_ccd_point
 
     function rgmin_last_error() bind(C, name="rgmin_last_error") result(fn_result)
       import :: c_ptr
