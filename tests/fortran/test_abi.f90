@@ -19,7 +19,9 @@ program test_abi
   compatible = rgmin_ccd_layout(2_c_size_t, 0.0_c_double, 1_c_int32_t, c_loc(points), c_loc(corners), c_loc(radius))
   if (compatible /= RGMIN_SUCCESS .or. points /= 9 .or. corners /= 4) stop 51
   compatible = rgmin_ccd_point(2_c_size_t, radius, 1_c_int32_t, 3_c_size_t, c_loc(z), size(z, kind=c_size_t))
-  if (compatible /= RGMIN_SUCCESS .or. any(z /= [0.0_c_double, 2.0_c_double])) stop 52
+  if (compatible /= RGMIN_SUCCESS) stop 52
+  if (transfer(z(1), 0_c_int64_t) /= 0_c_int64_t .or. &
+      transfer(z(2), 0_c_int64_t) /= transfer(2.0_c_double, 0_c_int64_t)) stop 53
 
   stamp = rgmin_abi_stamp()
   if (int(stamp%abi_major, c_int32_t) /= RGMIN_ABI_VERSION_MAJOR) stop 7
