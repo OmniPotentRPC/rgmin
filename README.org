@@ -21,7 +21,7 @@ For saddles, bands and intrinsic reaction coordinates, see [[https://github.com/
 
 ** Minimize the Rosenbrock function in Rust
 
-Use Rust 1.89 or newer to create a project and install the release from crates.io.
+Use Rust 1.91.1 or newer to create a project and install the release from crates.io.
 
 #+begin_src bash
 cargo new rosenbrock

@@ -10,7 +10,7 @@ The default L-BFGS step caps the displacement at 0.2 and takes no line search.
 
 ** What you will need
 
-Use Rust 1.89 or newer to create a project and install the release from crates.io.
+Use Rust 1.91.1 or newer to create a project and install the release from crates.io.
 
 #+begin_src bash
 cargo new rosenbrock
