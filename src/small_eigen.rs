@@ -575,7 +575,15 @@ fn set_identity(vectors: &mut [f64], n: usize) {
 /// Sweeps of [`jacobi_symmetric`]. Cyclic Jacobi converges quadratically once
 /// the couplings are small, so the number of sweeps grows only slowly with the
 /// order.
-const SWEEP_BUDGET: usize = 64;
+const SWEEP_BUDGET: usize = 2 * UNORDERED_SWEEPS;
+
+/// Sweeps before the diagonal is put in order.
+///
+/// Quadratic convergence needs the diagonal entries that approach one repeated
+/// eigenvalue in successive rows (van Kempen, Numer. Math. 9, 19, 1966).
+/// Otherwise a sweep gains only a constant factor. The order changes the
+/// rounding, so a matrix that converges without it never gets there.
+const UNORDERED_SWEEPS: usize = 64;
 
 fn relative_tolerance(n: usize) -> f64 {
     let factor = gamma(n.saturating_mul(n).max(1));
@@ -610,7 +618,10 @@ fn run_jacobi_sweeps<M: Entries>(
     max_sweeps: usize,
     tolerance: f64,
 ) -> Result<(), SmallEigenError> {
-    for _ in 0..max_sweeps {
+    for sweep in 0..max_sweeps {
+        if sweep >= UNORDERED_SWEEPS {
+            order_diagonal(work, vectors, n);
+        }
         for p in 0..n {
             for q in (p + 1)..n {
                 rotate_pair(work, vectors, n, p, q);
@@ -621,6 +632,36 @@ fn run_jacobi_sweeps<M: Entries>(
         }
     }
     Err(SmallEigenError::SweepLimit { sweeps: max_sweeps })
+}
+
+/// Permutes `a` and the columns of `vectors` until the diagonal ascends.
+fn order_diagonal<M: Entries>(a: &mut M, vectors: &mut M, n: usize) {
+    for target in 0..n {
+        let mut least = target;
+        for candidate in (target + 1)..n {
+            if a.entry(candidate, candidate) < a.entry(least, least) {
+                least = candidate;
+            }
+        }
+        if least == target {
+            continue;
+        }
+        for i in 0..n {
+            let (left, right) = (a.entry(i, target), a.entry(i, least));
+            a.put(i, target, right);
+            a.put(i, least, left);
+        }
+        for i in 0..n {
+            let (upper, lower) = (a.entry(target, i), a.entry(least, i));
+            a.put(target, i, lower);
+            a.put(least, i, upper);
+        }
+        for row in 0..n {
+            let (left, right) = (vectors.entry(row, target), vectors.entry(row, least));
+            vectors.put(row, target, right);
+            vectors.put(row, least, left);
+        }
+    }
 }
 
 fn rotate_pair<M: Entries>(a: &mut M, vectors: &mut M, n: usize, p: usize, q: usize) {
