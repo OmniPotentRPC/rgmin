@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use eindir_core::{Bounds, DifferentiableObjective, Objective};
 use ndarray::{Array1, Array2, ArrayView1, Axis};
 
+use super::saddle::{KICKS_SPENT, NOT_FINITE, WRONG_SHAPE, unverified};
 use super::{Inner, Overlay, RADIUS_GROWTH, RADIUS_START, SADDLE_KICKS, Solver};
 use crate::accept::{Accept, ENERGY_RISE, FALLBACK_STEP, HALVINGS, push_energy};
 use crate::adam::adam_direction;
@@ -1712,59 +1713,76 @@ impl Solver {
         O: HessianObjective + ?Sized,
     {
         let mut space = Space::at(set, x.view(), self.project_rigid)?;
-        let (mut grad, _, mut lambda) = space.gradient(&raw)?;
-        if self.saddle_escape_enabled() {
-            while self.stationarity_norm(x, &grad) <= self.control.gtol
-                && self.saddle_kicks < SADDLE_KICKS
-            {
-                let mut hess = obj.hessian(x.view());
-                if let Some(mask) = self.frozen_mask(hess.nrows()) {
-                    mask.hold_hessian(&mut hess);
-                }
-                let (_, gq, _) = space.gradient(&raw)?;
-                let Model { k, basis, .. } = space.reduced(set, &hess, &lambda, &gq)?;
-                let Some(mode) = self.unstable_mode(&k, basis.ncols())? else {
-                    break;
-                };
-                let cap = self
-                    .atom_maxmove
-                    .unwrap_or_else(|| self.control.istep.max(RADIUS_START));
-                let mut step =
-                    scale_displacement_to_atom_cap(&space.by_root_w(&basis.dot2(&mode)), cap);
-                if let Some(mask) = self.frozen_mask(step.len()) {
-                    mask.clear(&mut step);
-                    if step.iter().all(|component| *component == 0.0) {
-                        break;
-                    }
-                }
-                let no_caps = Caps {
-                    atom: None,
-                    euclid: None,
-                };
-                let Ok(trial) = space.place(obj.bounds(), &step, no_caps) else {
-                    return Err(Error::MinimumUnverified {
-                        what: "the constraints refuse the step along the unstable direction",
-                    });
-                };
-                let (v, g) = obj.value_and_gradient(trial.view());
-                if !finite(v, g.view()) {
-                    return Err(Error::MinimumUnverified {
-                        what: "the objective is not finite along the unstable direction",
-                    });
-                }
-                *x = trial;
-                value = v;
-                raw = g;
-                space = Space::at(set, x.view(), self.project_rigid)?;
-                (grad, _, lambda) = space.gradient(&raw)?;
-                self.saddle_kicks = self.saddle_kicks.saturating_add(1);
-                if let Inner::Dogleg { radius } = &mut self.inner {
-                    *radius = self.control.istep.max(RADIUS_START);
-                }
-                self.remember(x, value, &raw);
+        let (mut grad, _, _) = space.gradient(&raw)?;
+        while self.checks_for_saddles() && self.stationarity_norm(x, &grad) <= self.control.gtol {
+            let Some(mode) = self.unstable_on_set(set, obj, x, &raw)? else {
+                break;
+            };
+            if self.saddle_kicks >= SADDLE_KICKS {
+                return Err(unverified(KICKS_SPENT));
             }
+            let cap = self
+                .atom_maxmove
+                .unwrap_or_else(|| self.control.istep.max(RADIUS_START));
+            let step = scale_displacement_to_atom_cap(&mode, cap);
+            let no_caps = Caps {
+                atom: None,
+                euclid: None,
+            };
+            let Ok(trial) = space.place(obj.bounds(), &step, no_caps) else {
+                return Err(unverified(
+                    "the constraints refuse the step along the unstable direction",
+                ));
+            };
+            let (v, g) = obj.value_and_gradient(trial.view());
+            if !finite(v, g.view()) {
+                return Err(unverified(NOT_FINITE));
+            }
+            *x = trial;
+            value = v;
+            raw = g;
+            space = Space::at(set, x.view(), self.project_rigid)?;
+            (grad, _, _) = space.gradient(&raw)?;
+            self.saddle_kicks += 1;
+            if let Inner::Dogleg { radius } = &mut self.inner {
+                *radius = self.control.istep.max(RADIUS_START);
+            }
+            self.remember(x, value, &raw);
         }
         Ok(self.report(value, x, &grad))
+    }
+
+    /// [`Solver::unstable_direction`] of the reduced Lagrangian Hessian, for
+    /// a point `x` of the set with the ambient gradient `raw`.
+    pub(super) fn unstable_on_set<O>(
+        &self,
+        set: &DistanceConstraints,
+        obj: &O,
+        x: &Array1<f64>,
+        raw: &Array1<f64>,
+    ) -> Result<Option<Array1<f64>>>
+    where
+        O: HessianObjective + ?Sized,
+    {
+        let space = Space::at(set, x.view(), self.project_rigid)?;
+        let (_, gq, lambda) = space.gradient(raw)?;
+        let mut hess = obj.hessian(x.view());
+        if hess.dim() != (x.len(), x.len()) {
+            return Err(unverified(WRONG_SHAPE));
+        }
+        let mask = self.frozen_mask(x.len());
+        if let Some(mask) = &mask {
+            mask.hold_hessian(&mut hess);
+        }
+        let Model { k, basis, .. } = space.reduced(set, &hess, &lambda, &gq)?;
+        let Some(mode) = self.unstable_mode(&k, basis.ncols())? else {
+            return Ok(None);
+        };
+        let mut mode = space.by_root_w(&basis.dot2(&mode));
+        if let Some(mask) = &mask {
+            mask.clear(&mut mode);
+        }
+        Ok(mode.iter().any(|v| *v != 0.0).then_some(mode))
     }
 
     /// One Steihaug-Toint step on the set: CG on the reduced Lagrangian

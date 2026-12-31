@@ -1392,7 +1392,8 @@ rgmin_status_t rgmin_solver_step(rgmin_solver_t *solver, rgmin_eval_fn eval,
 /** One Newton / RFO iteration. \a hess writes a length-\c n*n Hessian.
  *
  *  Newton and dogleg look for an unstable direction before they report
- *  \c RGMIN_STOP_TOLERANCE. When that check fails, the call returns
+ *  \c RGMIN_STOP_TOLERANCE. When that check fails, or the point is a saddle
+ *  and the session has left four already, its limit, the call returns
  *  \c RGMIN_INTERNAL_ERROR, \ref rgmin_last_error says that the point was not
  *  shown to be a minimum, and \a x stays as it was before the step. */
 rgmin_status_t rgmin_solver_step_hess(rgmin_solver_t *solver, rgmin_eval_fn eval,

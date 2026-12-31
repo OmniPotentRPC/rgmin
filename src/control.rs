@@ -172,7 +172,8 @@ pub struct Control {
     /// below 1, where LAMMPS divides by the energy and SciPy by 1. A
     /// gradient stop at the same point is reported instead, and the
     /// evaluation budget [`Self::max_evals`] is read first.
-    /// [`crate::Status::EnergyTolerance`] is this stop.
+    /// [`crate::Status::EnergyTolerance`] is this stop. Dense Newton, RFO and
+    /// dogleg do not take it where the Hessian has an unstable direction.
     ///
     /// Must be finite and at least zero. Zero never stops, as in LAMMPS.
     /// `None`, the default, leaves the test off. A method with no energy

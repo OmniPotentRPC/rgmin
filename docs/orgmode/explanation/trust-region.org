@@ -156,12 +156,32 @@ inertia of the shifted Hessian, from one factorization with a bound on
 its backward error, shows that none exists. A dense eigenvalue solve
 decides when the factorization cannot.
 
-The one-shot ~minimize_newton~ makes the same check before it reports
-convergence. The point that a run reaches after its fourth kick is
-reported without another check.
+The point that a run reaches after its fourth kick gets the same check,
+and no further kick. A minimum is reported as converged. A saddle
+returns ~Error::MinimumUnverified~, which says that the run has left
+four saddles, its limit. A session keeps its count until
+~Solver::forget~. A run with a zero budget takes no step, so there the
+first saddle is that error.
 
-~newton-cg~ and ~newton-pcg~ do not take this path, and neither does a
-HiGHS feasible set.
+Two more stops wait for the check. A backward-error polish
+(~with_backward_polish~) that accepts a saddle leaves it and polishes
+again. ~etol~ does not end a run where the Hessian has an unstable
+direction, because a small energy change there says that the step was
+short, not that the energy has a minimum: the run goes on to its budget.
+
+The curvature counts only along moves that the session can make. It is
+taken in the tangent space of a manifold, with the bend of the manifold
+added, without the rigid motion that the session removes, with
+coordinates held at active bounds, and along the equalities of a HiGHS
+feasible set. A minimum on a bound or on a sphere is therefore no
+saddle, although the Hessian alone has a negative eigenvalue there. On a
+curved manifold the check costs one more gradient.
+
+The one-shot ~minimize_newton~ makes the same checks.
+
+~newton-cg~, ~newton-pcg~ and a direct ~polish_newton~ do not make them.
+Their converged report says that the gradient is small, and a saddle
+passes it.
 
 * Selecting it: ~newton-cg~ and ~newton-pcg~
 

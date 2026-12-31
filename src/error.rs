@@ -401,7 +401,10 @@ pub enum Error {
     ///
     /// A Newton or dogleg session looks for an unstable direction of the
     /// Hessian before it reports convergence, and leaves the point along it.
-    /// That check or that step failed. `x` is the stationary point.
+    /// That check or that step failed, or the point is a saddle and the run
+    /// may not leave it: it has left four already, its limit, or its budget
+    /// holds no step. `x` is the stationary point. A session counts the
+    /// saddles it leaves until [`crate::Solver::forget`].
     #[error("stationary point not shown to be a minimum: {what}")]
     MinimumUnverified {
         /// What failed.
