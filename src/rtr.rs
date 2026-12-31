@@ -47,6 +47,7 @@ use ndarray::{Array1, ArrayView1};
 
 use crate::manifold::Manifold;
 use crate::observer::{IterationObserver, ObserverSignal};
+use crate::trust::sphere_crossing;
 use crate::vecops::dot;
 
 /// Why the truncated CG iteration stopped.
@@ -96,16 +97,7 @@ where
     }
     let ed = inner(eta, delta);
     let ee = inner(eta, eta);
-    let gap = (radius * radius - ee).max(0.0);
-    let disc = ed.mul_add(ed, dd * gap).max(0.0);
-    let sd = disc.sqrt();
-    // Kahan Citardauq positive root: avoids -ed + sqrt(disc) cancellation when ed >= 0
-    if ed >= 0.0 {
-        let denom = ed + sd;
-        if denom > 0.0 { gap / denom } else { 0.0 }
-    } else {
-        (-ed + sd) / dd
-    }
+    sphere_crossing((radius * radius - ee).max(0.0), ed, dd)
 }
 
 fn euclidean(a: &Array1<f64>, b: &Array1<f64>) -> f64 {
