@@ -1235,6 +1235,44 @@ fn lowest_eigenpair_lanczos_recovers_gapped_mode() {
 }
 
 #[test]
+fn lowest_eigenpair_refuses_a_zero_start_vector() {
+    let mut x = [0.0_f64; 6];
+    let mut seed = [0.0_f64; 6];
+    let mut mode = [42.0_f64; 6];
+    let xt = unsafe { rgmin_tensor_borrow_cpu_f64(x.as_mut_ptr(), 6) };
+    let st = unsafe { rgmin_tensor_borrow_cpu_f64(seed.as_mut_ptr(), 6) };
+    let mt = unsafe { rgmin_tensor_borrow_cpu_f64(mode.as_mut_ptr(), 6) };
+    let mut out = rgmin_lowest_mode_t {
+        value: 17.0,
+        actions: 19,
+    };
+    let status = unsafe {
+        rgmin_lowest_eigenpair(
+            Some(gapped_hvp),
+            std::ptr::null_mut(),
+            xt,
+            st,
+            mt,
+            std::ptr::null(),
+            &mut out,
+        )
+    };
+    unsafe {
+        rgmin_tensor_free(xt);
+        rgmin_tensor_free(st);
+        rgmin_tensor_free(mt);
+    }
+    assert_eq!(status, rgmin_status_t::RGMIN_INVALID_PARAMETER);
+    assert!(
+        last_error_text().contains("start vector"),
+        "{}",
+        last_error_text()
+    );
+    assert_eq!(mode, [42.0; 6]);
+    assert_eq!((out.value, out.actions), (17.0, 19));
+}
+
+#[test]
 fn lowest_eigenpair_elpa_is_unavailable() {
     let mut x = [0.0_f64; 4];
     let mut seed = [1.0, 0.0, 0.0, 0.0];

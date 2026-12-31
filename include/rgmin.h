@@ -1798,7 +1798,10 @@ typedef rgmin_status_t (*rgmin_precond_fn)(void *user, const DLManagedTensorVers
 /**
  * Matrix-free lowest Hessian eigenpair. \a params NULL is Lanczos.
  * Unlinked kinds return \c RGMIN_UNAVAILABLE. The vector is written
- * to \a mode_out.
+ * to \a mode_out. A \a seed that is not finite, or is zero for Lanczos,
+ * LOBPCG and the dimer, returns \c RGMIN_INVALID_PARAMETER. A search that
+ * ends at its limit returns its best pair with \c RGMIN_SUCCESS:
+ * \ref rgmin_lowest_eigenpairs_ex tells whether a pair has converged.
  */
 rgmin_status_t rgmin_lowest_eigenpair(rgmin_hvp_fn hvp, void *user,
                                     const DLManagedTensorVersioned *x,
