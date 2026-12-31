@@ -5639,7 +5639,7 @@ impl Solver {
     ///
     /// [`Error::MinimumUnverified`] when the check for an unstable direction
     /// fails, or the objective is not finite at the step along it.
-    fn leave_saddle<O>(
+    pub(crate) fn leave_saddle<O>(
         &mut self,
         obj: &O,
         x: &mut Array1<f64>,

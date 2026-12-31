@@ -156,6 +156,10 @@ inertia of the shifted Hessian, from one factorization with a bound on
 its backward error, shows that none exists. A dense eigenvalue solve
 decides when the factorization cannot.
 
+The one-shot ~minimize_newton~ makes the same check before it reports
+convergence. The point that a run reaches after its fourth kick is
+reported without another check.
+
 ~newton-cg~ and ~newton-pcg~ do not take this path, and neither does a
 HiGHS feasible set.
 

@@ -305,6 +305,19 @@ where
 }
 
 /// Minimize with a Newton or RFO direction on the supplied Hessian.
+///
+/// A small gradient is also a saddle point, so before it reports
+/// convergence the run looks for an unstable direction of the Hessian. It
+/// leaves the point along that direction and goes on. This takes one more
+/// Hessian and is the check of a [`crate::Solver`] session with
+/// [`crate::Method::Newton`]. A run leaves at most four saddles: the point
+/// that it reaches after the fourth is reported without the check.
+/// [`polish_newton`] and [`crate::minimize_newton_cg`] do not check.
+///
+/// # Errors
+///
+/// [`Error::MinimumUnverified`] when that check fails, and the errors of
+/// the objective and of `control`.
 pub fn minimize_newton<O>(
     obj: &O,
     init: impl Into<Array1<f64>>,
@@ -354,8 +367,12 @@ where
     let (mut value, mut grad) = obj.value_and_gradient(pos.view());
     crate::step::refuse_non_finite(value, &grad)?;
     let mut stops = StopRules::from_start(value);
+    let mut saddles = crate::Solver::new(crate::Method::newton(kind), control.clone(), pos.len());
 
     for step in 0..control.maxiter {
+        if control.converged(l2(&grad)) {
+            saddles.leave_saddle(obj, &mut pos, &mut value, &mut grad)?;
+        }
         let gnorm = l2(&grad);
         if let Some(status) = control.halt(gnorm, grad.len()) {
             return finish_newton(
@@ -427,6 +444,9 @@ where
         if let Some(status) = stop_after(&mut stops, control, obj, value, accepted, &grad) {
             return control.deliver(one_shot_report(value, pos, step + 1, l2(&grad), status));
         }
+    }
+    if control.converged(l2(&grad)) {
+        saddles.leave_saddle(obj, &mut pos, &mut value, &mut grad)?;
     }
     let gnorm = l2(&grad);
     finish_newton(

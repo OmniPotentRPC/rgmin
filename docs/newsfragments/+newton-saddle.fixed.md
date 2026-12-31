@@ -1,0 +1,1 @@
+The one-shot `minimize_newton` no longer reports a saddle point as converged. It looks for an unstable direction first and leaves the point along it, as a Newton session does, and returns `Error::MinimumUnverified` when that check fails. A converged run takes one more Hessian.
