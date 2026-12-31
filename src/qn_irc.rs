@@ -14,8 +14,8 @@
 use crate::vecops::Dot2;
 use ndarray::{Array1, Array2};
 
-use crate::hvp::sym_eig_jacobi;
 use crate::irc_trust::IrcTrust;
+use crate::small_eigen::tridiagonalized_spectrum;
 use crate::vecops::{dot, nrm2};
 
 /// Absolute floor for a dense Hessian curvature product.
@@ -110,9 +110,29 @@ impl BfgsModel {
         self.pairs += 1;
     }
 
-    /// Jacobi spectrum of the stored MW Hessian. Columns of `evecs` are modes.
+    /// Ascending eigenvalues of the stored MW Hessian. Columns of `evecs` are
+    /// modes. A Hessian with an entry that is not finite has NaN everywhere.
+    ///
+    /// The error of an eigenvalue is a rounding of the largest one in
+    /// magnitude, so a much smaller eigenvalue keeps fewer digits. Rows in
+    /// different units can differ in size that much. For their small
+    /// eigenvalues pass [`Self::hessian`] to [`crate::symmetric_eigh`], which
+    /// keeps the relative accuracy of each one and takes far longer.
     pub fn eigh(&self) -> (Array1<f64>, Array2<f64>) {
-        sym_eig_jacobi(self.b.clone())
+        let n = self.b.nrows();
+        let entries: Vec<f64> = self.b.iter().copied().collect();
+        tridiagonalized_spectrum(&entries, n)
+            .ok()
+            .and_then(|(values, vectors)| {
+                let vectors = Array2::from_shape_vec((n, n), vectors).ok()?;
+                Some((Array1::from_vec(values), vectors))
+            })
+            .unwrap_or_else(|| {
+                (
+                    Array1::from_elem(n, f64::NAN),
+                    Array2::from_elem((n, n), f64::NAN),
+                )
+            })
     }
 }
 
