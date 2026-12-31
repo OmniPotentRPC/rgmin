@@ -81,6 +81,7 @@ fn status_from_error(e: &Error) -> rgmin_status_t {
         Error::Oracle { .. }
         | Error::StepCrossesBox
         | Error::FireStalled { .. }
+        | Error::MinimumUnverified { .. }
         | Error::AcceptStalled { .. } => rgmin_status_t::RGMIN_INTERNAL_ERROR,
         Error::EigenUnavailable { .. } => rgmin_status_t::RGMIN_UNAVAILABLE,
         Error::Constraint(c) => {

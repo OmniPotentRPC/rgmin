@@ -199,6 +199,11 @@ impl<'a> Space<'a> {
         }
         let p = (&p + &p.t()) * 0.5;
         let (values, vectors) = sym_eig_jacobi(p);
+        if values.iter().any(|v| !v.is_finite()) {
+            return Err(Error::EigenInput {
+                what: "the tangent basis of the constraints has no finite spectrum",
+            });
+        }
         let keep: Vec<usize> = (0..n).filter(|&k| values[k] > 0.5).collect();
         Ok(vectors.select(Axis(1), &keep))
     }
@@ -1718,7 +1723,7 @@ impl Solver {
                 }
                 let (_, gq, _) = space.gradient(&raw)?;
                 let Model { k, basis, .. } = space.reduced(set, &hess, &lambda, &gq)?;
-                let Some(mode) = self.unstable_mode(&k) else {
+                let Some(mode) = self.unstable_mode(&k, basis.ncols())? else {
                     break;
                 };
                 let cap = self
@@ -1737,11 +1742,15 @@ impl Solver {
                     euclid: None,
                 };
                 let Ok(trial) = space.place(obj.bounds(), &step, no_caps) else {
-                    break;
+                    return Err(Error::MinimumUnverified {
+                        what: "the constraints refuse the step along the unstable direction",
+                    });
                 };
                 let (v, g) = obj.value_and_gradient(trial.view());
                 if !finite(v, g.view()) {
-                    break;
+                    return Err(Error::MinimumUnverified {
+                        what: "the objective is not finite along the unstable direction",
+                    });
                 }
                 *x = trial;
                 value = v;
