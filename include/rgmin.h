@@ -1389,7 +1389,12 @@ void rgmin_solver_clear_level_set(rgmin_solver_t *solver);
 rgmin_status_t rgmin_solver_step(rgmin_solver_t *solver, rgmin_eval_fn eval,
                              rgmin_grad_fn grad, void *user,
                              DLManagedTensorVersioned *x, rgmin_report_t *out);
-/** One Newton / RFO iteration. \a hess writes a length-\c n*n Hessian. */
+/** One Newton / RFO iteration. \a hess writes a length-\c n*n Hessian.
+ *
+ *  Newton and dogleg look for an unstable direction before they report
+ *  \c RGMIN_STOP_TOLERANCE. When that check fails, the call returns
+ *  \c RGMIN_INTERNAL_ERROR, \ref rgmin_last_error says that the point was not
+ *  shown to be a minimum, and \a x stays as it was before the step. */
 rgmin_status_t rgmin_solver_step_hess(rgmin_solver_t *solver, rgmin_eval_fn eval,
                                   rgmin_grad_fn grad, rgmin_hess_fn hess,
                                   void *user, DLManagedTensorVersioned *x,

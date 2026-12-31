@@ -397,6 +397,16 @@ pub enum Error {
         grad_norm = .0.grad_norm
     )]
     NotConverged(Box<crate::Report>),
+    /// The gradient met `gtol`, but the point may be a saddle.
+    ///
+    /// A Newton or dogleg session looks for an unstable direction of the
+    /// Hessian before it reports convergence, and leaves the point along it.
+    /// That check or that step failed. `x` is the stationary point.
+    #[error("stationary point not shown to be a minimum: {what}")]
+    MinimumUnverified {
+        /// What failed.
+        what: &'static str,
+    },
     /// The iteration finished with the stop unmet.
     ///
     /// Opt-in via [`crate::Control::with_error_on_unmet`]. The default
