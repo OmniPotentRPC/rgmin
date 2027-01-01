@@ -134,17 +134,19 @@ fn a_cluster_converges_with_the_rfo_step() {
 fn a_cluster_converges_with_the_rfo_step_and_highs() {
     let (objective, start) = cluster(0);
     let n = start.len();
-    let mut solver = Solver::new(
-        Method::newton(NewtonKind::Rfo),
-        control().with_gtol(5e-3),
-        n,
-    );
-    solver.set_highs(true);
-    let (low, high) = (start.mapv(|v| v - 1.0), start.mapv(|v| v + 1.0));
-    assert!(solver.set_box(Some(low.to_vec()), Some(high.to_vec())));
-    assert!(solver.set_trust(0.2));
-    let report = run(&mut solver, &objective, &start, 20);
-    assert!(report.converged(), "{report:?}");
+    for kind in [NewtonKind::Rfo, NewtonKind::Shifted] {
+        for boxed in [true, false] {
+            let mut solver = Solver::new(Method::newton(kind), control().with_gtol(5e-3), n);
+            solver.set_highs(true);
+            if boxed {
+                let (low, high) = (start.mapv(|v| v - 1.0), start.mapv(|v| v + 1.0));
+                assert!(solver.set_box(Some(low.to_vec()), Some(high.to_vec())));
+                assert!(solver.set_trust(0.2));
+            }
+            let report = run(&mut solver, &objective, &start, 20);
+            assert!(report.converged(), "{kind:?}, box {boxed}: {report:?}");
+        }
+    }
 }
 
 #[test]
