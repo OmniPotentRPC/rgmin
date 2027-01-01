@@ -136,7 +136,7 @@ A set refuses each setting below with ~ConstraintError::Unsupported~.
 The refusal comes from ~set_distance_constraints~, or from the next step when the setting changes later.
 
 - Manifolds other than Euclidean coordinates: the set defines its own manifold.
-- The exponential preconditioner: its metric would replace the mass metric of the projector.
+- A geometry preconditioner: its metric would replace the mass metric of the projector.
 - The HiGHS feasible-set step: it solves a quadratic program over linear equalities and has no place for the distance constraints.
 - A periodic cell: the session carries no lattice vectors and so cannot form a minimum image.
 - Particle swarm: it samples the whole box.

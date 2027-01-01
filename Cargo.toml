@@ -58,6 +58,9 @@ dlpk = { version = "0.1.5", features = ["ndarray"] }
 ndarray = "0.17"
 libm = "0.2.16"
 rgsafemath-core = "0.27.1"
+# Bonded metrics share image conventions and the cell list with descriptors.
+linkcell = { version = "0.8.9", default-features = false }
+minimage = { version = "0.3.6", default-features = false }
 thiserror = "2"
 rand = "0.9"
 rayon = { version = "1.10", optional = true }
@@ -73,7 +76,6 @@ rgconf = { version = "0.10.0", optional = true, features = ["capnp-wire"] }
 
 [dev-dependencies]
 approx = "0.5"
-minimage = "=0.3.5"
 rayon = "1.10"
 readcon-core = "0.27.4"
 rgpot-pair = "4.3.1"

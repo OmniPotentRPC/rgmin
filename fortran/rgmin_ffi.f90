@@ -247,7 +247,7 @@ module rgmin_ffi
   integer(c_int32_t), parameter, public :: RGMIN_H_MINOR = 5_c_int32_t
   integer(c_int32_t), parameter, public :: RGMIN_H_PATCH = 0_c_int32_t
   integer(c_int32_t), parameter, public :: RGMIN_ABI_VERSION_MAJOR = 1_c_int32_t
-  integer(c_int32_t), parameter, public :: RGMIN_ABI_VERSION_MINOR = 86_c_int32_t
+  integer(c_int32_t), parameter, public :: RGMIN_ABI_VERSION_MINOR = 87_c_int32_t
   integer(c_int32_t), parameter, public :: RGMIN_ABI_LAYOUT_REVISION = 8_c_int32_t
   integer(c_size_t), parameter, public :: RGMIN_CONTROL_REVISION5_SIZE = 56_c_size_t
   integer(c_size_t), parameter, public :: RGMIN_CONTROL_REVISION6_SIZE = 64_c_size_t

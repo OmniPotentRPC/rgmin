@@ -187,7 +187,7 @@ For a position in length units next to a unit vector, take \(w_p = \ell^{-2}\) f
 
 With a weight other than one the session steps in the metric chart \(z_i = \sqrt{w_i}\, x_i\).
 Points, gradients and reports stay in the coordinates of the factors.
-The exponential preconditioner, the Lindh model, ~set_project_rigid~ and the HiGHS box read raw coordinates, and a step with any of them returns ~Error::ProductChart~.
+A geometry preconditioner, ~set_project_rigid~ and the HiGHS box read raw coordinates, and a step with any of them returns ~Error::ProductChart~.
 ~MwRigid~ and ~RigidQuotient~ factors project block by block with the session's masses and periodic flag.
 
 ~Solver::set_power(kind, block, count)~ is manopt's ~powermanifold~, ~count~ unit-weight copies of one kind.

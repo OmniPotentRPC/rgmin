@@ -13,6 +13,7 @@ use crate::error::{Error, Result};
 use crate::fire::{
     FireKind, FirePreparation, fire_after_v1, fire_displacement_into, fire_prepare_v2,
 };
+use crate::frozen::Hold;
 use crate::lbfgs::{EON_FINITE_DIFFERENCE, EON_INVERSE_CURVATURE, EonSeed};
 use crate::report::{Report, Status};
 
@@ -128,9 +129,16 @@ impl Solver {
         F: FnMut(ArrayView1<f64>, &mut Array1<f64>) -> f64,
     {
         let _cells = crate::cell::enter(self.cell_layout());
+        let start = x.clone();
+        let hold = Hold::new(self.frozen.as_deref(), &start);
         let mut fill = |x: ArrayView1<f64>, g: &mut Array1<f64>| {
             let _out = crate::cell::enter(None);
-            fill(x, g)
+            let Some(hold) = &hold else {
+                return fill(x, g);
+            };
+            let value = fill(hold.point(x).view(), g);
+            hold.clear(g);
+            value
         };
         let fire = self.fire_is_flat();
         if !fire && !self.eon_fill_ok() {
@@ -153,15 +161,15 @@ impl Solver {
         self.evals = base + calls.get();
         let mut report = result?;
         report.evals = self.evals;
+        self.pin_frozen(&start, x, &mut report);
         self.control.maybe_not_converged(report)
     }
 
     fn eon_fill_ok(&self) -> bool {
         matches!(self.inner, Inner::Lbfgs(_))
             && matches!(self.lbfgs_step(), crate::lbfgs::LbfgsStep::Capped { .. })
-            && matches!(self.manifold, crate::manifold::ManifoldKind::Euclidean)
+            && self.moves_freely()
             && !self.project_rigid
-            && self.exp.is_none()
     }
 
     fn run_eon_fill<F>(
@@ -174,6 +182,8 @@ impl Solver {
         F: FnMut(ArrayView1<f64>, &mut Array1<f64>) -> f64,
     {
         let n = x.len();
+        // The first evaluation replaces the gradient at the cached point.
+        self.end_metric_step();
         if self.last_grad.len() != n {
             self.last_grad = Array1::zeros(n);
         }
@@ -248,14 +258,14 @@ impl Solver {
     where
         F: FnMut(ArrayView1<f64>, &mut Array1<f64>) -> f64,
     {
-        if self.lindh_spec.is_some() {
-            let xs: Vec<f64> = x.iter().copied().collect();
-            let gs: Vec<f64> = self.last_grad.iter().copied().collect();
-            self.ensure_lindh(&xs, &gs, |p| {
-                let mut buf = Array1::zeros(p.len());
-                let _ = fill(ArrayView1::from(p), &mut buf);
-                buf
-            });
+        if self.precon.is_some() {
+            self.store_x(x);
+            let here = self.last_grad.clone();
+            self.refresh_precon(x, &here, |p| {
+                let mut gradient = Array1::zeros(p.len());
+                let _ = fill(p, &mut gradient);
+                gradient
+            })?;
         }
         let mut txn = match &mut self.inner {
             Inner::Lbfgs(solver) => solver.begin_txn(),

@@ -89,7 +89,7 @@ python3 docs/figures/architecture/draw_hourglass.py
 - =rgmin_solver_create= / =rgmin_solver_step= / =rgmin_solver_free= ::
   The session half of the waist.
   Callbacks are arguments of each step, not stored on the handle.
-  =include/rgmin.h= sets =abi_major= 1, =abi_minor= 86 and
+  =include/rgmin.h= sets =abi_major= 1, =abi_minor= 87 and
   =layout_revision= 8.
   Minor 49 adds =StopReason= on the report, the opt-in unmet-stop
   error, and the backward-error polish. A zero iteration budget
@@ -198,6 +198,9 @@ python3 docs/figures/architecture/draw_hourglass.py
   the two boundaries. The two-node rule with both boundaries gives
   coordinates =(-1, 1)= and weights =(1, 1)=. Both rules call
   =gauss-jacobi-quad= through the Rust quadrature module.
+  Minor 87 adds =rgmin_solver_set_precon_lattice= and
+  =rgmin_precon_hessian=. The lattice vectors stand beside
+  =rgmin_precon_t=, so no struct changes and the layout revision stays 8.
   =rgmin_abi_compatible= checks the major version and the layout revision only.
 - =CentralComposite= :: Each point has one coordinate per independent direction.
   For two directions and the default radius 2, index 0 gives =(0, 0)=.
@@ -222,10 +225,16 @@ python3 docs/figures/architecture/draw_hourglass.py
   L-BFGS option.
 - =Solver::set_precon= / =rgmin_solver_set_precon= :: Exp, Lindh, the
   bonded metric, or =select_precon=. ABI minor 32.
+  =rgmin_solver_set_precon_lattice= is the entry for a periodic cell of
+  any shape. ABI minor 87.
+- =Lindh::hessian=, =Ff::hessian= / =rgmin_precon_hessian= :: The dense
+  matrix behind the Lindh and the bonded metric, without a session.
+  ABI minor 87.
 - =rgmin_solver_set_quickmin_variant= :: Quick-min options from C:
   =RGMIN_QUICKMIN_RGMIN=, =RGMIN_QUICKMIN_EON=,
   =RGMIN_QUICKMIN_PER_ATOM=. ABI minor 33.
-  =rgmin_solver_precon_scale= is =μ= after the sine probe.
+  =rgmin_solver_precon_scale= is the energy scale =μ= as the last step
+  shows it.
 - =select_precon= :: L-BFGS and CG: Exp at 100 atoms for bulk,
   surface, and a metal cluster (ASE ~PreconLBFGS~). Lindh for a
   covalent molecule or cluster up to ~N_LINDH~. Bonded metric when
@@ -234,7 +243,7 @@ python3 docs/figures/architecture/draw_hourglass.py
 
 | C kind | Rust | role |
 |---+---|---|
-| =RGMIN_PRECON_EXP= | =PreconSpec::Exp= | =H_0 = P^{-1}= for L-BFGS, metric for CG and FIRE |
+| =RGMIN_PRECON_EXP= | =PreconSpec::Exp= | =H_0 = (μ P)^{-1}= for L-BFGS, metric for CG |
 | =RGMIN_PRECON_LINDH= | =PreconSpec::Lindh= | model Hessian, same solve |
 | =RGMIN_PRECON_FF= | =PreconSpec::Ff= | bonded metric, harmonic terms on the C struct |
 | =RGMIN_PRECON_AUTO= | =select_precon= | the session method plus the how-to table |

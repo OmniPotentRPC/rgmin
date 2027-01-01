@@ -1,0 +1,1 @@
+The Lindh and bonded metrics use the same certified exponential as the solver. The Lindh start matrix shares its bond assembly with the preconditioner. Each pair of transposed entries uses the same rounded value.
