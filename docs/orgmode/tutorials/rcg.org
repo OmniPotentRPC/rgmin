@@ -9,7 +9,7 @@ The vector transport is that manifold's, scaled back to its original length when
 The default line search is strong Wolfe with curvature constant 0.1.
 ~LineSearch::default~ selects Brent instead.
 
-The listing is ~examples/tutorial_rcg.rs~, whole. Continuous integration runs it, so it is the program as it builds.
+The listing is ~examples/tutorial_rcg.rs~, whole. Continuous integration executes this exact file.
 
 #+INCLUDE: "../../../examples/tutorial_rcg.rs" src rust
 
@@ -32,7 +32,7 @@ There it keeps the session's rules:
   The tangent space is the intersection of the manifold's and the bonds', and the retraction alternates between the two until both hold.
   A set with masses steps along the cut gradient raised by the inverse masses, which is tangent to the bonds, and its line search measures that direction in the mass metric.
 - The stop and the report read the gradient cut by the bonds, so a constrained minimum with a pure constraint force meets the tolerance.
-  A start that misses its bonds is retracted onto them first, so a reported tolerance holds at a point that keeps every bond.
+  A start that misses its bonds is retracted onto them first, so a reported tolerance is satisfied at a point that keeps every bond.
 - A level-set retraction that moves the point clears the held direction.
   The next step opens on steepest descent.
 - The step and the stop read the session's field.
@@ -46,7 +46,7 @@ There it keeps the session's rules:
   Where the manifold fills the ambient coordinates, the trial is the retraction clipped to the box, which is the projection onto that intersection.
   On every other manifold the trial is the retraction of a tangent step in the box's tangent cone, and a retraction that would leave the box is refused so the search shortens.
   A start with no retraction in the box returns ~Error::OffManifold~ before the objective reads a point.
-  So does a start that a distance constraint set moves out of the box when it puts the start on its bonds.
+  So does a start that a distance constraint set moves outside the box when it puts the start on its bonds.
 - Each Wolfe slope is the derivative of the value along the curve that is walked: the Euclidean gradient against the curve velocity.
   It does not go through ~Manifold::inner~, so a manifold whose ~inner~ is not the metric of its Riemannian gradient still gets the strong Wolfe tests.
   The norms, the transport scaling and the conjugacy coefficient do read ~Manifold::inner~, which is the conformal metric on the Poincare ball and the Minkowski form on the hyperboloid.

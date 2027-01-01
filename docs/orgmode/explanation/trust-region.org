@@ -22,8 +22,8 @@ reduction to the predicted one:
 
 The radius update (Nocedal-Wright algorithm 4.1, ~update_radius~)
 shrinks by four when rho < 1/4, doubles (capped) when rho > 3/4 and
-the step pressed the boundary, and otherwise holds. Three properties
-make this loop honest, each proved in
+the step pressed the boundary, and leaves the radius unchanged otherwise. Three properties
+guarantee loop soundness, each verified in
 [[https://github.com/OmniPotentRPC/rgmin/blob/develop/proofs/lean/Rgmin/Trust.lean][proofs/lean/Rgmin/Trust.lean]]:
 
 - ~shrink_ge_floor~ / ~shrink_pos~: the radius never leaves the
@@ -31,7 +31,7 @@ make this loop honest, each proved in
 - ~shrink_strict~ and the ~collapse~ recursion: consecutive failures
   decay the radius geometrically (one factor of four per rejection),
   so the loop must either accept a step or hit the floor in finitely
-  many rejections -- at which point ~minimize_newton_cg~ returns the
+  many rejections, at which point ~minimize_newton_cg~ returns the
   ~TrustCollapsed~ error instead of reporting convergence it does not
   have.
 - ~rejection_propagates~: with a positive predicted reduction, a step
@@ -87,7 +87,7 @@ on any of three events.
    ~d~, and the right amount of greed is to walk the ray to the trust
    boundary. ~Rgmin.ray_further_is_lower~ in
    [[https://github.com/OmniPotentRPC/rgmin/blob/develop/proofs/lean/Rgmin/Steihaug.lean][Steihaug.lean]]
-   proves the model is nonincreasing along such a ray, so the boundary
+   establishes that the model is nonincreasing along such a ray, so the boundary
    point minimizes the model on it.
 3. Boundary crossing: if the next iterate would leave the region, the
    code solves for the exact crossing.
@@ -101,7 +101,7 @@ and direction. With the discriminant named as a square
 (s^2 = zd^2 + dd (r^2 - zz)), two exact rational facts close the
 construction, both in ~Steihaug.lean~:
 
-- ~boundary_on_sphere~: the root lands exactly on the sphere,
+- ~boundary_on_sphere~: the root sits exactly on the sphere,
   norm(z + tau d)^2 = r^2, in whichever inner product the caller
   tracked, so the same algebra serves the Euclidean and preconditioned
   runs.
@@ -121,7 +121,7 @@ extra applications of ~M~. ~Rgmin.metric_update_scales~ in
 [[https://github.com/OmniPotentRPC/rgmin/blob/develop/proofs/lean/Rgmin/Precond.lean][Precond.lean]] pins the
 linearity that makes the tracked comparison scale-consistent, and the
 Rust test ~the_preconditioned_boundary_lives_in_the_sketch_metric~
-holds the identity-preconditioner run bit-equal to the plain one.
+keeps the identity-preconditioner run bit-equal to the plain one.
 
 * Dogleg, for when the Hessian is cheap
 
@@ -130,7 +130,7 @@ path (~dogleg_direction~) interpolates between the Cauchy point (the
 model minimizer along -g) and the Newton point, taking whichever the
 radius allows. It is the classical picture the Steihaug path
 generalizes: CG's first iterate is the Cauchy step, its limit is the
-Newton step, and truncation by the boundary lands in between.
+Newton step, and truncation by the boundary lies in between.
 
 * Newton and dogleg leave a saddle
 
@@ -155,13 +155,13 @@ the length of a kick, and takes the curvature from the difference. The
 force of the point itself drops out. A mode that turns or shifts the atoms
 is followed along the true turn, not along a straight line that stretches
 the bonds. That is also the turn about a frozen atom that is not in the
-coordinates. There are three answers.
+coordinates. Three outcomes are possible.
 
 - The force curves down: the point is a saddle.
 - It does not: the next mode is checked, and after the last one the point
   is a minimum.
 - The difference is within its error: the run has converged, and
-  ~Report::unresolved_curvature~ holds the curvature of the Hessian, the
+  ~Report::unresolved_curvature~ stores the curvature of the Hessian, the
   one of the force and the error of it. In C this is
   ~rgmin_solver_unresolved_curvature~.
 
@@ -195,8 +195,8 @@ first saddle is that error.
 Two more stops wait for the check. A backward-error polish
 (~with_backward_polish~) that accepts a saddle leaves it and polishes
 again. ~etol~ does not end a run where the Hessian has an unstable
-direction, because a small energy change there says that the step was
-short, not that the energy has a minimum: the run goes on to its budget.
+direction; a small energy change there says that the step was
+short, not that the energy has a minimum, so the run goes on to its budget.
 
 The curvature counts only along moves that the session can make. It is
 taken in the tangent space of a manifold, with the bend of the manifold
@@ -257,7 +257,7 @@ rho > 0.
 ~Solver::gradient_calls~ and ~Solver::hvp_calls~ accumulate for
 the life of the session. ~forget~ does not clear them. A
 forward-difference product is one ~hvp_calls~ entry, not a
-gradient, so a harness charges ~gradient_calls + hvp_calls~ force
+gradient, so a benchmark runner charges ~gradient_calls + hvp_calls~ force
 evaluations here and ~n~ force evaluations per dense Hessian on
 Newton and dogleg.
 

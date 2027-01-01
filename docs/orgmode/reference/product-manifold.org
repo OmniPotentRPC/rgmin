@@ -50,7 +50,7 @@ It fails with ~Error::ProductFactor { index, what }~, where ~what~ is one of:
 
 ** Packing
 
-A point packs the factor points end to end in the order given, each in its kind's own packing (@@rst::doc:`../howto/manifolds`@@).
+A point concatenates the factor points in the order given, each in its kind's own packing (@@rst::doc:`../howto/manifolds`@@).
 A tangent vector and a Euclidean gradient pack the same way.
 The hyperplane \(\mathbb{R}^n \times S^{n-1}\) is ~[p_1, ..., p_n, n_1, ..., n_n]~:
 
@@ -230,7 +230,7 @@ The Hessian is ~ehess2rhess~, or ~egrad2rgrad~ of the action when that returns ~
 
 A step is accepted when \(\rho > 0.1\); the radius is quartered below \(\rho = 1/4\) and doubled, up to \(\bar\Delta\), above \(\rho = 3/4\) on the boundary.
 A non-finite or non-positive \(\bar\Delta\) is replaced by 1.
-~RtrMin~ is ~#[non_exhaustive]~ and holds ~x~, ~value~, ~grad_norm~ (in the manifold metric), ~iterations~, ~accepted~ and ~inner_iterations~, the conjugate-gradient iterations over all subproblems.
+~RtrMin~ is ~#[non_exhaustive]~ and contains ~x~, ~value~, ~grad_norm~ (in the manifold metric), ~iterations~, ~accepted~ and ~inner_iterations~, the conjugate-gradient iterations over all subproblems.
 
 #+begin_src rust
 pub fn minimize_rtr_gauged<M, FV, GG, HH, GA>(
@@ -269,7 +269,7 @@ where
 #+end_src
 
 ~rgmin::rtr::truncated_cg_riemannian~ solves one subproblem of ~minimize_rtr~ at ~x~ with the trust radius ~radius~, using ~theta~, ~kappa~ and ~cg_max~ from ~opts~; on a product with a tangent metric it is the preconditioned subproblem.
-~TcgResult~ holds the step ~eta~, the model decrease ~model_decrease~, the stopping reason ~stop~ and the conjugate-gradient ~iterations~.
+~TcgResult~ stores the step ~eta~, the model decrease ~model_decrease~, the stopping reason ~stop~ and the conjugate-gradient ~iterations~.
 A driver that measures the decrease itself retracts ~eta~ and passes the measured and model decreases with ~manifold.norm(x, &eta)~ to ~RtrRadius::update(actual_decrease, model_decrease, eta_norm) -> bool~, which applies the acceptance and radius rule above and returns whether the step is accepted.
 ~RtrRadius::new(radius_max)~ starts at a radius of ~radius_max / 8~.
 

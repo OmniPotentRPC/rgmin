@@ -87,7 +87,7 @@ relative residual of 1e-2 or after 32 products. An incomplete Cholesky
 factor of the same sparsity took longer than the products it removed.
 
 The raw rows are `raw/lindh-starts.csv`, `raw/lindh-scale.csv` and
-`raw/lindh-overhead.csv`. `raw/lindh-basin.csv` holds the accepted
+`raw/lindh-overhead.csv`. `raw/lindh-basin.csv` records the accepted
 steps of `eon` and `lindh-atom` from one start of LJ150, 233 and 170.
 Each has a negative slope `g·s`, and none moves an atom by more than
 0.2.

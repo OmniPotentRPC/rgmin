@@ -19,7 +19,7 @@ no column meets the test; the reference code retries at ~h / 100~.
 A backend-declared value uses ~inform~ 0 and does not build the table.
 
 ~h~ is the distance between consecutive samples, the spacing in the
-~ECnoise.m~ stencil ~f(x - kh), ..., f(x + kh)~. It is not the
+~ECnoise.m~ stencil ~f(x - kh), ..., f(x + kh)~ rather than the
 half-width of the stencil. ~sample_noise~ places
 ~x + (i - m/2) h u~ for ~i = 0, ..., m~, with ~u~ the unit vector
 along the supplied direction.

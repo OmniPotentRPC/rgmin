@@ -5,6 +5,6 @@
 
 Shifted Newton needs a Hessian. On a convex quadratic it takes the Newton step ~(H)^{-1} g~. The oracle is ~HessianOracle::unbounded~.
 
-The listing is ~examples/tutorial_newton.rs~, whole. Continuous integration runs it, so it is the program as it builds.
+The listing is ~examples/tutorial_newton.rs~, whole. Continuous integration executes this exact file.
 
 #+INCLUDE: "../../../examples/tutorial_newton.rs" src rust

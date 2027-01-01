@@ -71,7 +71,7 @@ those hooks,
 so an accepted step and its reported gradient describe the point the host
 receives.
 
-There is no implicit rgmin 0.2 per-atom cap: ~h~ is already the GROMACS
+No implicit rgmin 0.2 per-atom cap applies: ~h~ is already the GROMACS
 maximum displacement. An explicit cap still applies.
 
 ** GROMACS-unit mapping

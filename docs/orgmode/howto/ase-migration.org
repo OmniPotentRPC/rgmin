@@ -85,7 +85,7 @@ non-finite coordinate. The BFGS update skips a pair when ASE does, on
 ~no_update~, a nonpositive step length, or a directional derivative
 whose magnitude did not fall, and it still declines a pair with
 nonpositive curvature. ASE's unconditional L-BFGS pair is not
-reproduced. A ~maxmove~ is refused, because it would cap the step
+reproduced. A ~maxmove~ is refused: capping the step there would run
 outside ASE's search. ~restart~ replays the rgmin
 evaluation log; it does not read ASE's Hessian JSON, and
 ~replay_trajectory~ is not ASE's Hessian replay. The BFGS line-search

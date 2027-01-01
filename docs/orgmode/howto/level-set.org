@@ -27,7 +27,7 @@ A failed retraction at a step is ~Error::LevelSetStalled~ or ~Error::LevelSet~.
 
 ~rgmin_solver_set_level_set(solver, target)~ and ~rgmin_solver_clear_level_set(solver)~ are ABI minor 47.
 The setter returns ~RGMIN_SUCCESS~, or ~RGMIN_INVALID_PARAMETER~ for a null session or a target that is not finite.
-A retraction that fails during a step also returns ~RGMIN_INVALID_PARAMETER~, and ~rgmin_last_error()~ holds the message.
+A retraction that fails during a step also returns ~RGMIN_INVALID_PARAMETER~, and ~rgmin_last_error()~ stores the message.
 
 ** Python
 

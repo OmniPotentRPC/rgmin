@@ -1,6 +1,6 @@
-# Optimizer coverage harness
+# Optimizer coverage benchmark
 
-This harness compares capped L-BFGS, FIRE 2.0, and steepest descent from
+This benchmark runner compares capped L-BFGS, FIRE 2.0, and steepest descent from
 rgmin with ASE L-BFGS and FIRE and with eOn L-BFGS, FIRE, and steepest
 descent. Variable-cell rows compare rgmin and ASE L-BFGS through the same
 `FrechetCellFilter`; the eOn client does not expose variable-cell
@@ -8,7 +8,7 @@ relaxation.
 
 The fixed protocol uses release builds, one pinned core and one thread, 12
 interleaved order-flipped rounds, no warm-up, and no rescue reruns. Every LJ
-seed is run 12 times. Potential dispatch is pinned to scalar outside the harness.
+seed is run 12 times. Potential dispatch is pinned to scalar outside the benchmark.
 Optimizers keep their documented defaults. The only matched
 optimizer setting is the stopping rule: maximum atomic force
 0.01 eV/A, with maximum stress 0.001 eV/A^3 for cell relaxation. The
@@ -66,7 +66,7 @@ architecture, logical and physical core counts, a CPU-flag summary, memory,
 BLAS backend summary (from NumPy build configuration and threadpoolctl when
 available, never a raw config fragment), package versions, thread-related
 environment variables, and operating-system version, but no hostname. All
-recorded source SHAs resolve on public remotes; if a local patch is applied on
+recorded source commits resolve on public remotes; if a local patch is applied on
 top of an upstream `rgpot` commit, pass `--rgpot-patch` (committed under
 `bench/optimizers/`) and `--rgpot-patch-tree` so its path, sha256, and
 resulting tree are recorded alongside the upstream SHA.
