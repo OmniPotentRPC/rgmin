@@ -180,6 +180,8 @@ pub mod rlbfgs;
 pub mod root;
 /// Tangent-space truncated conjugate gradients and trust-radius updates.
 pub mod rtr;
+/// Partitioned RFO steps that keep climbing the same mode of a cluster.
+pub mod saddle_climb;
 /// Moller scaled conjugate gradient (damped-model step, no line search).
 pub mod scg;
 /// Symmetric secant updates (PSB, SR1, Bofill) of a dense Hessian model.
@@ -378,6 +380,7 @@ pub use rlbfgs::{
     HUANG_ARMIJO, HUANG_BACKTRACK, HUANG_CAUTIOUS_SLOPE, HUANG_GRADIENT_RATIO,
     HUANG_LINESEARCH_MAX, HUANG_MEMORY, Rlbfgs, minimize_rlbfgs, minimize_rlbfgs_observed,
 };
+pub use saddle_climb::SaddleClimb;
 pub use scg::{
     DirectionalCurvature, ScgOptions, ScgParams, ScgStepTolerance, minimize_scg,
     minimize_scg_exact, minimize_scg_exact_with_options, minimize_scg_exact_with_options_observed,

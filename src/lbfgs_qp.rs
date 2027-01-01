@@ -237,6 +237,31 @@ fn bind_callback(
     Ok(())
 }
 
+/// Length in which HiGHS gets the step: about a hundredth of its largest
+/// entry, and 1 for a step of 100 or more.
+///
+/// HiGHS drops entries of at most `1e-4` from the answer of a program with
+/// bounds alone, and directions shorter than about `3e-6` from any other. It
+/// still reports an optimum, and no option changes either limit.
+fn step_unit(
+    linear: &[f64],
+    curvature: f64,
+    bounds: &[(f64, f64)],
+    equalities: &[(Vec<(usize, f64)>, f64)],
+) -> f64 {
+    let largest = |values: &mut dyn Iterator<Item = f64>| values.map(f64::abs).fold(0.0, f64::max);
+    let force = largest(&mut linear.iter().copied()) / curvature;
+    let shift = largest(&mut equalities.iter().map(|(row, rhs)| {
+        let row: Vec<f64> = row.iter().map(|(_, a)| *a).collect();
+        rhs / crate::vecops::nrm2_slice(&row)
+    }));
+    // How far the box is from a step of zero, and how far it goes.
+    let outside = largest(&mut bounds.iter().map(|&(lo, hi)| lo.max(-hi).max(0.0)));
+    let reach = largest(&mut bounds.iter().flat_map(|&(lo, hi)| [lo, hi]));
+    let unit = 0.01 * force.max(shift).max(outside).min(reach);
+    if unit > 0.0 { unit.min(1.0) } else { 1.0 }
+}
+
 impl Lbfgs {
     /// L-BFGS direction with explicit coordinate bounds, intersected with
     /// the uniform bounds and step trust radius in [`HighsStep`].
@@ -444,17 +469,11 @@ fn project_qp(
             return Err(Error::Highs("infeasible projection box".into()));
         }
     }
-    let mut pb = RowProblem::default();
-    let mut cols = Vec::with_capacity(n);
-    for k in 0..n {
-        let (lo, hi) = column_bounds(k, x, opts);
-        // min 1/2 ||p - d||^2  <=>  min -d · p + 1/2 p^T p
-        cols.push(pb.add_column(-d[k], lo..=hi));
-    }
-    for (coeffs, rhs) in &opts.equalities {
-        let row: Vec<_> = coeffs.iter().map(|(i, a)| (cols[*i], *a)).collect();
-        pb.add_row(*rhs..=*rhs, &row);
-    }
+    // min 1/2 ||p - d||^2  <=>  min -d · p + 1/2 p^T p
+    let linear: Vec<f64> = d.iter().map(|v| -v).collect();
+    let bounds: Vec<_> = (0..n).map(|k| column_bounds(k, x, opts)).collect();
+    let unit = step_unit(&linear, 1.0, &bounds, &opts.equalities);
+    let (pb, _) = program(&linear, &bounds, &opts.equalities, unit);
 
     // The model and solved model drop before their callback storage.
     let mut callback_owner = None;
@@ -500,7 +519,39 @@ fn project_qp(
     if p.len() != n {
         return Err(Error::Highs(format!("column count {} != {n}", p.len())));
     }
-    Ok(Array1::from(p.to_vec()))
+    Ok(Array1::from_iter(p.iter().map(|q| q * unit)))
+}
+
+/// Farthest finite bound beside a step of about 100. From about `1e8` HiGHS
+/// fails on some equalities, because their tolerance is then lost to rounding.
+const FARTHEST_BOUND: f64 = 1e7;
+
+/// Costs, bounds and equalities of a step counted in `unit`.
+fn program(
+    linear: &[f64],
+    bounds: &[(f64, f64)],
+    equalities: &[(Vec<(usize, f64)>, f64)],
+    unit: f64,
+) -> (RowProblem, Vec<highs::Col>) {
+    let bound = |value: f64| {
+        let scaled = value / unit;
+        if unit < 1.0 && value.is_finite() {
+            scaled.clamp(-FARTHEST_BOUND, FARTHEST_BOUND)
+        } else {
+            scaled
+        }
+    };
+    let mut problem = RowProblem::default();
+    let cols: Vec<_> = linear
+        .iter()
+        .zip(bounds)
+        .map(|(c, (lo, hi))| problem.add_column(c / unit, bound(*lo)..=bound(*hi)))
+        .collect();
+    for (coefficients, rhs) in equalities {
+        let row: Vec<_> = coefficients.iter().map(|(k, a)| (cols[*k], *a)).collect();
+        problem.add_row(rhs / unit..=rhs / unit, &row);
+    }
+    (problem, cols)
 }
 
 fn column_bounds(k: usize, x: ArrayView1<f64>, opts: &HighsStep) -> (f64, f64) {
@@ -685,13 +736,12 @@ pub(crate) fn highs_feasible_step_boxed(
         (grad.clone(), None)
     };
 
-    let mut pb = RowProblem::default();
-    let mut cols = Vec::with_capacity(n);
+    let mut bounds = Vec::with_capacity(n);
     for k in 0..n {
         let (mut lo, mut hi) = coord_bounds(k, atom_maxmove, trust);
-        if let Some((x, bounds)) = coordinate_box {
-            lo = lo.max(bounds.low[k] - x[k]);
-            hi = hi.min(bounds.high[k] - x[k]);
+        if let Some((x, coordinates)) = coordinate_box {
+            lo = lo.max(coordinates.low[k] - x[k]);
+            hi = hi.min(coordinates.high[k] - x[k]);
             if !matches!(
                 lo.partial_cmp(&hi),
                 Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
@@ -699,15 +749,17 @@ pub(crate) fn highs_feasible_step_boxed(
                 return Err(Error::Highs("invalid coordinate box".into()));
             }
         }
-        cols.push(pb.add_column(c[k], lo..=hi));
+        bounds.push((lo, hi));
     }
     for (coefficients, rhs) in equalities {
         if !rhs.is_finite() || coefficients.iter().any(|(k, a)| *k >= n || !a.is_finite()) {
             return Err(Error::Highs("invalid linear equality".into()));
         }
-        let row: Vec<_> = coefficients.iter().map(|(k, a)| (cols[*k], *a)).collect();
-        pb.add_row(*rhs..=*rhs, &row);
     }
+    let linear = c.to_vec();
+    let curvature = q.map_or(1.0, |h| h.diag().iter().copied().fold(0.0, f64::max));
+    let unit = step_unit(&linear, curvature, &bounds, equalities);
+    let (mut pb, cols) = program(&linear, &bounds, equalities, unit);
     if let Some((n_atoms, dim)) = center_axes
         && n_atoms * dim == n
         && n_atoms > 0
@@ -779,7 +831,7 @@ pub(crate) fn highs_feasible_step_boxed(
     if p.len() != n {
         return Err(Error::Highs(format!("column count {} != {n}", p.len())));
     }
-    Ok(Array1::from(p.to_vec()))
+    Ok(Array1::from_iter(p.iter().map(|q| q * unit)))
 }
 
 fn coord_bounds(k: usize, atom_maxmove: Option<f64>, trust: Option<f64>) -> (f64, f64) {

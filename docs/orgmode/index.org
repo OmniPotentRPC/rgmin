@@ -85,6 +85,7 @@ crate's ~Solver~; they do not grow a second optimizer.
    tutorials/cg
    tutorials/bfgs
    tutorials/newton
+   tutorials/saddle
    tutorials/scg
    tutorials/rlbfgs
    tutorials/rcg

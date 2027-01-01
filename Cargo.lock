@@ -539,7 +539,7 @@ version = "0.6.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c80d725b7ccf89418f5b7f3dca2463a2de4c198d2d0cf3645e89e3bd27f19350"
 dependencies = [
- "rgsafemath-core",
+ "rgsafemath-core 0.20.6",
  "rustfft",
  "thiserror 1.0.69",
 ]
@@ -1417,7 +1417,7 @@ dependencies = [
  "linkcell",
  "minimage",
  "ndarray",
- "rgsafemath-core",
+ "rgsafemath-core 0.20.6",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1446,7 +1446,7 @@ dependencies = [
  "readcon-core",
  "rgconf",
  "rgdesc-core",
- "rgsafemath-core",
+ "rgsafemath-core 0.27.1",
  "rug",
  "sha2 0.10.9",
  "thiserror 2.0.20",
@@ -1457,6 +1457,12 @@ name = "rgsafemath-core"
 version = "0.20.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d04a0c624418eda6db4bb3417b40ae2e6dbde8c9a5360f3e87a9565111bd0169"
+
+[[package]]
+name = "rgsafemath-core"
+version = "0.27.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "80fff26f3a5f7bc5859d3a9ffff4748564de3f5e5ab9cb97725855f877b93654"
 
 [[package]]
 name = "rug"

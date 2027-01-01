@@ -223,8 +223,15 @@ fn restricted(step: impl Fn(f64) -> Array1<f64>, delta: f64) -> Array1<f64> {
 
 /// Sella `PartitionedRationalFunctionOptimization`: RFO in the
 /// `order` uphill modes plus RFO in the downhill complement, then
-/// a Euclidean trust clip. Every mode keeps the sign of its curvature, also
-/// in the complement, where [`rfo_restricted`] with order 0 takes the size.
+/// a Euclidean trust clip.
+///
+/// The first `order` columns of `evecs` go uphill and keep the sign of their
+/// curvature. The others go to a minimum, so they take the size of theirs, as
+/// [`rfo_restricted`] does with order 0. Sella keeps the sign there too, and
+/// then follows a second mode with a negative curvature up to `delta` also
+/// when `g` has almost no part along it.
+///
+/// [`crate::SaddleClimb`] picks the uphill columns for a cluster.
 pub fn prfo_restricted(
     evals: &Array1<f64>,
     evecs: &Array2<f64>,
@@ -266,7 +273,7 @@ pub fn prfo_restricted(
                 gmin[i] += evecs[(k, order + i)] * g[k];
             }
         }
-        let smin = signed_restricted(&hmin, &gmin, 0, delta);
+        let smin = rfo_restricted(&hmin, &gmin, 0, delta);
         for i in 0..nmin {
             let mut col = Array1::zeros(n);
             for k in 0..n {
