@@ -1,0 +1,2 @@
+Newton and dogleg sessions no longer report convergence when their check for an unstable direction failed. They return the new `Error::MinimumUnverified`, and the C interface returns `RGMIN_INTERNAL_ERROR` with the reason in `rgmin_last_error`.
+Above 160 coordinates the check could overlook an unstable direction and report a saddle point as converged. It now finds that direction and leaves the point.

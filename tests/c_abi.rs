@@ -7573,3 +7573,65 @@ fn c_eindir_entry_honours_the_observer() {
     assert_eq!(out.stop, rgmin_stop_t::RGMIN_STOP_OBSERVER);
     assert_eq!(probe.calls, 3);
 }
+
+unsafe extern "C" fn nan_hess(
+    _user: *mut c_void,
+    _x: *const DLManagedTensorVersioned,
+    h: *mut DLManagedTensorVersioned,
+) -> rgmin_status_t {
+    unsafe { cap_out(h) }.fill(f64::NAN);
+    rgmin_status_t::RGMIN_SUCCESS
+}
+
+/// A stationary point that the session cannot check for an unstable
+/// direction is a failed call with a reason, not a met tolerance.
+#[test]
+fn step_hess_reports_a_failed_check_for_an_unstable_direction() {
+    use rgmin::ffi::rgmin_solver_step_hess;
+    let ctrl = rgmin_control_t {
+        maxiter: 6,
+        gtol: 1e-8,
+        istep: 1.0,
+        memory: 0,
+        maxmove: 0.0,
+        noise_eps: 0.0,
+        noise_c: 0.0,
+        require_convergence: 0,
+        noise_eps_f: 0.0,
+        observer: None,
+        observer_user: std::ptr::null_mut(),
+    };
+    for method in [rgmin_method_t::RGMIN_NEWTON, rgmin_method_t::RGMIN_DOGLEG] {
+        let mut x = [0.0; 6];
+        let mut out = rgmin_report_t {
+            value: 7.0,
+            steps: 0,
+            grad_norm: 0.0,
+            stop: rgmin_stop_t::RGMIN_STOP_TOLERANCE,
+            converged: 0,
+        };
+        let status = unsafe {
+            let session = rgmin_solver_create(method, &ctrl, 6);
+            assert!(!session.is_null(), "{method:?}");
+            let xt = rgmin_tensor_borrow_cpu_f64(x.as_mut_ptr(), 6);
+            let status = rgmin_solver_step_hess(
+                session,
+                Some(cap_eval),
+                Some(cap_grad),
+                Some(nan_hess),
+                std::ptr::null_mut(),
+                xt,
+                &mut out,
+            );
+            rgmin_tensor_free(xt);
+            rgmin_solver_free(session);
+            status
+        };
+        assert_eq!(status, rgmin_status_t::RGMIN_INTERNAL_ERROR, "{method:?}");
+        let message = unsafe { std::ffi::CStr::from_ptr(rgmin_last_error()) }
+            .to_str()
+            .expect("UTF-8");
+        assert!(message.contains("not shown to be a minimum"), "{message}");
+        assert_eq!((x, out.value, out.converged), ([0.0; 6], 7.0, 0));
+    }
+}

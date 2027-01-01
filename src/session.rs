@@ -102,6 +102,38 @@ const GROMACS_CG_LINESEARCH: LineSearch = LineSearch::Wolfe {
     maxiter: crate::gromacs::GROMACS_CG_WOLFE_MAXITER,
 };
 
+/// Index of the smallest value, or `None` when one is not finite.
+fn lowest(values: impl Iterator<Item = f64>) -> Option<usize> {
+    let mut best: Option<(usize, f64)> = None;
+    for (i, value) in values.enumerate() {
+        if !value.is_finite() {
+            return None;
+        }
+        if best.is_none_or(|(_, least)| value < least) {
+            best = Some((i, value));
+        }
+    }
+    best.map(|(i, _)| i)
+}
+
+/// Whether a factorization shows that no eigenvalue of `h` is below `-tol`.
+/// `false` says nothing about them.
+///
+/// It takes the inertia of `h` with half of `tol` added to the diagonal. The
+/// other half covers the backward error of the factorization.
+fn no_eigenvalue_below(h: &Array2<f64>, tol: f64) -> bool {
+    let n = h.nrows();
+    let mut shifted: Vec<f64> = h
+        .indexed_iter()
+        .map(|((i, j), &v)| 0.5 * v + 0.5 * h[(j, i)])
+        .collect();
+    for i in 0..n {
+        shifted[i * n + i] += 0.5 * tol;
+    }
+    crate::ldl_inertia_with_backward_bound(&shifted, n)
+        .is_ok_and(|found| found.positive == n && found.backward_error < 0.5 * tol)
+}
+
 fn validate_fire_config(config: &FireConfig) -> Result<()> {
     // A negative C `int` widened to `size_t` lands above `isize::MAX`. It
     // would read as a delay no run reaches, so refuse it instead.
@@ -5535,30 +5567,35 @@ impl Solver {
         matches!(self.inner, Inner::Newton { .. } | Inner::Dogleg { .. })
     }
 
-    /// Lowest eigenpair of `hess` when it lies below the stationarity tolerance.
-    fn unstable_mode(&self, hess: &ndarray::Array2<f64>) -> Option<Array1<f64>> {
-        let n = hess.nrows();
-        if n == 0 || hess.ncols() != n || hess.iter().any(|v| !v.is_finite()) {
-            return None;
+    /// Lowest eigenvector of the `n` by `n` `hess` when its eigenvalue lies
+    /// below the stationarity tolerance.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::MinimumUnverified`] when the eigenvalues cannot be found.
+    fn unstable_mode(&self, hess: &Array2<f64>, n: usize) -> Result<Option<Array1<f64>>> {
+        if n == 0 {
+            return Ok(None);
+        }
+        let unverified = |what| Error::MinimumUnverified { what };
+        if hess.dim() != (n, n) {
+            return Err(unverified("the Hessian has the wrong shape"));
+        }
+        if hess.iter().any(|v| !v.is_finite()) {
+            return Err(unverified("the Hessian is not finite"));
         }
         let fro = crate::vecops::dot_iter(hess.iter().map(|&v| (v, v))).sqrt();
         let tol = self.control.gtol.abs().max(1.0e-6).max(1.0e-8 * fro);
+        if !tol.is_finite() {
+            return Err(unverified("the norm of the Hessian overflows"));
+        }
+        let failed = || unverified("the eigenvalue solve of the Hessian failed");
         let (value, vector) = if n <= 160 {
             let (evals, evecs) = sym_eig_jacobi(hess.clone());
-            let mut k = 0usize;
-            let mut best = f64::INFINITY;
-            for (i, lam) in evals.iter().enumerate() {
-                if *lam < best {
-                    best = *lam;
-                    k = i;
-                }
-            }
-            if !best.is_finite() {
-                return None;
-            }
-            (best, evecs.column(k).to_owned())
+            let k = lowest(evals.iter().copied()).ok_or_else(failed)?;
+            (evals[k], evecs.column(k).to_owned())
         } else {
-            struct Mat<'a>(&'a ndarray::Array2<f64>);
+            struct Mat<'a>(&'a Array2<f64>);
             impl ApplyHessian for Mat<'_> {
                 fn apply_hessian(&self, _x: ArrayView1<f64>, v: ArrayView1<f64>) -> Array1<f64> {
                     self.0.dot2(&v)
@@ -5568,9 +5605,7 @@ impl Solver {
             for i in 0..n {
                 seed[i] = ((i % 11) as f64) - 5.0;
             }
-            // `lowest_mode` returns a result. A failed Lanczos run is not a
-            // direction this kick can take.
-            let Ok(found) = crate::lowest_mode(
+            let ritz = crate::lowest_mode(
                 &Mat(hess),
                 seed.view(),
                 seed.view(),
@@ -5579,41 +5614,57 @@ impl Solver {
                     krylov: 48.min(n),
                     ..crate::EigenParams::default()
                 },
-            ) else {
-                return None;
-            };
-            (found.value, found.vector)
+            );
+            // A Ritz value is never below the lowest eigenvalue. It can show
+            // that a direction is unstable, but not that none is.
+            match ritz {
+                Ok(found) if found.value < -tol => (found.value, found.vector),
+                _ if no_eigenvalue_below(hess, tol) => return Ok(None),
+                _ => {
+                    let entries: Vec<f64> = hess.iter().copied().collect();
+                    let dense = crate::sym_eigh(&entries, n).map_err(|_| failed())?;
+                    let k = lowest(dense.values.iter().copied()).ok_or_else(failed)?;
+                    let vector = (0..n).map(|row| dense.vectors[row * n + k]).collect();
+                    (dense.values[k], vector)
+                }
+            }
         };
-        if value < -tol { Some(vector) } else { None }
+        Ok((value < -tol).then_some(vector))
     }
 
     /// Move off a converged saddle along the lowest Hessian mode, scaled to
     /// the per-atom cap. Analytic Hessian only; at most four kicks per solve.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::MinimumUnverified`] when the check for an unstable direction
+    /// fails, or the objective is not finite at the step along it.
     fn leave_saddle<O>(
         &mut self,
         obj: &O,
         x: &mut Array1<f64>,
         value: &mut f64,
         grad: &mut Array1<f64>,
-    ) where
+    ) -> Result<()>
+    where
         O: HessianObjective + ?Sized,
     {
         loop {
             let gnorm = self.stationarity_norm(x, grad);
             if gnorm > self.control.gtol || self.saddle_kicks >= 4 {
-                return;
+                return Ok(());
             }
             let mut hess = obj.hessian(x.view());
             if let Some(mask) = self.frozen_mask(hess.nrows()) {
                 mask.hold_hessian(&mut hess);
             }
-            let Some(mut mode) = self.unstable_mode(&hess) else {
-                return;
+            let Some(mut mode) = self.unstable_mode(&hess, x.len())? else {
+                return Ok(());
             };
             if let Some(mask) = self.frozen_mask(mode.len()) {
                 mask.clear(&mut mode);
                 if crate::vecops::nrm2(mode.view()) == 0.0 {
-                    return;
+                    return Ok(());
                 }
             }
             let cap = self
@@ -5622,8 +5673,10 @@ impl Solver {
             let step = scale_displacement_to_atom_cap(&mode, cap);
             let trial = obj.bounds().clip((&*x + &step).view());
             let (v, g) = obj.value_and_gradient(trial.view());
-            if !v.is_finite() || g.iter().any(|c| !c.is_finite()) {
-                return;
+            if !crate::step::finite(v, g.view()) {
+                return Err(Error::MinimumUnverified {
+                    what: "the objective is not finite along the unstable direction",
+                });
             }
             *x = trial;
             *value = v;
@@ -5647,7 +5700,7 @@ impl Solver {
         O: HessianObjective + ?Sized,
     {
         if self.saddle_escape_enabled() && self.stationarity_norm(x, &grad) <= self.control.gtol {
-            self.leave_saddle(obj, x, &mut value, &mut grad);
+            self.leave_saddle(obj, x, &mut value, &mut grad)?;
         }
         let gnorm = self.stationarity_norm(x, &grad);
         Ok(self.finish(

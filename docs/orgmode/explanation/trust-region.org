@@ -145,8 +145,19 @@ unset). At most four kicks in one solve. Each kick restarts the
 dogleg radius at max(istep, 1e-8), the radius a new dogleg session
 starts from. A lowest eigenvalue that is not below that floor still
 evaluated the Hessian, so a converged Newton or dogleg report costs
-one extra Hessian. ~newton-cg~ and ~newton-pcg~ do not take this
-path, and neither does a HiGHS feasible set.
+one extra Hessian.
+
+The check never passes by failing. A Hessian that is not finite, a
+failed eigenvalue solve and a kick to a point where the energy is not
+finite return ~Error::MinimumUnverified~, and ~x~ is the stationary
+point. Above 160 coordinates a Lanczos run looks for the mode first.
+Its value can only show that a mode is there, so when it finds none the
+inertia of the shifted Hessian, from one factorization with a bound on
+its backward error, shows that none exists. A dense eigenvalue solve
+decides when the factorization cannot.
+
+~newton-cg~ and ~newton-pcg~ do not take this path, and neither does a
+HiGHS feasible set.
 
 * Selecting it: ~newton-cg~ and ~newton-pcg~
 
