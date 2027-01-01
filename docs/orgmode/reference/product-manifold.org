@@ -174,8 +174,7 @@ The session dimension must equal the packed length.
 A product whose weights are not all one is stored as its chart.
 The caller's points, gradients, Hessians and reports stay in natural coordinates, and the reported gradient norm is the length in the product metric.
 A step on such a product fails with ~Error::ProductChart { what }~ while one of these settings is active:
-- the exponential preconditioner;
-- the Lindh model Hessian;
+- an installed geometry preconditioner;
 - rigid-motion projection of the whole vector (~set_project_rigid~);
 - with the ~highs~ feature, the HiGHS box and equalities.
 

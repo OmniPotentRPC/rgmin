@@ -45,15 +45,16 @@ recursion (Nocedal and Wright 7.4):
 with the standard scalar seed H0 = (s . y) / (y . y) I from the most
 recent pair, a one-parameter fit of the average curvature along the
 last step; positivity of that scalar is again the pair condition.
-An installed exponential preconditioner replaces that scalar.
-The middle product of the two-loop solves with the preconditioner,
-so the initial inverse Hessian is taken from it: ~H0 = P^{-1}~.
+An installed geometry preconditioner takes the place of that scalar.
+The middle product of the two-loop solves with it, so the initial
+inverse Hessian is ~H0 = (μ P)^{-1}~. @@rst::doc:`precon`@@ describes the
+matrix ~P~ and its energy scale ~μ~. The preconditioned method is that of
 Packwood, Kermode, Mones, Bernstein, Woolley, Gould, Ortner, and
 Csányi, /A universal preconditioner for simulating condensed phase
 materials/, J. Chem. Phys. 144, 164109 (2016)
 ([[https://doi.org/10.1063/1.4947024][10.1063/1.4947024]];
 @@rst::cite:`packwoodUniversalPreconditionerSimulating2016`@@).
-A dense pair or Lindh matrix passed into the two-loop still wins.
+A dense matrix passed into the two-loop still wins.
 With no preconditioner the scalar seed above is unchanged.
 Every dot and axpy in the crate's two-loop routes through the
 ~vecops~ seam, so the recursion is written once and the storage
@@ -68,9 +69,9 @@ The default session step is the line-search-free cap, not this
 geometry step. A HiGHS feasible set and a non-Euclidean manifold
 stay on their own paths.
 
-The initial scale is selected from the size of the nominal steepest
-trial. A trial that exceeds the per-atom cap by at least 64 times
-receives one directional-curvature probe; ordinary trials start from
+Without a preconditioner the initial scale is selected from the size of
+the nominal steepest trial. A trial that exceeds the per-atom cap by at
+least 64 times receives one directional-curvature probe; ordinary trials start from
 ~H0 = 0.1 I~ without spending that force call. The probe is
 ~x + 0.01 u~, with ~u~ the unit force, clipped to the objective
 bounds before it is evaluated. The quotient divides by the
@@ -83,20 +84,24 @@ The stiffness probe uses monotone energy acceptance. An ordinary
 start admits an energy below the largest of the last five accepted
 values.
 
-An installed exponential preconditioner replaces that scalar seed.
-The two-loop applies ~P^{-1}~ in its place, and a reset that would
-have stepped along ~h0~ times the force steps along ~P^{-1}~ times
-the force. The negative-curvature step and the short fallback after
-ten halvings keep the coefficients 1000 and one tenth, applied to
-~P^{-1}~ times the force. A failed solve with ~P~ falls back to the
-scalar seed. The per-atom cap still limits the displacement.
+An installed geometry preconditioner takes the place of that scalar
+seed and of the probe. The two-loop applies ~(μ P)^{-1}~, and a reset
+that would have stepped along ~h0~ times the force steps along the
+preconditioned force ~(μ P)^{-1} F~. The negative-curvature step and the
+short fallback after ten halvings keep the coefficients 1000 and one
+tenth, applied to the preconditioned force. A failed solve falls back
+to the scalar seed. The per-atom cap still limits the displacement.
 
 An uncapped direction longer than the cap, or one that opposes the
 force, also clears the memory and replaces the direction with that
-capped seed. The trial is kept when the energy rises by at most
-1e-8. The step is halved at most ten times. If none of those trials
-pass, the memory is cleared and a short steepest step, one tenth of
-the preconditioned force and then the cap, is taken.
+capped seed. With a preconditioner a direction that descends and is
+only too long gives a dogleg instead. The step goes along the
+preconditioned force, shortened to the cap where it is longer, and from
+its end toward that direction until it reaches the cap. The trial is
+kept when the energy rises by at most 1e-8. The step is halved at most
+ten times. If none of those trials pass, the memory is cleared and a
+short steepest step, one tenth of the preconditioned force and then the
+cap, is taken.
 
 * The capped step
 
@@ -106,21 +111,23 @@ step is capped. The geometry step above runs when the caller has
 opted into ~Wolfe~ and also set a per-atom cap.
 
 The direction is the same two-loop. The initial inverse Hessian is
-the Nocedal-Wright scale ~(s · y) / (y · y)~ on the latest stored
-pair (equation 7.20)
+the Nocedal-Wright scale ~(s · y) / (y · y)~ of the last step
+(equation 7.20)
 @@rst::cite:`nocedalNumericalOptimization2006`@@.
-An installed exponential preconditioner still replaces that scalar.
-The step is then shortened so the longest per-atom displacement is
-at most the caller's cap. The cap is the only length in the rule.
-An empty memory has no curvature yet, so the step follows the force
-and has that length. A direction that is not a descent direction
-clears the memory and does the same. A pair with ~s · y~ below the
-usual relative-curvature gate is not stored. A pair that passes the
-gate is kept when the step was shortened: the cap changes the
-length, and the stored pairs still describe the curvature.
+The first step takes that scale from one finite difference along the
+force. An installed geometry preconditioner takes the place of both.
+
+A direction that moves an atom by the cap or more, or that opposes the
+force, clears the memory. The step is then the initial inverse Hessian
+times the force, shortened to the cap where it is longer. With a
+geometry preconditioner a direction that descends and is only too long
+gives the dogleg of the geometry step. After a step of negative
+curvature the memory is cleared too, and the step follows the force up
+to the cap. The cap is the only length in the rule.
 
 One evaluation is taken at the trial. A non-finite quasi-Newton
-trial is retried once along the force. A second non-finite trial
+trial is retried once along the initial inverse Hessian times the
+force. A second non-finite trial
 leaves the point and the pairs as they were. ~Lbfgs::ftol~, when
 positive, still ends the relaxation after a step that decreases
 the value by little.
