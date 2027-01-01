@@ -1,1 +1,0 @@
-`Lindh::hessian` and `Ff::hessian` return a dense model Hessian for the free atoms. The matrix omits `c_stab` and `mu`. Its entries have units of eV per square angstrom for Lindh and the units of the supplied curvatures for bonded terms. Call `rgmin_precon_hessian` in C, `Precon::hessian` in C++ or `rgmin.lindh_hessian` in Python.

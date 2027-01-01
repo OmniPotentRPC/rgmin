@@ -1,1 +1,0 @@
-`SaddleClimb` picks the modes that `prfo_restricted` climbs in a saddle search of a cluster. It never climbs a turn or a shift of all the atoms together, also with held atoms, and it keeps climbing the same mode when another one becomes the lowest. The tutorial "Saddle" shows a whole search.

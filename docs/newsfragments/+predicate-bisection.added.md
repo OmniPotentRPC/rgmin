@@ -1,1 +1,0 @@
-`root::bisect_predicate` finds the place where a yes/no question changes its answer. Midpoints are arithmetic or geometric, and the search goes to neighbouring floating-point numbers, to a tolerance, or through a number of halvings. Both sides of the change come back.

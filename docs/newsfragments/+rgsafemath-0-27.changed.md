@@ -1,1 +1,0 @@
-rgmin uses `rgsafemath-core` 0.27.1, which minimage 0.6 asks for. No result changed in the recorded trajectories of all methods, nor in matrix products, eigenvalues, the Gaussian-process minimizer and the Laplace integrals, down to the last bit on an x86-64 processor with AVX-512.
