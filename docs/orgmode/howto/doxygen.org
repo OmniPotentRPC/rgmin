@@ -22,7 +22,7 @@ cd docs/source
 doxygen Doxyfile_doxyyoda.cfg
 #+end_src
 
-Output lands in ~docs/doxygen-html/html/~. The Doxyfile points at
+Output is written to ~docs/doxygen-html/html/~. The Doxyfile points at
 
 - ~docs/doxyYoda/html/header.html~
 - ~docs/doxyYoda/html/footer.html~

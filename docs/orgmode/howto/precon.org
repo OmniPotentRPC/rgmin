@@ -90,17 +90,16 @@ Kermode 2019.
 
 ~ExpParams::with_cell~, ~LindhParams::with_cell~ and
 ~FfParams::with_cell~ take three lattice vectors in rows, in Å, at any
-angle. A row of zeros leaves its axis open: a slab has two vectors, a
+angle. A row of zeros leaves its direction non-periodic: a slab has two vectors, a
 chain one. ~with_lengths~ is the short form for an orthorhombic box.
 ~bonded_terms_in_cell~ finds the bonds and angles of the bonded metric
 in the same cell.
 
-In a cell so small that a pair of atoms has several images below the
+In a small cell where a pair of atoms has multiple images below the
 cutoff, the list for Exp needs the distances of all of them. A full list
-such as the one of ASE's ~neighbor_list~ has them. A list that names every
-bond once has to name the two atoms of a pair in the same order for all
-of its images, because the order tells the two directions of a bond
-apart.
+such as ASE's ~neighbor_list~ supplies them. A half list listing each
+bond once has to order the two atoms of a pair consistently across all
+of its images, since that ordering distinguishes the two directions of a bond.
 
 In C the vectors stand beside the record:
 
@@ -117,8 +116,8 @@ rgmin_solver_set_precon_lattice(solver, &p, lattice);
 ~rgmin::Precon::lattice(rows)~ is the C++ form. Set the vectors or the
 box lengths, not both.
 
-Frozen atoms take part in one of two ways. Coordinates that
-~Solver::set_frozen~ holds stay in the vector, and the session leaves
+Frozen atoms take part in one of two ways. Coordinates marked by
+~Solver::set_frozen~ stay in the vector, and the session leaves
 them out of the matrix of every metric. Atoms that are not in the vector
 are the ghosts of the Lindh metric: ~Ghost~ in Rust, ~ghost_z~ and
 ~ghost_pos~ in C, ~Precon::ghosts~ in C++. Their bonds, angles and

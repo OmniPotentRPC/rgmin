@@ -9,7 +9,7 @@ used only when that step must sit in a feasible set: an L_inf trust
 region, a box on =x + p=, and optional linear equalities.
 
 The QP is =min 1/2 ||p - d||^2= with =d = -H g= and =Q = I=. A dense
-compact Hessian is not formed; that matrix is indefinite after a tiny
+compact Hessian is not formed; that matrix is indefinite after a short
 accepted step and =Highs_run= does not return.
 
 Unconstrained, =highs_step= is the two-loop direction. A box or trust

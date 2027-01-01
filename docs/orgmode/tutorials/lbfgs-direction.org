@@ -9,7 +9,7 @@ The starting matrix ~H0~ is the argument of ~LbfgsPairs::direction~, and it take
 
 The example first checks the empty memory, where the direction is ~-gamma g~. It then pushes one pair, compares the direction with the one ~Lbfgs::two_loop~ gives for the same pair, and finishes by checking that a diagonal and the callback that applies it agree.
 
-The listing is ~examples/tutorial_lbfgs_direction.rs~, whole. Continuous integration runs it, so it is the program as it builds.
+The listing is ~examples/tutorial_lbfgs_direction.rs~, whole. Continuous integration executes this exact file.
 
 #+INCLUDE: "../../../examples/tutorial_lbfgs_direction.rs" src rust
 

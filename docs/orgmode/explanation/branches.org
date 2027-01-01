@@ -46,7 +46,7 @@ A point before the last station only carries the next prediction.
 
 * Chord corrections
 
-~chord_newton~ keeps one factored Jacobian for several steps. A step then
+~chord_newton~ keeps one factored Jacobian across multiple steps. A step then
 costs one residual and one backsolve. The iteration converges linearly,
 at about the relative error of the Jacobian, to the root of the exact
 residual (Kelley 1995, chapter 5,
@@ -58,7 +58,7 @@ present one stops contracting.
 Newton-GMRES and the other Krylov methods of the crate solve the same
 equations with products alone. They fit when a product is cheap and the
 spectrum is clustered. The chord iteration fits when the Jacobian is
-small enough to factor and its assembly dominates, because the same
+small enough to factor and its assembly dominates; the same
 factor also gives the inertia that tells a saddle of index one from the
 others.
 
@@ -95,16 +95,16 @@ elimination shows that ~H~ is positive definite up to the backward error
 of the factorization (Higham 2002, section 10.1,
 [[https://doi.org/10.1137/1.9780898718027][10.1137/1.9780898718027]]) @@rst::cite:`highamAccuracyStabilityNumerical2002`@@.
 Every negative eigenvalue of ~A~ is then one of the small matrix ~S~,
-which ~BunchKaufman~ factors with pivoting (Bunch and Kaufman 1977,
+which ~BunchKaufman~ factors with diagonal pivot selection (Bunch and Kaufman 1977,
 [[https://doi.org/10.1090/S0025-5718-1977-0428694-0][10.1090/S0025-5718-1977-0428694-0]]) @@rst::cite:`bunchStableMethodsCalculating1977`@@.
 
-A band factorization with symmetric pivoting over all rows does not need
+A band factorization with symmetric row-and-column interchanges over all rows does not need
 to know where the negative directions are. Its interchanges widen the
 band, and keeping them inside a bounded one costs an extra reduction
 after every pivot (Irony and Toledo 2006,
 [[https://doi.org/10.1137/040610106][10.1137/040610106]]) @@rst::cite:`ironySnapbackPivotingMethod2006`@@.
-Here the host knows a small set of rows that holds them, and a wrong
-guess is an error, not a wrong inertia. ~elimination_flops~ counts the
+Here the host knows a small set of rows that contains them, and a wrong
+guess returns an error instead of a false inertia. ~elimination_flops~ counts the
 work for an envelope, about ~n b²~ for ~n~ rows of half-bandwidth ~b~
 against ~n³ / 3~ for a dense factorization.
 
@@ -125,5 +125,5 @@ when the diagonal blocks outweigh the couplings (Robert 1969,
 [[https://doi.org/10.1016/0024-3795(69)90029-9][10.1016/0024-3795(69)90029-9]]) @@rst::cite:`robertBlocsHmatricesConvergence1969`@@.
 The high frequencies satisfy that. ~partitioned_inverse_bounds~ joins
 them with the exact inverse of the small matrix ~S~. The bounds are
-evaluated in ~f64~ without outward rounding, and they cover the dropped
-couplings, not the rounding of the factorization.
+evaluated in ~f64~ without outward rounding, and they cover only the dropped
+couplings while leaving factorization roundoff unbounded.

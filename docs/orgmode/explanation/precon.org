@@ -8,7 +8,7 @@ Three sparse symmetric positive definite matrices share one
 conjugate-gradient solver and one rule for the matrix and its energy
 scale between the steps of a session. Exp is preconditioned by an
 incomplete Cholesky factor. Lindh and the bonded metric are
-preconditioned by the inverses of their 3 by 3 diagonal blocks, because
+preconditioned by the inverses of their 3 by 3 diagonal blocks;
 the stiff bonds of an atom couple its three coordinates.
 
 ** Exp
@@ -27,11 +27,11 @@ distances gives every pair its nearest image. ~r_nn~ is the largest
 per-atom nearest-neighbour distance, where the own image of an atom is a
 neighbour too.
 
-Because ~P = A ⊗ I_3~ is the Kronecker product of an ~N × N~ scalar
+Because ~P = A (x) I_3~ is the Kronecker product of an ~N x N~ scalar
 graph matrix ~A~ with ~I_3~, ~Exp~ stores ~A~ once in scalar CSR form
 (~2 E + N~ entries rather than ~3 (2 E + N)~) and applies each row to
 all three Cartesian components at once, which cuts CSR memory and
-matrix-vector bandwidth by ~3×~. The sums of a row run in a fixed order
+matrix-vector memory traffic by ~3x~. The sums of a row run in a fixed order
 and the weights use one portable libm, so the matrix and a product have
 the same bits on every host.
 
@@ -43,10 +43,10 @@ van der Vorst, Math. Comp. 31, 148 (1977),
 https://doi.org/10.1090/S0025-5718-1977-0438681-4) on fixed 1,024-atom
 diagonal blocks of ~A~, with ~ExpPcKind::Jacobi~ retained as an opt-in
 diagonal preconditioner. The entries of the factor below the diagonal
-are single precision. On 3×3×3, 4×4×4, and 6×6×6 copper vacancy
+are single precision. On 3x3x3, 4x4x4, and 6x6x6 copper vacancy
 Morse supercells (107, 255, and 863 atoms; Makri, Ortner, and Kermode,
 J. Chem. Phys. 150, 094109 (2019), https://doi.org/10.1063/1.5064465),
-~BlockIc0~ holds the full global IC(0) factor in a single block and
+~BlockIc0~ stores the full global IC(0) factor in a single block and
 cuts cold PCG iterations from 20, 25, and 36 down to 8, 9, and 12.
 
 ** Lindh
@@ -81,8 +81,8 @@ therefore the free block of the matrix of all its atoms.
 
 A straight angle has no plane of its own, and it bends in two. The
 second plane fades in where the angle is within 10 degrees of straight.
-A torsion has no value where one of its legs lies on the axis. It fades
-out between 20 and 10 degrees of the leg from the axis.
+A torsion has no value where one of its legs is collinear with the central bond. It fades
+out between 20 and 10 degrees from that central bond.
 
 The terms are added in the order of the atom numbers, and the
 exponential is the portable libm, so the bits of the matrix depend on
@@ -91,7 +91,7 @@ neither the thread count nor the host.
 The solves of this metric and of the bonded one are preconditioned by
 the inverses of the 3 by 3 diagonal blocks. A block that is almost
 singular, with a leading minor below 1e-12 in units of its largest
-diagonal entry, has the inverse of its diagonal instead. The rule holds
+diagonal entry, has the inverse of its diagonal instead. The rule applies
 in any unit of energy and length.
 
 ** Bonded metric
@@ -149,7 +149,7 @@ itself ~rtol~ is 1e-3, because the matrix is a model there and a closer
 solve with it saves no step. With a scale of the caller, and for a matrix
 outside of a session, it is ~DEFAULT_PRECON_RTOL = 1e-8~. ~with_rtol~
 sets another tolerance. A metric keeps the vectors of its solves, so a
-further solve allocates its result and nothing else. With
+further solve allocates only its result vector. With
 ~with_warm_start(true)~, the default, a solve starts from the multiple
 of the last solution that is closest to the new one in the norm of ~P~,
 when that start leaves less than 95 % of the residual. A clone of a
@@ -169,7 +169,7 @@ gives it ~t~ threads. A metric without a number uses the Rayon pool that
 its caller runs on, and ~with_threads(1)~ keeps it on one thread there.
 
 The loops of a product and of a solve are cut into pieces of about
-20 µs, because waking a thread for less work costs more than it saves.
+20 µs; waking a thread for less work costs more than it saves.
 Exp also computes its weights and its incomplete factor on these
 threads. The assembly of the Lindh and of the bonded metric runs on the
 calling thread. A metric below ~N_PAR_EXP_APPLY~, ~N_PAR_EXP_SOLVE~,
@@ -191,7 +191,7 @@ Nonlinear CG needs the inner product that defines conjugacy, and that is
 the one of ~P~. The search direction starts from ~-P^{-1} g~. The same
 ~μ~ that scales ~P~ scales the direction, so the first trial step along
 it is order 1. Opening the line search at the control step (0.01 in the
-bench) spends several extrapolations climbing back to that step. The
+bench) spends multiple extrapolations climbing back to that step. The
 opening trial is Nocedal-Wright equation 3.60, and 1 on the first
 iteration when a metric is installed. A rebuilt ~P~ restarts the
 recurrence at steepest descent because the stored ~P^{-1} g~ was formed
@@ -212,7 +212,7 @@ scale, in a way that depends on the method.
 
 L-BFGS forms each direction anew from its pairs and from ~H_0~, so the
 matrix and the scale can change at every step. A session assembles the
-matrix at every point it steps from, because a stiff bond that has turned
+matrix at every point it steps from; a stiff bond that has turned
 is soft along its old direction. The scale comes from the last step. With
 its displacement ~s~ and the change ~y~ of the gradient over it,
 
@@ -221,9 +221,9 @@ its displacement ~s~ and the change ~y~ of the gradient over it,
 #+end_example
 
 (Oren and Luenberger, Management Science 20, 845 (1974),
-https://doi.org/10.1287/mnsc.20.5.845). This is the ratio of the length of
+https://doi.org/10.1287/mnsc.20.5.845). That ratio is the length of
 ~y~ to the length of ~s~ in the metric, over the cosine of the angle
-between them. The cosine counts as at least 0.1, because a step at right
+between them. The cosine counts as at least 0.1; a step at right
 angles to its change of the gradient would show a scale without bound. A
 step of negative curvature gives the size of that curvature. One loose
 solve gives ~yᵀ P⁻¹ y~ to about 1e-3. The first step has no step before
@@ -245,8 +245,8 @@ the other force calls. ~with_recalc_mu(true)~ assembles and probes at
 every step of any session.
 
 ASE's ~estimate_mu~ replaces a value below 1 with 1. rgmin keeps the
-estimate by default, because that floor is in eV/Å² and so depends on the
+estimate by default; that floor is in eV/Å² and so depends on the
 units of energy and length. ~ExpParams::floor_mu~,
 ~Solver::set_exp_mu_floor~ and ~rgmin_solver_set_exp_mu_floor~ turn it
-on. An estimate that is not finite leaves the previous scale, or 1 if
-there is none.
+on. An estimate that is not finite leaves the previous scale, or 1 when
+none exists.

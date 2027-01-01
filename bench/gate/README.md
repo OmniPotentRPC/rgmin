@@ -40,7 +40,7 @@ Optional columns: `pot_s`, `overhead_us_per_iter`, `endpoint`,
 `reference`, `dim`, `threads`. `converged` is `0` or `1`. `endpoint` is
 a path. `reference` is either an energy or a path. `dim` is the
 free coordinate count: three times the number of moving atoms, with
-frozen atoms excluded, because `fmax` and the energy bound cover only
+frozen atoms excluded; `fmax` and the energy bound cover only
 those atoms. The data profile uses that same count as `n`. `threads`
 is a worker count. When the same `(system, method, seed)` is reported at more than
 one `threads` value, those rows must agree on `converged`, `calls`,
@@ -67,7 +67,7 @@ success. An unconverged run is right-censored at its call count.
 Inside a pair, both runs converging in the same basin is an informative
 start. Both converging in different basins is a basin split: the
 summary prints the count and a Clopper-Pearson interval, and the start
-is left out of the call comparison. It is not a loss. Without
+is left out of the call comparison rather than counted as a loss. Without
 endpoints the match is labelled `energy-only`.
 
 The energy window is `--e-tol` (default `1e-4` eV) when the atom count
@@ -159,8 +159,8 @@ pair is undecided, and the pair line says `forced=yes`. At
 the interval excludes `0.5 - --margin` (default margin `0`): the lower
 end above that value passes, the upper end below it fails. The summary
 prints `starts_used` and the per-system win, loss, indeterminate and
-split counts. Several pairs fail the run if any pair fails, and leave
-it undecided if any pair is undecided. A rank-invariance mismatch also
+split counts. With multiple pairs, any failing pair fails the run, and
+any remaining undecided pair leaves it undecided. A rank-invariance mismatch also
 fails the run. No pairs is undecided.
 
 Exit codes: `0` pass, `1` fail, `2` undecided. A contract error or an
@@ -170,8 +170,8 @@ argument error prints to stderr and exits `3`.
 
 `--jobs` computes the per-method Kaplan-Meier curves on a pool and
 joins them in method-name order. The BCa resamples are not
-parallelised, so the summary does not depend on `--jobs`. There is no
-strong-scaling table. The limiter is that serial `scipy.stats.bootstrap`
+parallelised, so the summary does not depend on `--jobs`. No
+strong-scaling table is included. The limiter is that serial `scipy.stats.bootstrap`
 call.
 
 ## Plots

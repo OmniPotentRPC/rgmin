@@ -32,17 +32,17 @@ fire: 50 steps, 51 force calls, E = -1396.172302 eV, fmax = 0.009318 eV/Å
 fire2: 42 steps, 46 force calls, E = -1396.172349 eV, fmax = 0.009145 eV/Å
 #+end_example
 
-~trace.csv~ holds one row per step: method, step, force calls so far, energy, and the largest per-atom force.
+~trace.csv~ records one row per step: method, step, force calls so far, energy, and the largest per-atom force.
 Row 0 is the start.
 
 ** How the loop works
 
-#+CAPTION: The host owns the loop, and one step may ask for several force calls.
+#+CAPTION: The host drives the loop, and one step may ask for multiple force calls.
 [[file:../../figures/relax-morse/session_loop.png]]
 
 The example never hands the whole job to the library.
-It builds a ~Solver~ session, then calls ~step~ until the force is small enough, the way a geometry host such as eOn drives an optimizer.
-This is the core of ~examples/relax_morse.rs~ with the printing left out:
+The driver constructs a ~Solver~ session, then calls ~step~ until the force is small enough, the way a geometry host such as eOn drives an optimizer.
+The listing extracts the core of ~examples/relax_morse.rs~ with printing omitted:
 
 #+begin_src rust
 let mut solver = Solver::new(method, control, x0.len());

@@ -33,7 +33,7 @@ fcc ~a=3.615~ repeated ~(4, 4, 4)~, rattled the same way.
 
 A run is converged only when the maximum force is below 0.01 eV/Å and
 the largest distance from the centroid stays under twice the start
-value. The other count is dissociations. Medians below are over the
+value. The other count is dissociations. Medians in the table cover the
 converged runs. ~ase-lbfgs~ uses ~alpha=70~. ~ase-lbfgs-a10~ uses
 ~alpha=10~.
 

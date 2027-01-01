@@ -31,8 +31,8 @@ Required columns:
 
 Optional: ~pot_s~, ~overhead_us_per_iter~, ~endpoint~, ~reference~,
 ~dim~, ~threads~. ~dim~ is the free coordinate count, three times the
-number of moving atoms. Frozen atoms are excluded, because ~fmax~ and
-the energy bound cover only those atoms. ~reference~ is an energy, or
+number of moving atoms. Frozen atoms are excluded; ~fmax~ and
+the energy bound cover only moving atoms. ~reference~ is an energy, or
 a path to an endpoint file. An endpoint file has optional ~energy~ and
 ~cell~ lines, then ~x y z~. A zero cell is a free cluster.
 
@@ -102,8 +102,8 @@ indeterminate and split counts.
 
 ~--boundary agrapa~ uses one signed approximate-GRAPA stake from
 Waudby-Smith and Ramdas, J. R. Stat. Soc. B (2024),
-doi:10.1093/jrsssb/qkad009, clipped at 3/4 of full Kelly. It is not the
-hedged capital process. The time-uniform guarantee is the sequential
+doi:10.1093/jrsssb/qkad009, clipped at 3/4 of full Kelly, using a single signed
+stake rather than the hedged capital process. The time-uniform guarantee is the sequential
 test of Wald, Ann. Math. Stat. 16, 117 (1945),
 doi:10.1214/aoms/1177731118.
 

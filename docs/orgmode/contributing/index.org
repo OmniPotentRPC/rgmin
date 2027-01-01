@@ -92,7 +92,7 @@ cargo +1.91.1 clippy --locked --all-targets --features capi,par,highs,slepc,prim
 
 Run the same five commands with ~+stable~ for the second toolchain.
 
-CI also builds and tests in release with Rust 1.93.0 and 1.94.1, which ship LLVM 21.
+CI also builds and tests in release with Rust 1.93.0 and 1.94.1, which include LLVM 21.
 Its loop vectorizer once crashed on rgmin, and the debug builds above never run it:
 
 #+begin_src bash

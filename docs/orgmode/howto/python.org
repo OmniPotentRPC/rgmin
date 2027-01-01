@@ -31,7 +31,7 @@ This binding's L-BFGS follows ASE's length control and keeps the pairs. ~LBFGS(e
 
 * Model Hessian
 
-Both packages have ~lindh_hessian~, the model Hessian of Lindh, Bernhardsson, Karlström and Malmqvist in eV/Å². It needs positions and atomic numbers and no calculator, and it serves as the start matrix of a quasi-Newton method.
+Both packages have ~lindh_hessian~, the model Hessian of Lindh, Bernhardsson, Karlström and Malmqvist in eV/Å². It needs positions and atomic numbers with no calculator and returns the start matrix of a quasi-Newton method.
 
 #+begin_src python
 from ase.build import molecule
@@ -41,7 +41,7 @@ atoms = molecule("CH3CH2OH")
 hessian = lindh_hessian(atoms.positions, atoms.numbers)
 #+end_src
 
-~cell~ and ~pbc~ take the cell and the periodic axes of an ASE object. ~fixed~ is a mask or the indices of atoms that do not move: they act on the other atoms and have no rows in the matrix.
+~cell~ and ~pbc~ take the cell and the periodic boundary flags of an ASE object. ~fixed~ is a mask or the indices of atoms that do not move: they act on the other atoms and have no rows in the matrix.
 
 #+begin_src python
 from ase.build import fcc111
@@ -60,7 +60,7 @@ PyPI has this wheel as =rgmin=: =python -m pip install 'rgmin[ase]'= installs it
 
 The repository root builds the same wheel with scikit-build-core. CMake fetches Corrosion 0.6.1 from GitHub and compiles the =capi= static library. It needs a C++17 compiler, CMake 3.15 or newer, Ninja, and Rust 1.91.1 or newer.
 
-From the repository root, =python -m pip install '.[ase,test]'= builds it with ASE and the test extras. Both wheels install a package named =rgmin=, so an environment holds one of them.
+From the repository root, =python -m pip install '.[ase,test]'= builds it with ASE and the test extras. Both wheels install a package named =rgmin=, so an environment installs one of them.
 
 =SolverConfig= checks every keyword once. An unknown name raises =ValueError= and lists the names that are accepted. =memory=, =maxiter=, =linesearch_maxiter=, and =extra_updates= have to be Python integers. Other numeric options have to be finite.
 

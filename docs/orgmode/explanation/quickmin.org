@@ -10,7 +10,7 @@ reference update is
 : v := v + Δt F
 : Δx = Δt v
 
-~quickmin_baseline~ is that update and nothing else. A negative
+~quickmin_baseline~ executes only that update. A negative
 projection takes the second branch, so the velocity that enters the
 Euler kick has no component opposing ~F~. A zero force has no
 direction and takes the same branch.
@@ -70,7 +70,7 @@ difference.
 On ~E = λ x² / 2~ with the projection inactive, the step is the
 symplectic Euler map with characteristic polynomial
 ~r² - (2 - h) r + 1~, ~h = Δt² λ~. Its roots stay on the unit circle for
-~0 ≤ h ≤ 4~, so ~Δt < 2 / sqrt(λ_max)~ is the stability limit. A step
+~0 <= h <= 4~, so ~Δt < 2 / sqrt(λ_max)~ is the stability limit. A step
 from rest moves ~Δt² F~ and lowers the energy exactly when ~h < 2~;
 with ~λ̂~ equal to the mode's curvature, ~c < sqrt(2)~ keeps that.
 With a kept velocity ~v = c F~ the step length along ~F~ is

@@ -8,12 +8,12 @@ and radii over the reals, `Real.sqrt` in the boundary root rather
 than a named-root hypothesis, actual limits for the termination
 envelopes, and the Gram positive-semidefiniteness of the sketch as a
 matrix theorem. Check it with ~lake exe cache get && lake build~ in
-~proofs/lean/~; the cache makes Mathlib a download, not a compile.
+~proofs/lean/~; the cache downloads prebuilt Mathlib artifacts instead of compiling them.
 
-The division of labor is deliberate. The Lean side proves the exact
+The division of labor is deliberate. The Lean side establishes the exact
 algebra and the budget envelopes: facts about the formulas, true in
-every execution. The Rust tests hold the floating-point
-implementation to those facts at concrete tolerances. A claim without
+every execution. The Rust tests check the floating-point
+implementation against those facts at explicit tolerances. A claim without
 a row in both columns is an opinion.
 
 | Theorem (Rgmin.*)                  | Pins                                              | Code                          | Rust test                                          |
@@ -22,7 +22,7 @@ a row in both columns is an opinion.
 | ~zoom_shrinks~                     | bracket loses >= 10 percent per step              | ~linesearch/zoom.rs~          | (same)                                             |
 | ~width_envelope~, ~_tendsto~       | geometric width envelope, and it reaches zero     | ~linesearch/zoom.rs~          | (same)                                             |
 | ~armijo_strict~                    | an accepted point strictly improves               | ~linesearch/conditions.rs~    | ~armijo_and_curvature_match_xtsci~                 |
-| ~boundary_on_sphere~               | the boundary root lands on the trust sphere       | ~hvp.rs::boundary_tau~        | ~negative_curvature_walks_to_the_trust_boundary~   |
+| ~boundary_on_sphere~               | the boundary root lies on the trust sphere        | ~hvp.rs::boundary_tau~        | ~negative_curvature_walks_to_the_trust_boundary~   |
 | ~boundary_tau_nonneg~              | a boundary exit never retracts                    | ~hvp.rs::boundary_tau~        | (same)                                             |
 | ~ray_further_is_lower~             | negative curvature: boundary is optimal greed     | ~hvp.rs::steihaug_pcg~        | (same)                                             |
 | ~step_scale_invariant~             | CG step ignores preconditioner scale              | ~hvp.rs::steihaug_pcg~        | ~nystrom_flattens_a_decaying_spectrum~             |

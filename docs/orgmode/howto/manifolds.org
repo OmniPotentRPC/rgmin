@@ -49,13 +49,13 @@ vector: ~project~, ~retract~, ~transport~. Citations:
 | ~MultinomialDoublyStochastic { n }~, ~MultinomialSymmetric { n }~ | row-major ~n x n~, length ~n^2~ | ~X odot exp(V oslash X)~, then Sinkhorn |
 | ~SphereComplex { n }~ | interleaved ~(re, im)~, length ~2 n~ | ~(x+v)/norm(x+v)~ |
 | ~CenteredMatrix { m, n, rows }~ | row-major ~m x n~, length ~m n~ | ~X + U~, then center |
-| ~Product~ | the factor packings end to end | each factor's retraction |
+| ~Product~ | concatenated factor packings | each factor's retraction |
 
 An isolated molecule or cluster lives on ~RigidQuotient~
 (~R^{3N}/SE(3)~): Sella Cartesian ~fix_translation~ plus
 ~fix_rotation~ (Hermes, Sarsfield, Zádor, JCTC 2022,
 doi:10.1021/acs.jctc.2c00395). ~MwRigid~ is the same quotient
-with the Page–McIver mass-weighted metric used by Sella IRC and
+with the Page-McIver mass-weighted metric used by Sella IRC and
 gpr_optim ~IRCDriver~ (doi:10.1063/1.454172,
 doi:10.1063/1.434152). Call ~set_masses~ or ~MwRigid::with_masses~
 with N atomic masses. In ~q~ a translation is ~sqrt(m_i) d~ and a
@@ -180,7 +180,7 @@ solver.set_product([
 ])?;
 #+end_src
 
-A point is the factor points end to end, here a position ~p~ and then a unit normal, of length ~2 n~.
+A point concatenates the factor points, here a position ~p~ and then a unit normal, of length ~2 n~.
 The weight of a factor fixes how its steps are measured against those of the others.
 For a position in length units next to a unit vector, take \(w_p = \ell^{-2}\) for a length \(\ell\) over which the objective changes, and the iterates no longer depend on the unit of length.
 @@rst::doc:`../explanation/product-manifold`@@ derives that choice, and @@rst::doc:`../reference/product-manifold`@@ lists the operations of every factor kind.
@@ -277,8 +277,8 @@ The Riemannian Hessian adds the Weingarten term, which removes the dependence on
   TRIC coordinates use a different chart with the same packing here.
 - ~MwRigid~ is the same 3N packing of ~q = sqrt(m) x~. Masses are
   per atom (length N). A translation in that chart is ~sqrt(m_i) d~
-  and a rotation is ~w × q_i~. The IRC path itself is steepest
-  descent in that metric, not a separate token.
+  and a rotation is ~w × q_i~. The IRC path runs steepest
+  descent in that metric using the same token.
 - ~So3~ is a 9-vector, row-major. The tangent projection returns
   the embedded vector ~R Omega~, not the skew factor alone.
 - ~Se3~ is twelve numbers: the same 9-vector, then a translation.
@@ -288,33 +288,33 @@ The Riemannian Hessian adds the Weingarten term, which removes the dependence on
   projection ~U - X sym(X^T U)~, QR retraction. A 3N cluster is
   not this packing.
 - ~Oblique { n, m }~ is manopt ~obliquefactory~: product of ~m~
-  unit spheres in ~R^n~, column-major ~n m~. It is not the
-  sphere and not a 3N cluster.
+  unit spheres in ~R^n~, column-major ~n m~. Distinct from the
+  sphere and from a 3N cluster.
 - ~Multinomial~ is manopt ~multinomialfactory~ at ~m = 1~: the
   relative interior of the simplex with the Fisher metric.
   Length ~n >= 2~.
 - ~ComplexCircle { n }~ is manopt ~complexcirclefactory(n)~:
   interleaved ~(re, im)~ pairs, length ~2 n~. Each pair is
-  independently unit-modulus. It is not the sphere \(S^{2n-1}\)
-  and not a 3N cluster.
+  independently unit-modulus. Distinct from the sphere \(S^{2n-1}\)
+  and from a 3N cluster.
 - ~Symmetric~ is manopt ~symmetricfactory~: an ~n x n~ real
   symmetric matrix packed row-major (~n^2~). Projection is
   symmetrization. Retraction is ~X + U~. Transport is the
-  identity. It is not the SPD cone and not a 3N cluster.
+  identity. Distinct from the SPD cone and from a 3N cluster.
 - ~SkewSymmetric~ is manopt ~skewsymmetricfactory~: an ~n x n~
   real skew-symmetric matrix packed row-major (~n^2~, ~n >= 2~).
   Projection is ~multiskew~ (~0.5 (A - A^T)~). Retraction is
-  ~X + U~. Transport is the identity. It is not the symmetric
-  subspace and not a 3N cluster.
+  ~X + U~. Transport is the identity. Distinct from the symmetric
+  subspace and from a 3N cluster.
 - ~EuclideanComplex { n }~ is manopt ~euclideancomplexfactory(n)~:
   interleaved ~(re, im)~ pairs, length ~2 n~. Projection is the
   identity. Retraction is ~x + v~. Transport is the identity.
-  It is not the sphere, not ~(S^1)^n~, and not a 3N cluster.
+  Distinct from the sphere, ~(S^1)^n~, and a 3N cluster.
   C token 16 (~rgmin_solver_set_euclidean_complex~).
 - ~Constant { n }~ is manopt ~constantfactory~: a singleton of
   packed length ~n~. Projection and transport are the zero
-  tangent. Retraction is the fixed point. It is not the sphere
-  and not a 3N cluster. C token 17 (~rgmin_solver_set_constant~).
+  tangent. Retraction is the fixed point. Distinct from the sphere
+  and from a 3N cluster. C token 17 (~rgmin_solver_set_constant~).
 - ~MultinomialDoublyStochastic { n }~ is manopt
   ~multinomialdoublystochasticfactory~: an ~n x n~ positive
   doubly-stochastic matrix packed row-major (~n^2~, ~n >= 2~).
@@ -334,8 +334,8 @@ The Riemannian Hessian adds the Weingarten term, which removes the dependence on
 - ~SphereComplex { n }~ is manopt ~spherecomplexfactory~: the
   unit sphere in ~C^n~, interleaved ~(re, im)~, length ~2 n~.
   Projection is ~u - Re(x^* u) x~. Retraction is
-  ~(x+v)/||x+v||~. Transport is projection at arrival. It is
-  not the real sphere token, not ~(S^1)^n~, and not a 3N
+  ~(x+v)/||x+v||~. Transport is projection at arrival. Distinct from
+  the real sphere token, ~(S^1)^n~, and a 3N
   cluster. C token 20 (~rgmin_solver_set_sphere_complex~).
 - ~Positive { n }~ is manopt ~positivefactory~: the open
   positive orthant of packed length ~n~. Projection is the
@@ -347,7 +347,7 @@ The Riemannian Hessian adds the Weingarten term, which removes the dependence on
   (~m n~) with ~X 1 = 0~ (~rows = nil~, default) or
   ~1^T X = 0~ (~rows = t~). Projection is the centering operator.
   Retraction is ~X + U~ then center. Transport is the identity.
-  It is not the sphere and not a 3N cluster. C token 22
+  Distinct from the sphere and from a 3N cluster. C token 22
   (~rgmin_solver_set_centered_matrix~).
 - ~Spd~ is manopt ~sympositivedefinitefactory~ with the
   affine-invariant metric. The Riemannian gradient is
@@ -363,7 +363,7 @@ The Riemannian Hessian adds the Weingarten term, which removes the dependence on
   ~2 / (1 - norm(x)^2)~. C token 10.
 - ~Unitary { n }~ is manopt ~unitaryfactory(n)~ at one block. C token
   23 selects ~n = 1~; ~rgmin_solver_set_unitary(s, n)~ sets ~n~.
-- ~Product~ packs its factors end to end in the order given. A
+- ~Product~ concatenates its factors in the order given. A
   product inside a product is flattened and the weights multiply.
   ~Oblique { n, m }~ stays the token for a power of spheres.
 - ~DescriptorManifold~ (enabled with ~--features descriptor~) equips the
