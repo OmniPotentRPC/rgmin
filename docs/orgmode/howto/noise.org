@@ -148,16 +148,16 @@ tests, taken while ~||g||~ is still at or above ~gtol~, are
 The bench noises the forces only on the Gaussian series, so a budget
 run there descends on an exact energy. A second series adds an
 independent energy draw of standard deviation ~σ · 1 Å~ at the same
-point. It is not the gradient of a potential. f32 rounds both the
+point; that force series has no underlying potential. f32 rounds both the
 energy and the forces. ~calls~ includes the stencil. ~sample_calls~
 is that stencil alone, ~m + 1 = 9~ gradients for each spacing tried.
 
 The all-ones direction is a translation. LJ38's energy and forces do
 not change under it, so an f32 table is all zeros and ECnoise reports
-~StepTooSmall~. The measurement then uses the first coordinate axis,
-which changes a pair distance. On that axis at ~h = 1e-4~, LJ38 f32
+~StepTooSmall~. The measurement then uses the first coordinate direction,
+which changes a pair distance. Along that direction at ~h = 1e-4~, LJ38 f32
 gives ~eps_g = 2.77e-6~ and ~eps_f = 5.32e-7~, both detected. Without
-~eps_f~ the line search first sticks at ~||g|| = 1.57e-2~, while
+~eps_f~ the line search first stalls at ~||g|| = 1.57e-2~, while
 ~3 sqrt(114) eps_g = 8.9e-5~, and the run spends the budget (25590
 minimization calls, ~abs_de~ 1.0e-6). With ~eps_f~ the median f32
 floor stops in 63 calls, 18 of them the stencil, at ~abs_de~
@@ -167,7 +167,7 @@ the test stops on the first search whose best decrease misses
 ~c * eps_f~, and the following search still clears it. The geometry
 is not translation invariant. Its f32 stencil on the all-ones
 direction detects ~eps_g = 3.17e-7~ and ~eps_f = 7.26e-8~. Without
-~eps_f~ the search first sticks at ~||g|| = 7.98e-5~ and spends the
+~eps_f~ the search first stalls at ~||g|| = 7.98e-5~ and spends the
 budget. With ~eps_f~ the median stop is 24 calls, 9 of them the
 stencil, at ~abs_de~ 1.3e-7. Baseline stops in 10 calls at ~abs_de~
 2.2e-6. The energy is closer. The calls are 2.4 times baseline.
@@ -187,8 +187,8 @@ tight tolerance ~0.1 sqrt(n) σ~ is censored at the 2000-iteration cap on
 every force-only Gaussian seed. At ~σ ≤ 3e-4~ the two endpoints
 agree to about ~1e-6~ eV. At ~σ = 1e-2~ the early stop sits higher,
 near ~1e-3~ eV, while the budget-exhausted run is closer to the
-noise-free minimum, because that run still sees an exact energy.
+noise-free minimum since that run still sees an exact energy.
 The baseline ~gtol = 0.01~ stops early at low noise and burns the
 same budget as the tight run once ~0.01~ is below the noisy gradient.
-The geometry run is Lennard-Jones on those coordinates. It is not a
-Pt heptamer. rgpot is not linked.
+The geometry run uses Lennard-Jones on those coordinates rather than a
+Pt potential. rgpot is not linked.

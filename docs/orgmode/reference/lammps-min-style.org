@@ -53,9 +53,9 @@ A new ~min_style~ command starts again from the defaults.
 ~line~ must stay ~quadratic~.
 
 For ~method fire~ and ~method fire2~, the plugin maps the FIRE keywords
-~delaystep~ → ~n_min~, ~dtgrow~ → ~f_inc~, ~dtshrink~ → ~f_dec~,
-~alpha0~ → ~alpha~, ~alphashrink~ → ~f_alpha~ and
-~tmax~ → ~dt_max = tmax * dt~ through ~rgmin_solver_set_fire_config~.
+through ~rgmin_solver_set_fire_config~: ~delaystep~ sets ~n_min~, ~dtgrow~
+sets ~f_inc~, ~dtshrink~ sets ~f_dec~, ~alpha0~ sets ~alpha~, ~alphashrink~
+sets ~f_alpha~, and ~tmax~ sets ~dt_max = tmax * dt~.
 ~alpha0~ may be zero.
 
 ~integrator~ values other than ~eulerimplicit~, and the keywords ~tmin~,
@@ -73,7 +73,7 @@ errors on ~min_style rgmin~.
 
 ~E~ is the total energy rgmin minimizes. The relative test is the same on the per-atom energy that LAMMPS prints, apart from the floor, which is ~sqrt(DBL_EPSILON)~ here and 1e-8 in LAMMPS.
 The gradient rgmin sees is ~-F~ over all ~3N~ coordinates after every fix, so ~grad_norm~ is the force norm that ~min_style cg~ compares with ~ftol~.
-With ~fix box/relax~ it also holds the fix forces, as below.
+With ~fix box/relax~ it also includes the fix forces, as detailed in the next section.
 A failed rgmin step ends the minimization with the stopping criterion ~rgmin step failed:~ and the text of ~rgmin_last_error~.
 
 ** Box relaxation
@@ -131,4 +131,4 @@ minimize 0.0 1.0e-8 10000 100000
 | ~min_modify integrator is unsupported~ | an integrator other than ~eulerimplicit~ was requested |
 | ~replicated rgmin sessions diverged across ranks~ | ranks that reached different step energies |
 
-Keywords with a bad value (~memory 0~, ~delaystep -1~, ~linesearch armijo~, ~accept maybe~) and settings that need another method (~trust~ or ~linesearch wolfe~ without ~lbfgs~, ~abcfire yes~ without ~fire2~) also stop with an error that names them.
+Keywords with a bad value (~memory 0~, ~delaystep -1~, ~linesearch armijo~, ~accept maybe~) and settings that need another method (~trust~ or ~linesearch wolfe~ without ~lbfgs~, ~abcfire yes~ without ~fire2~) also stop with an error reporting the offending keyword or setting.

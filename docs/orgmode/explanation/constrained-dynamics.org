@@ -14,7 +14,7 @@ One BAOAB step (Leimkuhler and Matthews, Appl. Math. Res. Express 2013, doi:10.1
 
 1. *B.* A half kick by the ambient force, then the mass-metric projection of the velocity.
 2. *A.* A half drift. A curved manifold uses its geodesic when it has one, and otherwise the second-order retraction. A flat constraint uses the straight step \(x + \Delta t\, v\) and restores the point along \(M^{-1} N\).
-3. *O.* The Ornstein–Uhlenbeck update. The Gaussian increment is drawn in the ambient coordinates and then projected, including when the amplitude is zero, so the stream does not depend on the masses that happen to vanish.
+3. *O.* The Ornstein-Uhlenbeck update. The Gaussian increment is drawn in the ambient coordinates and then projected, including when the amplitude is zero, so the stream does not depend on the masses that happen to vanish.
 4. *A* and *B* again. The second kick uses the force at the new point.
 
 RATTLE (Andersen, J. Comput. Phys. 52, 24, 1983, doi:10.1016/0021-9991(83)90014-1) is the same half-kick and full drift without the *O* step.

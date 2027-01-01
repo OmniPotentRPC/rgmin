@@ -108,7 +108,7 @@ The handle here is ~rgmin_manifold_handle_t~. ABI minor 41.
 
 ** C++
 
-~rgmin::Manifold~ owns the handle: ~Manifold::stiefel(n, p, r)~, ~Manifold::spd(p, metric)~, ~Manifold::rigid_quotient(n_atoms, periodic)~ and ~Manifold::product(a, b, ...)~.
+~rgmin::Manifold~ manages the handle: ~Manifold::stiefel(n, p, r)~, ~Manifold::spd(p, metric)~, ~Manifold::rigid_quotient(n_atoms, periodic)~ and ~Manifold::product(a, b, ...)~.
 The members take buffers of ~len()~ doubles. ~xts::optimize::Manifold~ is the same class.
 
 ** Python

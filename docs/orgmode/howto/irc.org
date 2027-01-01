@@ -22,7 +22,7 @@ Lanczos (default), Rayleigh-Ritz, Jacobi-Davidson, LOBPCG. PRIMME,
 SLEPc, ChASE, ELPA, ELPA2, SLATE, MAGMA, cuSOLVER, DLA-Future,
 and EigenExa return ~Error::EigenUnavailable~ until linked
 @@rst::cite:`winkelmannChase2019,marekElpaLibraryScalable2014,yuGpuaccelerationElpa2Distributed2021`@@.
-There is no string key. The session that owns forward and reverse
+No string key exists. The session that owns forward and reverse
 branches lives in
 [[https://github.com/OmniPotentRPC/rgsaddle][rgsaddle]] (~IrcSession~).
 
@@ -68,7 +68,7 @@ just to pick the imaginary mode. Unlinked backends fail closed.
 
 ** What this is not
 
-- ~ManifoldKind::Sphere~ -- unit \(S^{n-1}\) about 0.
+- ~ManifoldKind::Sphere~: unit \(S^{n-1}\) about 0.
 - A full ~heev~ of a 3N Hessian. ELPA / SLATE belong behind
   ~n >= 512~ and a Hessian that already exists. See the rgsaddle
   MEP tutorial.

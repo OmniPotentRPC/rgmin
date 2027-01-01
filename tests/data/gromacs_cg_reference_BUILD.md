@@ -22,7 +22,7 @@ Both builds used these CMake options:
 -DCMAKE_BUILD_TYPE=Release
 ```
 
-The double build additionally used `-DGMX_DOUBLE=ON`; the mixed-precision
+The double build also used `-DGMX_DOUBLE=ON`; the mixed-precision
 build used `-DGMX_DOUBLE=OFF`. The complete compiler and dependency details
 reported by each executable are in `gromacs_cg_reference/gmx_d-version.txt`
 and `gromacs_cg_reference/gmx-version.txt`.

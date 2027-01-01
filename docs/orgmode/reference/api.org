@@ -14,7 +14,7 @@ The types a host works with:
 
 | Type | Role |
 |---+---|
-| ~Solver~ | One stepper step. Hosts own the loop. |
+| ~Solver~ | One stepper step. Hosts drive the loop. |
 | ~Lbfgs~ | Persistent limited-memory quasi-Newton; ~minimize_box~ keeps iterates in bounds. |
 | ~Sqnm~ | Stabilized quasi-Newton steps, free or on planes that move with the iterate. |
 | ~bb1_length~ | Barzilai-Borwein length of a move, ~None~ where it measures no positive curvature. |
@@ -118,7 +118,7 @@ the ~eindir_objective_~ functions ~new~, ~free~, ~eval~, ~grad~,
 ~descriptor_compatible~, and the ~eindir_try_objective_~ functions
 ~new~, ~free~, ~eval~, ~grad~, ~has_grad~ and ~dim~. A C caller that
 links only librgmin builds the objective with ~eindir_objective_new~
-and the stamp with ~eindir_core_abi_stamp~. The first thirteen names
+and the ABI version record with ~eindir_core_abi_stamp~. The first thirteen names
 have been exported since 0.7.0. eindir-core 0.8.1 adds the descriptor
 pair and the try-objective names, and the family string stays
 ~eindir.objective~. ~scripts/check_exports.py~ fails if one goes

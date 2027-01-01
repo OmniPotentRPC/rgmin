@@ -39,7 +39,7 @@ chunk is folded by the active kernel, and those two-word totals are
 merged from the first index upward. Element updates use the same chunk
 length. Lengths below 65536 stay serial. Thread count does not change
 a bit. ~dot_ordered~ is a separate compensated left fold for noise
-projections. It is not the eight-partial tree and it is not dispatched.
+projections; it runs sequentially without the eight-partial tree or ISA dispatch.
 ~Acc~ is the same accumulator for scalar loops, and ~Dot2~ gives arrays
 a ~dot2~ method with the shapes of ndarray's ~dot~: each entry of a
 matrix-vector or matrix-matrix product is one compensated inner
@@ -56,7 +56,7 @@ https://doi.org/10.1016/j.cpc.2013.06.003.
 Dröge et al., Softw. Pract. Exp. 53, 176 (2023),
 https://doi.org/10.1002/spe.3075.
 
-~simd~ is a default feature. The gate that decided that is in the
+~simd~ is a default feature. The benchmark decision for enabling it is in the
 changelog. Default-on required a Holm-corrected wall-time ratio
 interval below 1 on the atomistic bench or at n = 3e4, and no
 micro-bench size slower beyond its interval.

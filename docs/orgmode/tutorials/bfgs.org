@@ -5,7 +5,7 @@
 
 Dense BFGS keeps an inverse Hessian, starting from the identity. Himmelblau has four minima. From ~(0, 0)~ the session reaches ~(3.584, -1.848)~, not ~(3, 2)~.
 
-The listing is ~examples/tutorial_bfgs.rs~, whole. Continuous integration runs it, so it is the program as it builds.
+The listing is ~examples/tutorial_bfgs.rs~, whole. Continuous integration executes this exact file.
 
 #+INCLUDE: "../../../examples/tutorial_bfgs.rs" src rust
 

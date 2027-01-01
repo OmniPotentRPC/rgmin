@@ -15,7 +15,7 @@ The two examples are independent. Put each one in ~src/main.rs~ and run ~cargo r
 
 ** Take a free step
 
-~Sqnm~ holds the history.
+~Sqnm~ keeps the history.
 You hold the point, evaluate the surface and decide when to stop.
 
 #+begin_src rust
@@ -87,14 +87,14 @@ A host that has no energy can call ~step_constrained~ without planes for the fre
 Give the gradient of the quantity as the last argument.
 The step then has no part along it, and ~SqnmStep::response~ is ~H^-1 n~ for the unit vector ~n~ along that gradient.
 Adding ~response * d / (n . response)~ changes ~n . x~ by ~d~ at the lowest energy of the model.
-A search that holds the distance between two images relaxes with the step and shortens the distance with the response.
+A search that fixes the distance between two images relaxes with the step and shortens the distance with the response.
 
 ** Settings
 
 | Field | Default | Meaning |
 |---+---+---|
 | ~alpha0~ | none | Inverse curvature of the first step ~-alpha0 g~, and the smallest one used outside the measured directions. The inverse of the largest curvature of the surface is safe. |
-| ~history~ | 10 | Moves the model holds. |
+| ~history~ | 10 | Moves stored in the model. |
 | ~max_rise~ | 0 | Largest rise of the energy that ~step~ keeps. Set it to the noise of the energy; infinity keeps every point. |
 | ~max_move~ | off | Longest move of one atom in one step. |
 
@@ -102,7 +102,7 @@ A search that holds the distance between two images relaxes with the step and sh
 
 ** When a call is refused
 
-An error leaves the history as it was, so you can correct the argument and call again.
+An error leaves the history unchanged; fix the argument and retry the call.
 
 - ~Error::Sqnm~ names a setting without a meaning, or a normal that is zero, not finite, or in the span of the others.
 - ~Error::Dim~ is a vector of the wrong length.

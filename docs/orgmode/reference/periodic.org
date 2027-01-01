@@ -10,7 +10,7 @@ The determinant \(\det(I - M)\) equals the determinant of the cyclic block matri
 
 ** The matrix
 
-Row block \(i\) holds \(-T_i\) in block column \(i\) and the identity in block column \((i + 1) \bmod b\).
+Row block \(i\) contains \(-T_i\) in block column \(i\) and the identity in block column \((i + 1) \bmod b\).
 With \(b = 1\) the two coincide and the matrix is \(I - T_0\).
 Each \(T_i\) is a row-major \(m \times m\) block.
 
@@ -44,7 +44,7 @@ It returns a ~CyclicFactor~ with these public items:
 
 - ~log_abs~, the natural logarithm of the absolute value of \(\det A\);
 - ~norm1~, the 1-norm of \(A\), its largest column sum of absolute values;
-- ~inverse_norm1~, the Hager-Higham estimate of the 1-norm of \(A^{-1}\), usually within a factor of three;
+- ~inverse_norm1~, the Hager-Higham estimate of the 1-norm of \(A^{-1}\), within a factor of three in practice;
 - ~order()~, \(b m + p\);
 - ~solve(y)~, the vector \(x\) with \(A x = y\);
 - ~solve_transpose(w)~, the vector \(z\) with \(A^T z = w\).
@@ -52,7 +52,7 @@ It returns a ~CyclicFactor~ with these public items:
 The product ~norm1 * inverse_norm1~ is a 1-norm condition estimate of \(A\).
 Both solves reuse the stored factors and form no new factorization.
 
-** Method
+** Factorization algorithm
 
 Block column \(0, 1, \dots, b - 1\) is eliminated in turn with Householder reflectors on the block rows it couples.
 Each new block row is stacked above the running one, and the fill stays in block column \(b - 1\) and in the border.

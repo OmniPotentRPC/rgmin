@@ -3,12 +3,12 @@
 
 * A line search on values you already have
 
-A host that owns the potential cannot hand it to a library: it counts every force call itself, and a second call inside the optimizer would spoil the count.
+A host managing the potential cannot hand it to a library: it counts every force call itself, and a second call inside the optimizer would spoil the count.
 ~SuppliedSearch~ turns the search around. The host passes the energy and gradient at the start, then at each trial the search names, and the search says either "evaluate here next" or "accepted". It never calls an objective.
 
 The search constants are the strong Wolfe ones, ~LineSearch::wolfe(c1, c2, maxiter)~ with ~c1 < c2~. The example runs ~LineSearch::search~ on a closure first, then drives ~SuppliedSearch~ over the same function, and asserts that the two accept the same step length and the same point. @@rst::doc:`../explanation/linesearch`@@ explains the rules.
 
-The listing is ~examples/tutorial_linesearch.rs~, whole. Continuous integration runs it, so it is the program as it builds.
+The listing is ~examples/tutorial_linesearch.rs~, whole. Continuous integration executes this exact file.
 
 #+INCLUDE: "../../../examples/tutorial_linesearch.rs" src rust
 
@@ -20,7 +20,7 @@ These searches are opt-in. No default solver calls them, and the C and Python en
 
 The styles follow ~src/min_linesearch.cpp~ in LAMMPS commit 298d74992c38296279a7d13cf96c0a706dd4eca6. Quadratic is the LAMMPS default: ~src/min.cpp~ sets ~linestyle~ to 1, and the enum in ~src/min.h~ lists ~QUADRATIC~ second. Backtrack and forcezero are the other two general styles. The spin styles are not implemented. LAMMPS extra per-atom and global degrees of freedom are not modelled. The LAMMPS comment names Nocedal and Wright procedure 3.1 for backtrack and a Dennis and Schnabel model for the quadratic search.
 
-The objective value uses the caller's energy unit. ~EMACH~ is 1.0e-8 and the forcezero rise ~FORCEZERO_ZERO_ENERGY~ is 1e-12, both absolute in that unit. There is no division by an atom count. A caller who wants the LAMMPS ~thermo_modify norm yes~ tests divides the value and the slope before the call.
+The objective value uses the caller's energy unit. ~EMACH~ is 1.0e-8 and the forcezero rise ~FORCEZERO_ZERO_ENERGY~ is 1e-12, both absolute in that unit. No division by an atom count occurs. A caller who wants the LAMMPS ~thermo_modify norm yes~ tests divides the value and the slope before the call.
 
 The slope is the directional derivative, in energy per unit coefficient. LAMMPS stores the force, the negative gradient, so its force projection is the negation of this slope. ~EPS_QUAD~ is 1.0e-28 and applies to the absolute projection and to the change in that projection. ~dmax~ uses the coordinate unit. The LAMMPS default is 0.1. The coefficient is dimensionless.
 

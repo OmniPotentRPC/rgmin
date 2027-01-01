@@ -4,7 +4,7 @@
 * Fit a point on St x SPD
 
 This tutorial fits a frame ~U~ on ~St(6, 2)~ and a matrix ~S~ on ~SPD(3)~ to a target ~(U*, S*)~ by Riemannian gradient steps.
-The cost is ~f(U, S) = |U - U*|^2 / 2 + |S - S*|^2 / 2~, so the Euclidean gradient is ~(U - U*, S - S*)~.
+The objective function is ~f(U, S) = |U - U*|^2 / 2 + |S - S*|^2 / 2~, so the Euclidean gradient is ~(U - U*, S - S*)~.
 
 The program is ~examples/tutorial_manifold_fit.py~. Continuous integration runs it.
 

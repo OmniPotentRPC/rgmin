@@ -27,7 +27,7 @@ In scope: memory-safety issues reachable through the safe Rust API or
 the documented C ABI contract, unsafe defaults in public APIs, and
 soundness holes in the `unsafe` blocks behind the DLPack waist.
 
-Out of scope (unless trivially fixed): misuse of the C ABI outside its
+Out of scope (unless fixed in a few lines): misuse of the C ABI outside its
 documented contract (e.g. freeing borrowed tensors, violating the
 callback lifetimes the headers state), and issues only in unreleased
 experimental branches.

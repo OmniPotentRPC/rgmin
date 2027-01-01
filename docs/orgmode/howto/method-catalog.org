@@ -4,7 +4,7 @@
 
 * Run every method family
 
-This is the routing table for the complete method surface. Each row names
+This page routes to every solver method in the crate. Each row names
 the constructor or token, a runnable example, and the primary literature.
 The linked focused page explains the parameters without repeating that
 material here.
@@ -65,7 +65,7 @@ The file names no ~Conjugacy~ value. Run it with
 | Hager-Zhang | ~Conjugacy::HagerZhang~ | Hager and Zhang, [[https://doi.org/10.1137/030601880][10.1137/030601880]] |
 | Liu-Storey | ~Conjugacy::LiuStorey~ | Liu and Storey, [[https://doi.org/10.1007/BF00940464][10.1007/BF00940464]] |
 | FR-PR hybrid | ~Conjugacy::FrPr~ | Nocedal and Wright, [[https://doi.org/10.1007/978-0-387-40065-5][10.1007/978-0-387-40065-5]] |
-| Bounded hybrid | ~Conjugacy::hybrid(a, b, take_max)~ | The larger or the smaller of the two child coefficients. Not the Gilbert-Nocedal hybrid. |
+| Bounded hybrid | ~Conjugacy::hybrid(a, b, take_max)~ | The larger or the smaller of the two child coefficients, distinct from the Gilbert-Nocedal hybrid. |
 
 ** Line searches
 
@@ -83,7 +83,7 @@ cargo run --locked --example tutorial_linesearch
 | Goldstein | ~LineSearch::goldstein(c, beta, maxiter)~ | Goldstein, [[https://doi.org/10.1137/0303013][10.1137/0303013]] |
 | Strong Wolfe | ~LineSearch::wolfe(c1, c2, maxiter)~ | Armijo and strong curvature. Wolfe, [[https://doi.org/10.1137/1011036][10.1137/1011036]], states the one-sided curvature test. |
 
-@@rst::doc:`../tutorials/linesearch`@@ is the runnable walk through.
+@@rst::doc:`../tutorials/linesearch`@@ is the runnable guide.
 @@rst::doc:`../explanation/linesearch`@@ explains termination and
 interpolation.
 
@@ -206,7 +206,7 @@ the iterates first leave the ball, with ~MinresStatus::TrustBoundary~.
 ~with_acceptance(MinresAcceptance::Recurrence)~ accepts on the residual of
 the recurrence and saves the product that recomputes it.
 ~with_abs_tol~ sets a floor for the residual norm beside the relative tolerance.
-~MinresRun::residual_history~ holds the relative residual of every iterate.
+~MinresRun::residual_history~ stores the relative residual of every iterate.
 
 #+begin_src rust
 use rgmin::{MinresAcceptance, MinresOptions, MinresStatus, minres_solve_with};
