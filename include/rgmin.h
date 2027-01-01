@@ -94,7 +94,7 @@ typedef struct rgmin_abi_stamp_t {
 } rgmin_abi_stamp_t;
 
 #define RGMIN_ABI_VERSION_MAJOR 1
-#define RGMIN_ABI_VERSION_MINOR 84
+#define RGMIN_ABI_VERSION_MINOR 86
 /* 37 linesearch, 38 lbfgs_direction, 39 rgmin_lowest_eigenpairs.
  * 40 is the 0.6.0 union with the 0.5.2 C surface.
  * 41 rgmin_manifold_handle_t, 42 rgmin_lowest_eigenpairs_ex,
@@ -180,7 +180,9 @@ typedef struct rgmin_abi_stamp_t {
  * 83 RGMIN_MDMIN. The time step is istep, the per-atom cap is the
  *    session atom cap, and a positive maxmove also caps the Euclidean
  *    step. No struct changes, so the layout revision stays 8.
- * 84 rgmin_ccd_layout and rgmin_ccd_point. Layout revision 8. */
+ * 84 rgmin_ccd_layout and rgmin_ccd_point. Layout revision 8.
+ * 85 rgmin_solver_unresolved_curvature. Layout revision 8.
+ * 86 rgmin_legendre_rule. Layout revision 8. */
 #define RGMIN_ABI_LAYOUT_REVISION 8
 /* Layout revision 8. rgmin_control_t is maxiter, gtol, istep, memory,
  * maxmove, noise_eps, noise_c, require_convergence, noise_eps_f,
@@ -466,6 +468,15 @@ rgmin_status_t rgmin_ccd_layout(size_t dimension, double radius, int32_t include
  *  The caller supplies weights separately. ABI minor 84. */
 rgmin_status_t rgmin_ccd_point(size_t dimension, double radius, int32_t include_corners,
                                size_t index, double *out, size_t capacity);
+/** Ordered nodes and weights for the integral on [-1,1].
+ *  Set endpoints to 0 for Gauss-Legendre (count >= 1), or 1 for
+ *  Gauss-Lobatto-Legendre (count >= 2, including both endpoints).
+ *  Supply two disjoint writable buffers with capacity >= count doubles.
+ *  count must fit int32_t and each buffer extent must fit ptrdiff_t.
+ *  Invalid input returns RGMIN_INVALID_PARAMETER. Any failure leaves both
+ *  buffers unchanged. ABI minor 86. */
+rgmin_status_t rgmin_legendre_rule(size_t count, int32_t endpoints, double *nodes,
+                                   double *weights, size_t capacity);
 /** Thread-local detail of the last failing call on this thread.
  *  The pointer is borrowed. It stays valid until the next rgmin call
  *  on this thread, and the caller does not free it. Null when this
@@ -1389,11 +1400,33 @@ void rgmin_solver_clear_level_set(rgmin_solver_t *solver);
 rgmin_status_t rgmin_solver_step(rgmin_solver_t *solver, rgmin_eval_fn eval,
                              rgmin_grad_fn grad, void *user,
                              DLManagedTensorVersioned *x, rgmin_report_t *out);
-/** One Newton / RFO iteration. \a hess writes a length-\c n*n Hessian. */
+/** One Newton / RFO iteration. \a hess writes a length-\c n*n Hessian.
+ *
+ *  Newton and dogleg look for an unstable direction before they report
+ *  \c RGMIN_STOP_TOLERANCE. They test each one that \a hess has with two or
+ *  four calls of the objective beside the point, so a Hessian with noise
+ *  names no saddle that the gradient does not have. When the gradient leaves
+ *  a doubt, \ref rgmin_solver_unresolved_curvature gives it. When that check
+ *  fails, or the point is a saddle
+ *  and the session has left four already, its limit, the call returns
+ *  \c RGMIN_INTERNAL_ERROR, \ref rgmin_last_error says that the point was not
+ *  shown to be a minimum, and \a x stays as it was before the step. */
 rgmin_status_t rgmin_solver_step_hess(rgmin_solver_t *solver, rgmin_eval_fn eval,
                                   rgmin_grad_fn grad, rgmin_hess_fn hess,
                                   void *user, DLManagedTensorVersioned *x,
                                   rgmin_report_t *out);
+/** The doubt that the last successful step has about its minimum. Only
+ *  \ref rgmin_solver_step_hess and \ref rgmin_solver_step_hess_fg with Newton
+ *  or dogleg can have one.
+ *
+ *  Returns 1 when a direction along which the Hessian curves down has a
+ *  change of the gradient that is smaller than its error, and 0 when the last
+ *  step left no doubt, or for a null solver. \a hessian is the curvature in
+ *  the Hessian, \a measured the one that the gradient gives, and \a error the
+ *  bound on its error, each for a direction of unit length. With a 0 the
+ *  outputs stay as they were. Each can be null. ABI minor 85. */
+int32_t rgmin_solver_unresolved_curvature(const rgmin_solver_t *solver, double *hessian,
+                                          double *measured, double *error);
 /** Like \ref rgmin_solver_step with one fused (f, g) callback. */
 rgmin_status_t rgmin_solver_step_fg(rgmin_solver_t *solver, rgmin_evalgrad_fn evalgrad,
                                 void *user, DLManagedTensorVersioned *x,
@@ -1793,7 +1826,10 @@ typedef rgmin_status_t (*rgmin_precond_fn)(void *user, const DLManagedTensorVers
 /**
  * Matrix-free lowest Hessian eigenpair. \a params NULL is Lanczos.
  * Unlinked kinds return \c RGMIN_UNAVAILABLE. The vector is written
- * to \a mode_out.
+ * to \a mode_out. A \a seed that is not finite, or is zero for Lanczos,
+ * LOBPCG and the dimer, returns \c RGMIN_INVALID_PARAMETER. A search that
+ * ends at its limit returns its best pair with \c RGMIN_SUCCESS:
+ * \ref rgmin_lowest_eigenpairs_ex tells whether a pair has converged.
  */
 rgmin_status_t rgmin_lowest_eigenpair(rgmin_hvp_fn hvp, void *user,
                                     const DLManagedTensorVersioned *x,

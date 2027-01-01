@@ -175,10 +175,13 @@ mod restricted_trust;
 pub mod rigid;
 /// Cautious limited-memory Riemannian BFGS (Huang, Absil, Gallivan).
 pub mod rlbfgs;
-/// Bracketed scalar roots by bisection and by Brent's method.
+/// Bracketed scalar roots by bisection and by Brent's method, and the place
+/// where a yes/no question changes its answer.
 pub mod root;
 /// Tangent-space truncated conjugate gradients and trust-radius updates.
 pub mod rtr;
+/// Partitioned RFO steps that keep climbing the same mode of a cluster.
+pub mod saddle_climb;
 /// Moller scaled conjugate gradient (damped-model step, no line search).
 pub mod scg;
 /// Symmetric secant updates (PSB, SR1, Bofill) of a dense Hessian model.
@@ -319,8 +322,9 @@ pub use minimize::{
     minimize_method_observed,
 };
 pub use minres::{
-    BoundedKrylovSolve, MinresError, MinresFailure, MinresVector, minres_solve_bounded,
-    minres_solve_precond,
+    BoundedKrylovSolve, MinresAcceptance, MinresError, MinresFailure, MinresOptions, MinresRun,
+    MinresStatus, MinresVector, minres_solve_bounded, minres_solve_precond,
+    minres_solve_precond_with, minres_solve_with,
 };
 pub use newton::{
     BunchKaufman, HessianObjective, HessianOracle, LdlError, LdlInertiaBound, NewtonKind,
@@ -367,7 +371,7 @@ pub use rcg::{
     RCG_GRAD_TOL, RCG_HAGER_ZHANG_ETA, RCG_INITIAL_STEP, RCG_MAX_ITER, RCG_WOLFE_C1, RCG_WOLFE_C2,
     RCG_WOLFE_MAX_ITER, RcgBeta, RcgMin, RcgOptions, RcgTransport, minimize_rcg, scaled_transport,
 };
-pub use report::{Report, Status, StopReason};
+pub use report::{Report, Status, StopReason, UnresolvedCurvature};
 pub use rigid::{
     RigidMode, RigidRequest, RigidWorkspace, SuperpositionError, align_rigid,
     quaternion_from_spectrum, rigid_quaternion, rigid_rotation, rotation_about_origin,
@@ -376,6 +380,7 @@ pub use rlbfgs::{
     HUANG_ARMIJO, HUANG_BACKTRACK, HUANG_CAUTIOUS_SLOPE, HUANG_GRADIENT_RATIO,
     HUANG_LINESEARCH_MAX, HUANG_MEMORY, Rlbfgs, minimize_rlbfgs, minimize_rlbfgs_observed,
 };
+pub use saddle_climb::SaddleClimb;
 pub use scg::{
     DirectionalCurvature, ScgOptions, ScgParams, ScgStepTolerance, minimize_scg,
     minimize_scg_exact, minimize_scg_exact_with_options, minimize_scg_exact_with_options_observed,

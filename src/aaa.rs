@@ -42,9 +42,8 @@
 //! The fit and the pole search run on samples mapped to `[-1, 1]` and
 //! values divided by a power of two at the peak `|f|`. The weights, the
 //! support and the stopping test are therefore the same for `f(x)` and
-//! `β f(α x + γ)`, and nothing is squared at the caller's scale. Square
-//! roots of sums and the starting points of the pole search come from the
-//! `libm` crate, so every host returns the same bits.
+//! `β f(α x + γ)`, and nothing is squared at the caller's scale. The pole search uses
+//! `rgsafemath_core` for norms and the trigonometric starting points.
 
 use crate::error::{Error, Result};
 use crate::portable::{cos, hypot, sin};
@@ -373,8 +372,8 @@ impl Frame {
         // `2^(e-1) <= peak < 2^e`: the division is exact and the scaled
         // peak is in `[1, 2)`, also at the top of the range.
         let value_scale = if peak > 0.0 {
-            let (_, exponent) = libm::frexp(peak);
-            libm::ldexp(1.0, exponent - 1)
+            let (_, exponent) = crate::portable::frexp(peak);
+            crate::portable::ldexp(1.0, exponent - 1)
         } else {
             1.0
         };
@@ -1379,12 +1378,11 @@ mod tests {
     use crate::slq::SplitMix64;
 
     fn chebyshev(count: usize) -> Vec<f64> {
-        // The cosine of the C library differs between hosts in the last bit
-        // of some nodes. `libm` gives every host the same nodes.
+        // The cosine of the host math library can shift a node by one ulp.
         (0..count)
             .map(|index| {
                 let angle = (index as f64 + 0.5) * std::f64::consts::PI / count as f64;
-                libm::cos(angle)
+                rgsafemath_core::cos_certified(angle)
             })
             .collect()
     }
@@ -1621,7 +1619,7 @@ mod tests {
         assert_eq!(fit.support(), &[1.0]);
         assert_eq!(fit.max_residual(), 1.0);
         let nodes = [-1.0, -0.5, 0.0, 0.5, 1.0];
-        let values = nodes.map(|node: f64| libm::sin(3.0 * node));
+        let values = nodes.map(|node: f64| rgsafemath_core::sin_certified(3.0 * node));
         let fit = aaa(&nodes, &values, AaaParams::new(1.0e-13, usize::MAX)).expect("aaa");
         assert!(fit.len() < nodes.len());
     }
@@ -1674,7 +1672,10 @@ mod tests {
     #[test]
     fn zero_weight_is_removed_and_the_weights_solved_again() {
         let t = chebyshev(40);
-        let g: Vec<f64> = t.iter().map(|node| libm::exp(*node)).collect();
+        let g: Vec<f64> = t
+            .iter()
+            .map(|node| rgsafemath_core::exp_certified(*node))
+            .collect();
         let mut fit = Fit::constant(&t, &g, 0).expect("constant");
         for sample in [13, 27] {
             fit.worst_at = sample;
@@ -1691,7 +1692,7 @@ mod tests {
 
     #[test]
     fn cos_50x_on_2000_chebyshev_nodes_converges() {
-        let f = |x: f64| libm::cos(50.0 * x);
+        let f = |x: f64| rgsafemath_core::cos_certified(50.0 * x);
         let fit = fit(2000, f, AaaParams::default().with_max_support(200));
         assert!(fit.len() < 200, "support {}", fit.len());
         // Cleanup may lift the residual past `tol`; it stays within a decade.
@@ -1707,7 +1708,7 @@ mod tests {
     /// such a growth misses the bound.
     #[test]
     fn samples_moved_by_one_rounding_fit_as_well() {
-        let f = |x: f64| libm::cos(50.0 * x);
+        let f = |x: f64| rgsafemath_core::cos_certified(50.0 * x);
         for seed in [4, 10, 12] {
             let (nodes, values) = moved_samples(400, f, seed);
             let fit = aaa(&nodes, &values, AaaParams::default()).expect("aaa");
@@ -1761,7 +1762,7 @@ mod tests {
     /// that depends on the instruction set, so one record holds everywhere.
     #[test]
     fn a_fit_has_the_same_bits_on_every_host() {
-        let fit = fit(40, libm::exp, AaaParams::default());
+        let fit = fit(40, rgsafemath_core::exp_certified, AaaParams::default());
         let mut bits: Vec<u64> = fit.weights().iter().map(|x| x.to_bits()).collect();
         for pole in fit.poles().expect("poles") {
             bits.extend([pole.re.to_bits(), pole.im.to_bits()]);
@@ -1851,8 +1852,8 @@ mod tests {
 
     #[test]
     fn exp_is_fit_with_every_pole_away_from_the_interval() {
-        let fit = fit(1000, libm::exp, AaaParams::default());
-        assert!(grid_error(&fit, libm::exp) <= 1.0e-12);
+        let fit = fit(1000, rgsafemath_core::exp_certified, AaaParams::default());
+        assert!(grid_error(&fit, rgsafemath_core::exp_certified) <= 1.0e-12);
         for pole in fit.poles().expect("poles") {
             assert!(
                 interval_distance(C::new(pole.re, pole.im)) >= 0.5,
@@ -1865,10 +1866,14 @@ mod tests {
     fn cleanup_removes_froissart_doublets() {
         // A tolerance far below rounding is the paper's way to make doublets.
         let params = AaaParams::default().with_tol(1.0e-300).with_max_support(40);
-        let raw = fit(1000, libm::exp, params.with_cleanup(false));
+        let raw = fit(
+            1000,
+            rgsafemath_core::exp_certified,
+            params.with_cleanup(false),
+        );
         let raw_poles = raw.poles().expect("poles");
         assert!(raw_poles.iter().any(|pole| pole.doublet));
-        let clean = fit(1000, libm::exp, params);
+        let clean = fit(1000, rgsafemath_core::exp_certified, params);
         assert!(clean.len() < raw.len());
         assert!(
             clean
@@ -1877,7 +1882,7 @@ mod tests {
                 .iter()
                 .all(|pole| !pole.doublet)
         );
-        assert!(grid_error(&clean, libm::exp) <= 1.0e-12);
+        assert!(grid_error(&clean, rgsafemath_core::exp_certified) <= 1.0e-12);
     }
 
     #[test]

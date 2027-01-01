@@ -1301,7 +1301,9 @@ impl Lbfgs {
         if self.cautious_eps > 0.0
             && let Some(g) = gnorm
         {
-            let thresh = self.cautious_eps * ss * g.max(1.0e-30).powf(self.cautious_alpha);
+            let thresh = self.cautious_eps
+                * ss
+                * rgsafemath_core::pow_certified(g.max(1.0e-30), self.cautious_alpha);
             if sy < thresh {
                 self.stored = false;
                 return false;

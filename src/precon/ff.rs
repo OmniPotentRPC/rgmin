@@ -526,7 +526,7 @@ fn emit_ff(
         if !leg_ok(r, params.r_cut) {
             continue;
         }
-        let efold = (-m.alpha * (r - m.r0)).exp();
+        let efold = rgsafemath_core::exp_certified(-m.alpha * (r - m.r0));
         let curv = (2.0 * m.d * m.alpha * m.alpha * efold * (2.0 * efold - 1.0)).abs();
         let e = scale3(delta, 1.0 / r);
         let neg = scale3(e, -1.0);

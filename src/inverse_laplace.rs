@@ -250,9 +250,10 @@ impl Complex64 {
     /// Construct from polar coordinates `r * (cos(theta) + i sin(theta))`.
     #[inline]
     pub fn from_polar(r: f64, theta: f64) -> Self {
+        let (s, c) = rgsafemath_core::sincos_certified(theta);
         Self {
-            re: r * theta.cos(),
-            im: r * theta.sin(),
+            re: r * c,
+            im: r * s,
         }
     }
 
@@ -274,7 +275,7 @@ impl Complex64 {
     /// Euclidean modulus `hypot(re, im)`.
     #[inline]
     pub fn norm(self) -> f64 {
-        self.re.hypot(self.im)
+        rgsafemath_core::hypot_certified(self.re, self.im)
     }
 
     /// Alias for [`Self::norm`].
@@ -292,10 +293,11 @@ impl Complex64 {
     /// Complex exponential `exp(re) * (cos(im) + i sin(im))`.
     #[inline]
     pub fn exp(self) -> Self {
-        let er = self.re.exp();
+        let er = rgsafemath_core::exp_certified(self.re);
+        let (s, c) = rgsafemath_core::sincos_certified(self.im);
         Self {
-            re: er * self.im.cos(),
-            im: er * self.im.sin(),
+            re: er * c,
+            im: er * s,
         }
     }
 
@@ -318,27 +320,33 @@ impl Complex64 {
     /// Complex sine `sin(re) cosh(im) + i cos(re) sinh(im)`.
     #[inline]
     pub fn sin(self) -> Self {
+        let (sr, cr) = rgsafemath_core::sincos_certified(self.re);
+        let (shi, chi) = rgsafemath_core::sinhcosh_certified(self.im);
         Self {
-            re: self.re.sin() * self.im.cosh(),
-            im: self.re.cos() * self.im.sinh(),
+            re: sr * chi,
+            im: cr * shi,
         }
     }
 
     /// Complex cosine `cos(re) cosh(im) - i sin(re) sinh(im)`.
     #[inline]
     pub fn cos(self) -> Self {
+        let (sr, cr) = rgsafemath_core::sincos_certified(self.re);
+        let (shi, chi) = rgsafemath_core::sinhcosh_certified(self.im);
         Self {
-            re: self.re.cos() * self.im.cosh(),
-            im: -self.re.sin() * self.im.sinh(),
+            re: cr * chi,
+            im: -sr * shi,
         }
     }
 
     /// Complex hyperbolic sine `sinh(re) cos(im) + i cosh(re) sin(im)`.
     #[inline]
     pub fn sinh(self) -> Self {
+        let (shr, chr) = rgsafemath_core::sinhcosh_certified(self.re);
+        let (si, ci) = rgsafemath_core::sincos_certified(self.im);
         Self {
-            re: self.re.sinh() * self.im.cos(),
-            im: self.re.cosh() * self.im.sin(),
+            re: shr * ci,
+            im: chr * si,
         }
     }
 }
@@ -845,7 +853,7 @@ pub fn eval_orthonormal_laguerre_series(
     let half_x = 0.5 * x;
 
     let mut l_prev = 0.0_f64;
-    let mut l_curr = (-half_x).exp();
+    let mut l_curr = rgsafemath_core::exp_certified(-half_x);
     if !l_curr.is_normal() {
         return Err(InverseLaplaceError::InvalidParameter {
             parameter: "laguerre_start",
@@ -1151,7 +1159,8 @@ fn talbot_check_enclosure(config: &TalbotConfig, r: f64) -> Result<(), InverseLa
     } else if theta == 0.0 {
         (config.sigma + r).next_down()
     } else {
-        let cot_term = theta.cos() * (theta / theta.sin());
+        let (sin_t, cos_t) = rgsafemath_core::sincos_certified(theta);
+        let cot_term = cos_t * (theta / sin_t);
         let re = (config.sigma + (r * cot_term).next_down()).next_down();
         if re.is_nan() { f64::NEG_INFINITY } else { re }
     };
@@ -1283,8 +1292,7 @@ pub fn talbot_node(
             value: r,
         });
     }
-    let sin_t = theta.sin();
-    let cos_t = theta.cos();
+    let (sin_t, cos_t) = rgsafemath_core::sincos_certified(theta);
     let beta = Complex64::new(r * (cos_t * (theta / sin_t)), r * theta);
     let dbeta = Complex64::new(r * talbot_dbeta_re_unit(theta, sin_t, cos_t), r);
     if !beta.is_finite() || !dbeta.is_finite() {
@@ -1381,7 +1389,7 @@ where
         div_up(h, PI),
         mul_up(
             mul_up(
-                ((beta_end.re + sigma) * energy).exp().next_up(),
+                rgsafemath_core::exp_certified((beta_end.re + sigma) * energy).next_up(),
                 norm_up(dbeta_end),
             ),
             endpoint_abs,
@@ -1967,7 +1975,7 @@ where
     let (series_fine, series_round_fine) =
         eval_orthonormal_laguerre_series(&fine.coeffs[..m], config.scale_b, energy)?;
 
-    let exp_sigma = (config.sigma * energy).exp();
+    let exp_sigma = rgsafemath_core::exp_certified(config.sigma * energy);
     let exp_sigma_up = exp_sigma.next_up();
     let value = exp_sigma * series_fine;
     let value_coarse = exp_sigma * series_coarse;

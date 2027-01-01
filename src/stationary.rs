@@ -341,7 +341,8 @@ impl StationaryPoint {
         Ok(self)
     }
 
-    /// Store the eigenpair returned by a lowest-mode solver.
+    /// Store the eigenpair returned by a lowest-mode solver, whether or not
+    /// [`LowestMode::converged`] is set.
     pub fn with_lowest_mode(self, found: &LowestMode) -> Result<Self, StationaryError> {
         self.with_lowest(found.value, found.vector.clone())
     }

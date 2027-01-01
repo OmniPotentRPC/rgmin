@@ -779,7 +779,7 @@ impl Mat3 {
                 sum.add_prod(value, value);
             }
         }
-        libm::sqrt(sum.value())
+        sum.value().sqrt()
     }
 
     fn is_finite(self) -> bool {
@@ -899,7 +899,7 @@ fn logm(matrix: Mat3) -> Option<Mat3> {
         if scalar <= 0.0 {
             return None;
         }
-        return Some(Mat3::eye().scale(libm::log(scalar)));
+        return Some(Mat3::eye().scale(rgsafemath_core::ln_certified(scalar)));
     }
     if is_symmetric(matrix)
         && let Some(logged) = logm_jacobi(matrix)
@@ -919,7 +919,7 @@ fn near_scalar(matrix: Mat3) -> Option<f64> {
             error.add_prod(delta, delta);
         }
     }
-    if libm::sqrt(error.value()) <= 1.0e-12 * (mean.abs() + 1.0) {
+    if error.value().sqrt() <= 1.0e-12 * (mean.abs() + 1.0) {
         Some(mean)
     } else {
         None
@@ -939,7 +939,7 @@ fn logm_jacobi(matrix: Mat3) -> Option<Mat3> {
     if values.iter().all(|value| *value > 0.0) {
         let mut weighted = Mat3::zero();
         for col in 0..3 {
-            let logarithm = libm::log(values[col]);
+            let logarithm = rgsafemath_core::ln_certified(values[col]);
             for row in 0..3 {
                 weighted.m[col][row] = logarithm * vectors.m[row][col];
             }
@@ -989,8 +989,8 @@ fn real_log_half_turn(values: [f64; 3], vectors: Mat3) -> Option<Mat3> {
     if magnitude <= 0.0 {
         return None;
     }
-    let log_mag = libm::log(magnitude);
-    let log_pos = libm::log(values[p]);
+    let log_mag = rgsafemath_core::ln_certified(magnitude);
+    let log_pos = rgsafemath_core::ln_certified(values[p]);
     if !log_mag.is_finite() || !log_pos.is_finite() {
         return None;
     }
@@ -1010,7 +1010,7 @@ fn logm_series(matrix: Mat3) -> Option<Mat3> {
     if !det.is_finite() || det <= 0.0 {
         return None;
     }
-    let mu = libm::cbrt(det);
+    let mu = rgsafemath_core::cbrt_certified(det);
     if !mu.is_finite() || mu <= 0.0 {
         return None;
     }
@@ -1028,8 +1028,8 @@ fn logm_series(matrix: Mat3) -> Option<Mat3> {
     }
     let series = log_series(reduced.sub(Mat3::eye()));
     let logged = series
-        .scale(libm::ldexp(1.0, roots as i32))
-        .add(Mat3::eye().scale(libm::log(mu)));
+        .scale(crate::portable::ldexp(1.0, roots as i32))
+        .add(Mat3::eye().scale(rgsafemath_core::ln_certified(mu)));
     accept_logarithm(matrix, logged)
 }
 
@@ -1066,7 +1066,7 @@ fn sqrtm(matrix: Mat3) -> Option<Mat3> {
         if scalar < 0.0 {
             return None;
         }
-        return Some(Mat3::eye().scale(libm::sqrt(scalar)));
+        return Some(Mat3::eye().scale(scalar.sqrt()));
     }
     let mut y = matrix;
     let mut z = Mat3::eye();
@@ -1111,13 +1111,13 @@ fn jacobi(matrix: Mat3) -> ([f64; 3], Mat3) {
                 let app = diagonal.m[p][p];
                 let aqq = diagonal.m[q][q];
                 let tau = (aqq - app) / (2.0 * off);
-                let root = libm::sqrt(1.0 + tau * tau);
+                let root = (1.0 + tau * tau).sqrt();
                 let t = if tau >= 0.0 {
                     1.0 / (tau + root)
                 } else {
                     -1.0 / (-tau + root)
                 };
-                let c = 1.0 / libm::sqrt(1.0 + t * t);
+                let c = 1.0 / (1.0 + t * t).sqrt();
                 let s = t * c;
                 diagonal.m[p][p] = app - t * off;
                 diagonal.m[q][q] = aqq + t * off;
@@ -1173,7 +1173,7 @@ mod tests {
         for (got, want) in x.iter().take(12).zip(positions) {
             assert!((got - want).abs() < 1.0e-12);
         }
-        let expect = 4.0 * libm::log(4.0);
+        let expect = 4.0 * rgsafemath_core::ln_certified(4.0);
         for row in 0..3 {
             for col in 0..3 {
                 let want = if row == col { expect } else { 0.0 };

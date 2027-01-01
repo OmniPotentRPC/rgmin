@@ -45,16 +45,16 @@ impl Gradient<f64> for MorseTrimer {
 
 impl DifferentiableObjective<f64> for MorseTrimer {
     fn value_and_gradient(&self, x: ArrayView1<f64>) -> (f64, Array1<f64>) {
-        // `libm::exp` gives every host the same bits, `f64::exp` does not.
+        // `rgsafemath_core::exp_certified` gives every host the same bits, `f64::exp` does not.
         let box_l = [100.0, 100.0, 100.0];
         let pairs = morse_pairs(x, box_l);
-        let xc = libm::exp(-MORSE_ALPHA * (MORSE_CUTOFF - MORSE_R0));
+        let xc = rgsafemath_core::exp_certified(-MORSE_ALPHA * (MORSE_CUTOFF - MORSE_R0));
         let shift = MORSE_D0 * (xc * xc - 2.0 * xc);
         let mut energy = 0.0;
         let mut grad = Array1::<f64>::zeros(x.len());
         for (i, j, diff, r2) in pairs {
             let r = r2.sqrt();
-            let x = libm::exp(-MORSE_ALPHA * (r - MORSE_R0));
+            let x = rgsafemath_core::exp_certified(-MORSE_ALPHA * (r - MORSE_R0));
             energy += MORSE_D0 * (x * x - 2.0 * x) - shift;
             let slope = (2.0 * MORSE_D0 * MORSE_ALPHA * x * (1.0 - x)) / r;
             for a in 0..3 {

@@ -13,7 +13,10 @@
 //! inside the bracket and needs at most about the square of the evaluations
 //! of a bisection.
 //!
-//! Both functions look for a change of sign. Across a pole such a change is
+//! [`bisect_predicate`](crate::root::bisect_predicate) takes a yes/no question
+//! in place of a function, such as whether a solve converges at `x`.
+//!
+//! The other two look for a change of sign. Across a pole such a change is
 //! not a root: a caller whose function has poles tests `|f|` at the point that
 //! comes back.
 
@@ -63,6 +66,25 @@ pub enum RootError<E> {
         /// Left end of the last bracket that still holds a sign change.
         lower: f64,
         /// Right end of that bracket.
+        upper: f64,
+    },
+    /// The question got the same answer at both ends, or the two answers are
+    /// the other way round.
+    #[error(
+        "the predicate is {answer} at the end {at}, where the bracket needs the opposite answer"
+    )]
+    UnexpectedAnswer {
+        /// The end.
+        at: f64,
+        /// What the predicate answered there.
+        answer: bool,
+    },
+    /// The ends have no geometric mean: one is zero, or their signs differ.
+    #[error("{lower} and {upper} have no geometric mean between them")]
+    NoGeometricMean {
+        /// Left end.
+        lower: f64,
+        /// Right end.
         upper: f64,
     },
     /// The caller's evaluator failed.
@@ -123,6 +145,188 @@ where
             f_hi = f_mid;
         }
     }
+}
+
+/// Where [`bisect_predicate`] asks next.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Midpoint {
+    /// Half the sum of the ends.
+    #[default]
+    Arithmetic,
+    /// The geometric mean, which halves the ratio of the ends in place of
+    /// their distance. Both ends need the same sign.
+    Geometric,
+}
+
+/// Controls of [`bisect_predicate`].
+///
+/// Non-exhaustive: start from [`Default::default`] and chain the `with_*`
+/// setters. The default asks at both ends and goes on to neighbouring
+/// floating-point numbers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct PredicateOptions {
+    /// Where to ask next.
+    pub midpoint: Midpoint,
+    /// Part of the larger end, in magnitude, that the bracket may stay wide.
+    pub rtol: f64,
+    /// Width that the bracket may keep beside `rtol`.
+    pub atol: f64,
+    /// Halvings after which the search ends with the bracket it has.
+    pub max_halvings: Option<usize>,
+    /// Ask at the two ends first. Without it the caller's word is taken for
+    /// both, for a question that is costly or undefined there.
+    pub check_ends: bool,
+}
+
+impl Default for PredicateOptions {
+    fn default() -> Self {
+        Self {
+            midpoint: Midpoint::Arithmetic,
+            rtol: 0.0,
+            atol: 0.0,
+            max_halvings: None,
+            check_ends: true,
+        }
+    }
+}
+
+with_setters!(PredicateOptions {
+    with_midpoint => midpoint: val Midpoint,
+    with_rtol => rtol: val f64,
+    with_atol => atol: val f64,
+    with_max_halvings => max_halvings: opt usize,
+    with_check_ends => check_ends: val bool,
+});
+
+/// Why [`bisect_predicate`] stopped.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PredicateStop {
+    /// No floating-point number lies between the ends.
+    Adjacent,
+    /// The width is within the tolerances.
+    Tolerance,
+    /// [`PredicateOptions::max_halvings`] was used up.
+    Halvings,
+}
+
+/// The two sides of a change from yes to no.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct PredicateBracket {
+    /// The last place that answered yes.
+    pub holds: f64,
+    /// The last place that answered no.
+    pub fails: f64,
+    /// Halvings done, each one question.
+    pub halvings: usize,
+    /// Why the search stopped.
+    pub stop: PredicateStop,
+}
+
+/// The place between `holds_at` and `fails_at` where the answer of
+/// `predicate` goes from yes to no. The ends may have either order.
+///
+/// Both sides of the change come back, so the caller picks the one that is
+/// safe. With several changes in the bracket the search finds one of them.
+/// A closure can keep what it computed at the last yes, and an error from it
+/// ends the search at once.
+///
+/// ```
+/// use rgmin::root::{Midpoint, PredicateOptions, bisect_predicate};
+///
+/// let options = PredicateOptions::default()
+///     .with_midpoint(Midpoint::Geometric)
+///     .with_rtol(1e-3);
+/// let fits = |x: f64| Ok::<_, std::convert::Infallible>(x * x < 2e-12);
+/// let edge = bisect_predicate(fits, 1e-12, 1.0, &options)?;
+/// assert!(edge.holds < 2e-12_f64.sqrt() && edge.fails >= 2e-12_f64.sqrt());
+/// # Ok::<(), rgmin::root::RootError<std::convert::Infallible>>(())
+/// ```
+///
+/// # Errors
+///
+/// [`RootError::InvalidBracket`] when an end is not finite or the ends
+/// coincide, [`RootError::InvalidTolerance`] when a tolerance is negative or
+/// not finite, [`RootError::NoGeometricMean`] when [`Midpoint::Geometric`]
+/// meets a zero end or ends of two signs, [`RootError::UnexpectedAnswer`]
+/// when a checked end does not answer as given, and [`RootError::Evaluator`]
+/// when `predicate` returns the caller's error.
+pub fn bisect_predicate<E, F>(
+    mut predicate: F,
+    holds_at: f64,
+    fails_at: f64,
+    options: &PredicateOptions,
+) -> Result<PredicateBracket, RootError<E>>
+where
+    F: FnMut(f64) -> Result<bool, E>,
+{
+    let PredicateOptions {
+        midpoint,
+        rtol,
+        atol,
+        max_halvings,
+        check_ends,
+    } = *options;
+    let (lower, upper) = (holds_at.min(fails_at), holds_at.max(fails_at));
+    if !(holds_at.is_finite() && fails_at.is_finite() && lower < upper) {
+        return Err(RootError::InvalidBracket {
+            lower: holds_at,
+            upper: fails_at,
+        });
+    }
+    if !(rtol.is_finite() && atol.is_finite() && rtol >= 0.0 && atol >= 0.0) {
+        return Err(RootError::InvalidTolerance { rtol, atol });
+    }
+    if midpoint == Midpoint::Geometric && !(lower > 0.0 || upper < 0.0) {
+        return Err(RootError::NoGeometricMean { lower, upper });
+    }
+    if check_ends {
+        for (at, expected) in [(holds_at, true), (fails_at, false)] {
+            let answer = predicate(at).map_err(RootError::Evaluator)?;
+            if answer != expected {
+                return Err(RootError::UnexpectedAnswer { at, answer });
+            }
+        }
+    }
+    let (mut holds, mut fails) = (holds_at, fails_at);
+    let mut halvings = 0;
+    let stop = loop {
+        let Some(middle) = between(holds, fails, midpoint) else {
+            break PredicateStop::Adjacent;
+        };
+        if (fails - holds).abs() <= rtol * holds.abs().max(fails.abs()) + atol {
+            break PredicateStop::Tolerance;
+        }
+        if max_halvings.is_some_and(|most| halvings >= most) {
+            break PredicateStop::Halvings;
+        }
+        halvings += 1;
+        if predicate(middle).map_err(RootError::Evaluator)? {
+            holds = middle;
+        } else {
+            fails = middle;
+        }
+    };
+    Ok(PredicateBracket {
+        holds,
+        fails,
+        halvings,
+        stop,
+    })
+}
+
+/// A number strictly between `a` and `b`, or `None` when they are neighbours.
+fn between(a: f64, b: f64, midpoint: Midpoint) -> Option<f64> {
+    let (lower, upper) = (a.min(b), a.max(b));
+    let inside = |x: &f64| *x > lower && *x < upper;
+    let geometric = (midpoint == Midpoint::Geometric)
+        .then(|| (lower.abs().sqrt() * upper.abs().sqrt()).copysign(lower));
+    // A geometric mean of close ends can round onto one of them while a number
+    // is left between them.
+    geometric
+        .filter(inside)
+        .or_else(|| Some(lower.midpoint(upper)).filter(inside))
 }
 
 /// A root of `f` between `lower` and `upper` by Brent's method. The ends may
@@ -329,6 +533,114 @@ mod tests {
             bisect(|_: f64| Err::<f64, u8>(7), 0.0, 1.0),
             Err(RootError::Evaluator(7))
         ));
+    }
+
+    fn below(edge: f64) -> impl FnMut(f64) -> Result<bool, ()> {
+        move |x| Ok(x < edge)
+    }
+
+    #[test]
+    fn a_question_is_answered_to_neighbouring_numbers_from_either_side() {
+        let edge = 0.3;
+        for midpoint in [Midpoint::Arithmetic, Midpoint::Geometric] {
+            let options = PredicateOptions::default().with_midpoint(midpoint);
+            let found = bisect_predicate(below(edge), 1e-9, 7.0, &options).expect("a change");
+            assert_eq!(found.stop, PredicateStop::Adjacent);
+            assert_eq!((found.holds.next_up(), found.fails), (edge, edge));
+
+            let above = |x: f64| Ok::<_, ()>(x >= edge);
+            let found = bisect_predicate(above, 7.0, 1e-9, &options).expect("a change");
+            assert_eq!((found.holds, found.fails.next_up()), (edge, edge));
+
+            let mirrored = |x: f64| Ok::<_, ()>(-x < edge);
+            let found = bisect_predicate(mirrored, -1e-9, -7.0, &options).expect("a change");
+            assert_eq!((found.holds.next_down(), found.fails), (-edge, -edge));
+        }
+    }
+
+    #[test]
+    fn a_geometric_midpoint_halves_the_ratio() {
+        let mut asked = Vec::new();
+        let options = PredicateOptions::default()
+            .with_midpoint(Midpoint::Geometric)
+            .with_check_ends(false)
+            .with_max_halvings(3);
+        let found = bisect_predicate(
+            |x: f64| {
+                asked.push(x);
+                Ok::<_, ()>(x < 5.0)
+            },
+            1e-8,
+            1e8,
+            &options,
+        )
+        .expect("a change");
+        for (x, exact) in asked.iter().zip([1.0, 1e4, 1e2]) {
+            assert!((x - exact).abs() <= 4.0 * f64::EPSILON * exact, "{asked:?}");
+        }
+        assert_eq!((found.halvings, found.stop), (3, PredicateStop::Halvings));
+        assert_eq!((found.holds, found.fails), (asked[0], asked[2]));
+
+        let wide = options.with_max_halvings(None);
+        for (from, to, edge) in [(5e-324, f64::MAX, 3e200), (1e-300, 1e-200, 2e-250)] {
+            let found = bisect_predicate(below(edge), from, to, &wide).expect("a change");
+            assert_eq!(found.fails, edge);
+            assert!(found.halvings < 80, "{found:?}");
+        }
+    }
+
+    #[test]
+    fn a_search_ends_at_its_tolerance() {
+        let options = PredicateOptions::default().with_atol(1e-3);
+        let found = bisect_predicate(below(0.3), 0.0, 1.0, &options).expect("a change");
+        assert_eq!((found.halvings, found.stop), (10, PredicateStop::Tolerance));
+        let options = PredicateOptions::default().with_rtol(1e-3);
+        let found = bisect_predicate(below(300.0), 0.0, 1024.0, &options).expect("a change");
+        assert!(found.fails - found.holds <= 1e-3 * found.fails);
+        assert_eq!(found.stop, PredicateStop::Tolerance);
+    }
+
+    #[test]
+    fn unchecked_ends_are_not_asked() {
+        let options = PredicateOptions::default().with_check_ends(false);
+        let inside = |x: f64| {
+            if x > 0.0 && x < 1.0 {
+                Ok(x < 0.3)
+            } else {
+                Err(x)
+            }
+        };
+        let found = bisect_predicate(inside, 0.0, 1.0, &options).expect("a change");
+        assert_eq!(found.fails, 0.3);
+        let refused = bisect_predicate(inside, 0.0, 1.0, &options.with_check_ends(true));
+        assert_eq!(refused, Err(RootError::Evaluator(0.0)));
+    }
+
+    #[test]
+    fn questions_without_a_change_are_refused() {
+        let options = PredicateOptions::default();
+        let ask = |edge: f64, from: f64, to: f64, options: &PredicateOptions| {
+            bisect_predicate(below(edge), from, to, options).expect_err("refused")
+        };
+        let unexpected = |at, answer| RootError::UnexpectedAnswer { at, answer };
+        assert_eq!(ask(2.0, 0.0, 1.0, &options), unexpected(1.0, true));
+        assert_eq!(ask(-1.0, 0.0, 1.0, &options), unexpected(0.0, false));
+        assert_eq!(ask(0.5, 1.0, 0.0, &options), unexpected(1.0, false));
+        for (from, to) in [(1.0, 1.0), (f64::NAN, 1.0), (0.0, f64::INFINITY)] {
+            let error = ask(0.5, from, to, &options);
+            assert!(matches!(error, RootError::InvalidBracket { .. }));
+        }
+        for bad in [-1.0, f64::NAN, f64::INFINITY] {
+            for options in [options.with_rtol(bad), options.with_atol(bad)] {
+                let error = ask(0.5, 0.0, 1.0, &options);
+                assert!(matches!(error, RootError::InvalidTolerance { .. }));
+            }
+        }
+        let geometric = options.with_midpoint(Midpoint::Geometric);
+        for (from, to) in [(0.0, 1.0), (-1.0, 1.0), (-1.0, 0.0)] {
+            let error = ask(0.5, from, to, &geometric);
+            assert!(matches!(error, RootError::NoGeometricMean { .. }));
+        }
     }
 
     /// Evaluations that section 2 of the 1971 paper allows, the square of

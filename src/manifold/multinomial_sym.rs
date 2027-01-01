@@ -275,7 +275,7 @@ impl Manifold for MultinomialSymmetric {
         for i in 0..n {
             for j in 0..n {
                 let xij = xm[(i, j)].max(f64::EPSILON);
-                y[(i, j)] = xij * (vm[(i, j)] / xij).exp();
+                y[(i, j)] = xij * rgsafemath_core::exp_certified(vm[(i, j)] / xij);
             }
         }
         let mut y = self.sinkhorn(y);

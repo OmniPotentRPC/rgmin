@@ -2,7 +2,7 @@ use ndarray::{ArrayView1, array};
 use rgmin::{Control, HessianOracle, NewtonKind, minimize_newton};
 
 #[test]
-fn rfo_minimization_selects_the_lowest_augmented_mode() {
+fn rfo_minimization_goes_downhill_from_a_negative_curvature() {
     let objective = HessianOracle::unbounded(
         1,
         |x: ArrayView1<f64>| {
@@ -26,14 +26,15 @@ fn rfo_minimization_selects_the_lowest_augmented_mode() {
     )
     .unwrap();
 
-    // The lowest eigenvalue of [[-1, 0.1], [0.1, 0]] is negative.
-    // Its RFO direction points downhill and reaches the movement limit.
+    // The step takes the size 1 of the curvature -1, so it is that of
+    // [[1, 0.1], [0.1, 0]], whose lowest eigenvalue is -m.
+    let m = (1.04_f64.sqrt() - 1.0) / 2.0;
     assert!(
-        (report.coords[0] + 0.2).abs() < 1e-12,
-        "RFO step {} does not follow the lowest augmented mode",
+        (report.coords[0] + 0.1 / (1.0 + m)).abs() < 1e-12,
+        "RFO step {}",
         report.coords[0]
     );
-    assert!((report.value + 0.0396).abs() < 1e-12);
+    assert!(report.value < 0.0);
 }
 
 #[cfg(feature = "highs")]

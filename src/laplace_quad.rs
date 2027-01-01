@@ -35,7 +35,11 @@
 use core::f64::consts::PI;
 use thiserror::Error;
 
-use rgsafemath_core::{SpdFactor, StorageOrder, ln_gamma_certified};
+use rgsafemath_core::{
+    SpdFactor, StorageOrder, atan_certified, cbrt_certified, cos_certified, exp_certified,
+    expm1_certified, ln_certified, ln_gamma_certified, ln1p_certified, pow_certified,
+    tan_certified,
+};
 
 use crate::quadrature::{CentralComposite, QuadratureError, gauss_legendre};
 
@@ -49,21 +53,21 @@ const EPS: f64 = f64::EPSILON;
 const EPS_TIGHT: f64 = 64.0 * EPS;
 /// Optimal relative step for 2nd-order central first differences (`ε_mach^{1/3}`).
 fn fd_grad_step(scale: f64) -> f64 {
-    EPS.cbrt() * scale
+    cbrt_certified(EPS) * scale
 }
 /// Optimal relative step for 2nd-order central second differences (`ε_mach^{1/4}`).
 fn fd_hess_step(scale: f64) -> f64 {
-    EPS.powf(0.25) * scale
+    pow_certified(EPS, 0.25) * scale
 }
 /// Minimum safe positive number to guard divisions and logarithms against underflow.
 const TINY: f64 = 1.0e-30;
 /// Initial Cholesky jitter relative to matrix scale (`ε_mach^{3/4}`).
 fn cholesky_init_jitter(scale: f64) -> f64 {
-    EPS.powf(0.75) * scale
+    pow_certified(EPS, 0.75) * scale
 }
 /// Maximum Cholesky jitter relative to matrix scale (`ε_mach^{1/4}`).
 fn cholesky_max_jitter(scale: f64) -> f64 {
-    EPS.powf(0.25) * scale
+    pow_certified(EPS, 0.25) * scale
 }
 
 /// Zhang & Stephens (2009, Technometrics 51(3), eq. 4) empirical-Bayes GPD prior scale.
@@ -361,7 +365,7 @@ impl Xoshiro256 {
     fn normal(&mut self) -> f64 {
         let u1 = self.uniform();
         let u2 = self.uniform();
-        (-2.0 * u1.ln()).sqrt() * (2.0 * PI * u2).cos()
+        (-2.0 * ln_certified(u1)).sqrt() * cos_certified(2.0 * PI * u2)
     }
 
     fn mv_student_t(&mut self, loc: &[f64], cov_chol: &[f64], nu: usize) -> Vec<f64> {
@@ -454,7 +458,7 @@ fn covariance_lower(h: &SpdFactor) -> Result<Vec<f64>, LaplaceQuadError> {
     if let Some(factor) = factor_with_jitter(&sigma, d) {
         return Ok(factor.lower(StorageOrder::RowMajor));
     }
-    let floor = EPS.powf(0.75);
+    let floor = pow_certified(EPS, 0.75);
     let mut diag = vec![0.0; d * d];
     for i in 0..d {
         diag[i * d + i] = sigma[i * d + i].max(floor).sqrt();
@@ -479,13 +483,13 @@ pub fn log_mv_student_t_density(x: &[f64], loc: &[f64], cov_chol: &[f64], nu: f6
     }
     let y = solve_lower(cov_chol, &delta, d);
     let quad: f64 = y.iter().map(|v| v * v).sum();
-    let log_det_half: f64 = (0..d).map(|i| cov_chol[i * d + i].ln()).sum();
+    let log_det_half: f64 = (0..d).map(|i| ln_certified(cov_chol[i * d + i])).sum();
     let df = d as f64;
     ln_gamma_certified(0.5 * (nu + df))
         - ln_gamma_certified(0.5 * nu)
-        - 0.5 * df * (nu * PI).ln()
+        - 0.5 * df * ln_certified(nu * PI)
         - log_det_half
-        - 0.5 * (nu + df) * (quad / nu).ln_1p()
+        - 0.5 * (nu + df) * ln1p_certified(quad / nu)
 }
 
 /// Zhang & Stephens (2009) empirical-Bayes / profile-likelihood GPD tail-shape
@@ -524,20 +528,20 @@ pub fn fit_gpd_zhang_stephens(exceedances_asc: &[f64]) -> (f64, f64) {
                 valid = false;
                 break;
             }
-            k_sum += arg.ln();
+            k_sum += ln_certified(arg);
         }
         if !valid {
             continue;
         }
         let k_hat = k_sum / n as f64;
-        if k_hat.abs() < EPS.powf(0.75) || theta.abs() < TINY {
+        if k_hat.abs() < pow_certified(EPS, 0.75) || theta.abs() < TINY {
             continue;
         }
         let sigma = -k_hat / theta;
         if !(sigma > 0.0 && sigma.is_finite()) {
             continue;
         }
-        let ll = -(n as f64) * (sigma.ln() + k_hat + 1.0);
+        let ll = -(n as f64) * (ln_certified(sigma) + k_hat + 1.0);
         if ll.is_finite() {
             b_vals.push(theta);
             l_vals.push(ll);
@@ -550,14 +554,14 @@ pub fn fit_gpd_zhang_stephens(exceedances_asc: &[f64]) -> (f64, f64) {
     let mut w_sum = 0.0;
     let mut theta_est = 0.0;
     for (&th, &ll) in b_vals.iter().zip(&l_vals) {
-        let w = (ll - l_max).exp();
+        let w = exp_certified(ll - l_max);
         w_sum += w;
         theta_est += w * th;
     }
     theta_est /= w_sum.max(TINY);
     let k_raw = exceedances_asc
         .iter()
-        .map(|&x| (1.0 - theta_est * x).max(EPS).ln())
+        .map(|&x| ln_certified((1.0 - theta_est * x).max(EPS)))
         .sum::<f64>()
         / n as f64;
     let k_hat = (n as f64 * k_raw + VEHTARI_GPD_PRIOR_STRENGTH * VEHTARI_GPD_PRIOR_K)
@@ -578,7 +582,7 @@ fn kish_ess_from_log_w(log_w: &[f64]) -> f64 {
     let sum_sq: f64 = log_w
         .iter()
         .filter(|v| v.is_finite())
-        .map(|&v| (2.0 * (v - lse)).exp())
+        .map(|&v| exp_certified(2.0 * (v - lse)))
         .sum();
     if sum_sq > 0.0 { 1.0 / sum_sq } else { 0.0 }
 }
@@ -619,7 +623,7 @@ pub fn psis_smooth_log_weights(raw_log_w: &[f64]) -> (Vec<f64>, f64, f64) {
     let lw_cut = raw_log_w[order[cut_idx - 1]];
     let exceed: Vec<f64> = order[cut_idx..]
         .iter()
-        .map(|&i| (raw_log_w[i] - lw_cut).exp_m1())
+        .map(|&i| expm1_certified(raw_log_w[i] - lw_cut))
         .collect();
     let (k_hat, sigma) = fit_gpd_zhang_stephens(&exceed);
     let mut smoothed = raw_log_w.to_vec();
@@ -628,17 +632,17 @@ pub fn psis_smooth_log_weights(raw_log_w: &[f64]) -> (Vec<f64>, f64, f64) {
             *v = f64::NEG_INFINITY;
         }
     }
-    let k_small_tol = EPS.cbrt();
+    let k_small_tol = cbrt_certified(EPS);
     if sigma > 0.0 && sigma.is_finite() && k_hat.is_finite() {
         for (rank, &orig_idx) in order[cut_idx..].iter().enumerate() {
             let p = (rank as f64 + 0.5) / m_tail as f64;
-            let neg_log1mp = -(-p).ln_1p();
+            let neg_log1mp = -ln1p_certified(-p);
             let q = if k_hat.abs() < k_small_tol {
                 sigma * neg_log1mp
             } else {
-                sigma * (k_hat * neg_log1mp).exp_m1() / k_hat
+                sigma * expm1_certified(k_hat * neg_log1mp) / k_hat
             };
-            let lw_new = (lw_cut + (1.0 + q.max(0.0)).ln()).min(max_lw);
+            let lw_new = (lw_cut + ln_certified(1.0 + q.max(0.0))).min(max_lw);
             if lw_new.is_finite() {
                 smoothed[orig_idx] = lw_new;
             }
@@ -665,8 +669,8 @@ pub fn bridge_sampling_log_z(
     }
     let s1 = n1 as f64 / (n1 + n2) as f64;
     let s2 = n2 as f64 / (n1 + n2) as f64;
-    let ls1 = s1.ln();
-    let ls2 = s2.ln();
+    let ls1 = ln_certified(s1);
+    let ls2 = ln_certified(s2);
 
     let l1: Vec<f64> = post_log_p
         .iter()
@@ -679,7 +683,7 @@ pub fn bridge_sampling_log_z(
         .map(|(&lp, &lq)| lp - lq)
         .collect();
 
-    let conv_tol = EPS.powf(0.75);
+    let conv_tol = pow_certified(EPS, 0.75);
     let shift = init_log_z;
     let mut r = 0.0_f64;
     let mut converged = false;
@@ -697,8 +701,8 @@ pub fn bridge_sampling_log_z(
         if num_terms.is_empty() || den_terms.is_empty() {
             return (init_log_z, f64::INFINITY);
         }
-        let log_num = log_sum_exp(&num_terms) - (n2 as f64).ln();
-        let log_den = log_sum_exp(&den_terms) - (n1 as f64).ln();
+        let log_num = log_sum_exp(&num_terms) - ln_certified(n2 as f64);
+        let log_den = log_sum_exp(&den_terms) - ln_certified(n1 as f64);
         let r_new = log_num - log_den;
         if !r_new.is_finite() {
             return (init_log_z, f64::INFINITY);
@@ -723,7 +727,7 @@ pub fn bridge_sampling_log_z(
         .iter()
         .map(|&lv| {
             if lv.is_finite() {
-                ((lv - log_z) - log_sum_exp(&[ls1 + (lv - log_z), ls2])).exp()
+                exp_certified((lv - log_z) - log_sum_exp(&[ls1 + (lv - log_z), ls2]))
             } else {
                 0.0
             }
@@ -733,7 +737,7 @@ pub fn bridge_sampling_log_z(
         .iter()
         .map(|&lv| {
             if lv.is_finite() {
-                (-log_sum_exp(&[ls1 + (lv - log_z), ls2])).exp()
+                exp_certified(-log_sum_exp(&[ls1 + (lv - log_z), ls2]))
             } else {
                 0.0
             }
@@ -786,7 +790,7 @@ where
     F: Fn(&[f64]) -> f64,
 {
     let d = lower.len();
-    let interior_margin = EPS.powf(0.75);
+    let interior_margin = pow_certified(EPS, 0.75);
     let mut x: Vec<f64> = seed
         .iter()
         .enumerate()
@@ -820,8 +824,8 @@ where
         let mut b = (best_e + 2.0 * step).min(e_hi);
         let phi = 0.5 * (1.0 + 5.0_f64.sqrt());
         let inv_phi = 1.0 / phi;
-        let golden_iters = (-EPS.ln() / phi.ln()).ceil() as usize;
-        let golden_tol = EPS.powf(0.75);
+        let golden_iters = (-ln_certified(EPS) / ln_certified(phi)).ceil() as usize;
+        let golden_tol = pow_certified(EPS, 0.75);
         let mut c = b - inv_phi * (b - a);
         let mut d_pt = a + inv_phi * (b - a);
         let mut fc = log_target(&[c]);
@@ -868,7 +872,7 @@ where
             }
         } else {
             let h_floor = EPS.sqrt() * span;
-            let drop_hi = EPS.powf(0.125);
+            let drop_hi = pow_certified(EPS, 0.125);
             let drop_lo = EPS.sqrt();
             for _ in 0..8 {
                 let lp = log_target(&[e_map + h]);
@@ -956,7 +960,7 @@ where
     }
     let mut g = grad_fd(&x);
     let grad_tol = EPS.sqrt();
-    let clamp_margin = EPS.powf(0.75);
+    let clamp_margin = pow_certified(EPS, 0.75);
     for _iter in 0..BFGS_MAX_ITERS {
         let gnorm = g.iter().map(|v| v * v).sum::<f64>().sqrt();
         if gnorm < grad_tol {
@@ -1152,7 +1156,7 @@ where
             continue;
         }
         // Unclamped doubling. Outside the box, eval_at is -inf (Neal's f = 0).
-        let log_y = lx + rng.uniform().ln();
+        let log_y = lx + ln_certified(rng.uniform());
         let w = NEAL_SLICE_WIDTH_SIGMA;
         let mut l = -w * rng.uniform();
         let mut r = l + w;
@@ -1239,7 +1243,7 @@ fn inla_corrections(
             ccd += w_ax_ccd * value;
         }
     }
-    let log_axial = axial.max(TINY).ln();
+    let log_axial = ln_certified(axial.max(TINY));
     if corners == 0 {
         return Ok((log_axial, f64::INFINITY));
     }
@@ -1247,7 +1251,7 @@ fn inla_corrections(
     for index in first_corner..design.point_count() {
         ccd += weight * probe(index)?;
     }
-    let log_ccd = ccd.max(TINY).ln();
+    let log_ccd = ln_certified(ccd.max(TINY));
     Ok((log_ccd, (log_ccd - log_axial).abs()))
 }
 
@@ -1313,7 +1317,7 @@ where
         }
     }
     let log_det_hessian = h_factor.log_det();
-    let log_z_laplace = 0.5 * (d as f64) * (2.0 * PI).ln() - 0.5 * log_det_hessian + l_map;
+    let log_z_laplace = 0.5 * (d as f64) * ln_certified(2.0 * PI) - 0.5 * log_det_hessian + l_map;
     let cov_chol = covariance_lower(&h_factor)?;
 
     // Tier 1: Deterministic Laplace quadrature
@@ -1323,10 +1327,10 @@ where
         let e_map = mode[0];
         let sigma = cov_chol[0];
         // Gaussian tail radius c such that exp(-c²/2) <= quad_refinement_tol (at least 4σ)
-        let core_sigma = (-2.0 * opts.quad_refinement_tol.min(1.0e-4).ln())
+        let core_sigma = (-2.0 * ln_certified(opts.quad_refinement_tol.min(1.0e-4)))
             .sqrt()
             .max(4.0);
-        let dedup_tol = EPS.powf(0.75) * (1.0 + sigma);
+        let dedup_tol = pow_certified(EPS, 0.75) * (1.0 + sigma);
         let eval_split = |m_per_seg: usize| -> Result<f64, LaplaceQuadError> {
             let gl = gauss_legendre(m_per_seg)?;
             let core_lo = (e_map - core_sigma * sigma).max(e_min);
@@ -1354,12 +1358,12 @@ where
                         let e = mid + half_w * xi;
                         let lv = log_target(&[e]);
                         if lv.is_finite() {
-                            terms.push((w * half_w).ln() + lv);
+                            terms.push(ln_certified(w * half_w) + lv);
                         }
                     }
                 } else {
-                    let ua = ((ea - e_map) / sigma).atan();
-                    let ub = ((eb - e_map) / sigma).atan();
+                    let ua = atan_certified((ea - e_map) / sigma);
+                    let ub = atan_certified((eb - e_map) / sigma);
                     let half_u = 0.5 * (ub - ua);
                     let mid_u = 0.5 * (ua + ub);
                     if half_u.partial_cmp(&EPS) != Some(std::cmp::Ordering::Greater) {
@@ -1367,15 +1371,15 @@ where
                     }
                     for (&xi, &w) in gl.nodes.iter().zip(&gl.weights) {
                         let u = mid_u + half_u * xi;
-                        let cu = u.cos();
-                        let e = e_map + sigma * u.tan();
+                        let cu = cos_certified(u);
+                        let e = e_map + sigma * tan_certified(u);
                         if e <= e_min || e >= e_max {
                             continue;
                         }
                         let lv = log_target(&[e]);
                         if lv.is_finite() {
-                            let log_jac = sigma.ln() - 2.0 * cu.abs().ln();
-                            terms.push((w * half_u).ln() + log_jac + lv);
+                            let log_jac = ln_certified(sigma) - 2.0 * ln_certified(cu.abs());
+                            terms.push(ln_certified(w * half_u) + log_jac + lv);
                         }
                     }
                 }
@@ -1408,7 +1412,7 @@ where
     } else {
         // Rue et al. (2009) §6.5 INLA CCD / axial quadrature in eigen-coordinates z
         let (evals, evecs) = jacobi_eigh(&h_sym, d)?;
-        let ev_floor = EPS.powf(0.75);
+        let ev_floor = pow_certified(EPS, 0.75);
         let inv_sqrt_lam: Vec<f64> = evals
             .iter()
             .map(|&ev| 1.0 / ev.max(ev_floor).sqrt())
@@ -1430,7 +1434,7 @@ where
                 return 0.0;
             }
             let z2: f64 = z.iter().map(|v| v * v).sum();
-            (lv - l_map + 0.5 * z2).exp()
+            exp_certified(lv - l_map + 0.5 * z2)
         };
         let (log_c, gap) = inla_corrections(d, opts.include_ccd_corners, eval_z)?;
         (DynamicTier::InlaCcd, log_c, gap)
@@ -1457,13 +1461,13 @@ where
         });
     }
     let (smoothed_lw, psis_k_hat, psis_ess) = psis_smooth_log_weights(&raw_log_w);
-    let log_z_psis = log_sum_exp(&smoothed_lw) - (k_psis as f64).ln();
+    let log_z_psis = log_sum_exp(&smoothed_lw) - ln_certified(k_psis as f64);
     let log_c_psis = log_z_psis - log_z_laplace;
     let r_vals: Vec<f64> = smoothed_lw
         .iter()
         .map(|&lw| {
             if lw.is_finite() {
-                (lw - log_z_psis).exp()
+                exp_certified(lw - log_z_psis)
             } else {
                 0.0
             }

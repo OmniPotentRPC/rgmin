@@ -324,7 +324,7 @@ where
                 h[i] = c * a + s * b;
                 h[i + 1] = -s * a + c * b;
             }
-            let radius = h[j].hypot(h[j + 1]);
+            let radius = rgsafemath_core::hypot_certified(h[j], h[j + 1]);
             if !radius.is_finite() || h.iter().any(|v| !v.is_finite()) {
                 return Ok(finish(
                     best.0,
@@ -570,8 +570,8 @@ impl EisenstatWalker {
                 what: "Eisenstat-Walker previous forcing term must be finite and non-negative",
             });
         }
-        let eta = (self.gamma * (residual / last).powf(self.alpha))
-            .max(self.gamma * eta_last.powf(self.alpha))
+        let eta = (self.gamma * rgsafemath_core::pow_certified(residual / last, self.alpha))
+            .max(self.gamma * rgsafemath_core::pow_certified(eta_last, self.alpha))
             .max(0.5 * target / residual);
         Ok((eta.is_finite() && eta > 0.0 && eta < 1.0).then_some(eta))
     }

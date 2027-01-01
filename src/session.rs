@@ -2,10 +2,12 @@
 
 mod chart;
 mod constrained;
+mod curvature;
 #[cfg(test)]
 mod defects;
 pub(crate) mod drive;
 pub(crate) mod field;
+mod saddle;
 
 use crate::vecops::Dot2;
 use std::collections::VecDeque;
@@ -40,13 +42,12 @@ use crate::gromacs::{
 use crate::holonomic::DistanceConstraints;
 use crate::hvp::{
     FiniteDifference, HessianVector, HostAction, HostOracle, NewtonCgRequest, StepAction,
-    StepOracle, TryHessianVector, newton_cg_step, sym_eig_jacobi,
+    StepOracle, TryHessianVector, newton_cg_step,
 };
 use crate::lbfgs::{GradNorm, Lbfgs, LbfgsStep};
 use crate::level_set::{LevelSetConstraint, project_tangent, retract_to_level_set_fallible};
 use crate::lindh::LindhSpec;
 use crate::linesearch::{LineSearch, LineSearchOptions};
-use crate::lowest_mode::ApplyHessian;
 use crate::manifold::{Manifold, ManifoldKind};
 use crate::method::Method;
 use crate::newton::{HessianObjective, NewtonKind, rfo_direction, shifted_newton};
@@ -69,7 +70,7 @@ use crate::rigid::{RigidMode, RigidRequest, RigidWorkspace, project_out_rigid};
 use crate::stationary::{PathSettings, SolverIdentity, StationaryError, StationaryPoint};
 use crate::step::{
     Taken, apply_caps, cap_alpha, cap_displacement_atom, clip_owned, l2, max_atom_displacement,
-    nlcg_opening_alpha, qn_istep, scale_displacement_to_atom_cap, take_step_with_options,
+    nlcg_opening_alpha, qn_istep, take_step_with_options,
 };
 use crate::stop::{Counted, StopRules, bounded_step_moved};
 use crate::trust::{
@@ -101,6 +102,38 @@ const GROMACS_CG_LINESEARCH: LineSearch = LineSearch::Wolfe {
     c2: crate::gromacs::GROMACS_CG_WOLFE_C2,
     maxiter: crate::gromacs::GROMACS_CG_WOLFE_MAXITER,
 };
+
+/// Index of the smallest value, or `None` when one is not finite.
+fn lowest(values: impl Iterator<Item = f64>) -> Option<usize> {
+    let mut best: Option<(usize, f64)> = None;
+    for (i, value) in values.enumerate() {
+        if !value.is_finite() {
+            return None;
+        }
+        if best.is_none_or(|(_, least)| value < least) {
+            best = Some((i, value));
+        }
+    }
+    best.map(|(i, _)| i)
+}
+
+/// Whether a factorization shows that no eigenvalue of `h` is below `-tol`.
+/// `false` says nothing about them.
+///
+/// It takes the inertia of `h` with half of `tol` added to the diagonal. The
+/// other half covers the backward error of the factorization.
+fn no_eigenvalue_below(h: &Array2<f64>, tol: f64) -> bool {
+    let n = h.nrows();
+    let mut shifted: Vec<f64> = h
+        .indexed_iter()
+        .map(|((i, j), &v)| 0.5 * v + 0.5 * h[(j, i)])
+        .collect();
+    for i in 0..n {
+        shifted[i * n + i] += 0.5 * tol;
+    }
+    crate::ldl_inertia_with_backward_bound(&shifted, n)
+        .is_ok_and(|found| found.positive == n && found.backward_error < 0.5 * tol)
+}
 
 fn validate_fire_config(config: &FireConfig) -> Result<()> {
     // A negative C `int` widened to `size_t` lands above `isize::MAX`. It
@@ -421,7 +454,8 @@ fn retraction_velocity(
         // orthogonal to `point`; re-projecting via `to_tangent(point, &vel)`
         // amplifies `O(e^{2 rho} eps)` rounding in `<point, vel>_L` by
         // `point` into `O(e^{3 rho} eps)` velocity noise at large radius.
-        return x * (n_u * s.sinh()) + unit * s.cosh();
+        let (sh, ch) = rgsafemath_core::sinhcosh_certified(s);
+        return x * (n_u * sh) + unit * ch;
     }
     let at = |s: f64| manifold.retract(x, &(unit * s));
     let diff = |eps: f64| (&at(t + eps) - &at(t - eps)) / (2.0 * eps);
@@ -456,7 +490,8 @@ fn hyperbolic_exponential(x: &Array1<f64>, unit: &Array1<f64>, t: f64) -> Option
         return None;
     }
     let s = t * n_u;
-    Some(x * s.cosh() + unit * (s.sinh() / n_u))
+    let (sh, ch) = rgsafemath_core::sinhcosh_certified(s);
+    Some(x * ch + unit * (sh / n_u))
 }
 
 /// One-dimensional Newton step along `dir`.
@@ -1005,6 +1040,8 @@ pub struct Solver {
     stops: StopRules,
     /// Negative-curvature kicks already taken in this solve.
     saddle_kicks: u8,
+    /// The last point that was found to be no saddle.
+    settled: Option<saddle::Settled>,
     /// Whether geometry L-BFGS needs a finite-difference stiffness probe.
     geometry_lbfgs_stiff: Option<bool>,
     /// Capped Cartesian L-BFGS takes the geometry step. `None` leaves
@@ -1292,6 +1329,7 @@ impl Solver {
             evals: 0,
             stops: StopRules::new(),
             saddle_kicks: 0,
+            settled: None,
             geometry_lbfgs_stiff: None,
             geometry_step: None,
             precon: None,
@@ -3015,6 +3053,7 @@ impl Solver {
             reason: None,
             evals: self.evals,
             converged: self.control.converged(grad_norm),
+            unresolved_curvature: None,
         }
     }
 
@@ -3754,6 +3793,7 @@ impl Solver {
     fn forget_point(&mut self) {
         self.last_pos = None;
         self.dogleg_retry = None;
+        self.settled = None;
     }
 
     fn plain_dogleg(&self) -> bool {
@@ -4454,6 +4494,15 @@ impl Solver {
         self.evals += counted.count();
         let (mut report, moved) = outcome?;
         self.judge_stops(&mut report, moved, counted.start_value());
+        if report.status == Status::EnergyTolerance && self.checks_for_saddles() {
+            let grad = self.last_grad.clone();
+            if self.unstable_here(obj, x, &grad)? {
+                report.status = Status::Iterating;
+            }
+        }
+        if report.status != Status::Iterating {
+            report.unresolved_curvature = self.doubt_at(x);
+        }
         Ok(report)
     }
 
@@ -4510,6 +4559,13 @@ impl Solver {
             }
         };
         self.finish_level_set(obj, x, &mut report)?;
+        if self.level_set.is_some()
+            && self.checks_for_saddles()
+            && report.status == Status::Tolerance
+        {
+            let grad = self.last_grad.clone();
+            self.refuse_saddle(obj, x, &grad)?;
+        }
         self.pin_frozen(&before, x, &mut report);
         let bounds = self.step_bounds(obj.bounds(), Objective::dim(obj))?;
         Ok((report, bounded_step_moved(&bounds, &before, x)))
@@ -5527,138 +5583,6 @@ impl Solver {
         ))
     }
 
-    fn saddle_escape_enabled(&self) -> bool {
-        #[cfg(feature = "highs")]
-        if self.highs {
-            return false;
-        }
-        matches!(self.inner, Inner::Newton { .. } | Inner::Dogleg { .. })
-    }
-
-    /// Lowest eigenpair of `hess` when it lies below the stationarity tolerance.
-    fn unstable_mode(&self, hess: &ndarray::Array2<f64>) -> Option<Array1<f64>> {
-        let n = hess.nrows();
-        if n == 0 || hess.ncols() != n || hess.iter().any(|v| !v.is_finite()) {
-            return None;
-        }
-        let fro = crate::vecops::dot_iter(hess.iter().map(|&v| (v, v))).sqrt();
-        let tol = self.control.gtol.abs().max(1.0e-6).max(1.0e-8 * fro);
-        let (value, vector) = if n <= 160 {
-            let (evals, evecs) = sym_eig_jacobi(hess.clone());
-            let mut k = 0usize;
-            let mut best = f64::INFINITY;
-            for (i, lam) in evals.iter().enumerate() {
-                if *lam < best {
-                    best = *lam;
-                    k = i;
-                }
-            }
-            if !best.is_finite() {
-                return None;
-            }
-            (best, evecs.column(k).to_owned())
-        } else {
-            struct Mat<'a>(&'a ndarray::Array2<f64>);
-            impl ApplyHessian for Mat<'_> {
-                fn apply_hessian(&self, _x: ArrayView1<f64>, v: ArrayView1<f64>) -> Array1<f64> {
-                    self.0.dot2(&v)
-                }
-            }
-            let mut seed = Array1::zeros(n);
-            for i in 0..n {
-                seed[i] = ((i % 11) as f64) - 5.0;
-            }
-            // `lowest_mode` returns a result. A failed Lanczos run is not a
-            // direction this kick can take.
-            let Ok(found) = crate::lowest_mode(
-                &Mat(hess),
-                seed.view(),
-                seed.view(),
-                &crate::EigenParams {
-                    kind: crate::EigensolverKind::Lanczos,
-                    krylov: 48.min(n),
-                    ..crate::EigenParams::default()
-                },
-            ) else {
-                return None;
-            };
-            (found.value, found.vector)
-        };
-        if value < -tol { Some(vector) } else { None }
-    }
-
-    /// Move off a converged saddle along the lowest Hessian mode, scaled to
-    /// the per-atom cap. Analytic Hessian only; at most four kicks per solve.
-    fn leave_saddle<O>(
-        &mut self,
-        obj: &O,
-        x: &mut Array1<f64>,
-        value: &mut f64,
-        grad: &mut Array1<f64>,
-    ) where
-        O: HessianObjective + ?Sized,
-    {
-        loop {
-            let gnorm = self.stationarity_norm(x, grad);
-            if gnorm > self.control.gtol || self.saddle_kicks >= 4 {
-                return;
-            }
-            let mut hess = obj.hessian(x.view());
-            if let Some(mask) = self.frozen_mask(hess.nrows()) {
-                mask.hold_hessian(&mut hess);
-            }
-            let Some(mut mode) = self.unstable_mode(&hess) else {
-                return;
-            };
-            if let Some(mask) = self.frozen_mask(mode.len()) {
-                mask.clear(&mut mode);
-                if crate::vecops::nrm2(mode.view()) == 0.0 {
-                    return;
-                }
-            }
-            let cap = self
-                .atom_maxmove
-                .unwrap_or_else(|| self.control.istep.max(1.0e-8));
-            let step = scale_displacement_to_atom_cap(&mode, cap);
-            let trial = obj.bounds().clip((&*x + &step).view());
-            let (v, g) = obj.value_and_gradient(trial.view());
-            if !v.is_finite() || g.iter().any(|c| !c.is_finite()) {
-                return;
-            }
-            *x = trial;
-            *value = v;
-            *grad = self.horizontal_grad(x, &g);
-            self.saddle_kicks = self.saddle_kicks.saturating_add(1);
-            if let Inner::Dogleg { radius } = &mut self.inner {
-                *radius = self.control.istep.max(1.0e-8);
-            }
-            self.remember(x, *value, grad);
-        }
-    }
-
-    fn report_or_escape<O>(
-        &mut self,
-        obj: &O,
-        x: &mut Array1<f64>,
-        mut value: f64,
-        mut grad: Array1<f64>,
-    ) -> Result<Report>
-    where
-        O: HessianObjective + ?Sized,
-    {
-        if self.saddle_escape_enabled() && self.stationarity_norm(x, &grad) <= self.control.gtol {
-            self.leave_saddle(obj, x, &mut value, &mut grad);
-        }
-        let gnorm = self.stationarity_norm(x, &grad);
-        Ok(self.finish(
-            value,
-            x,
-            &grad,
-            gnorm,
-            self.control.classify(gnorm, self.free_len(obj.bounds())),
-        ))
-    }
-
     fn step_hess_inner<O>(&mut self, obj: &O, x: &mut Array1<f64>) -> Result<Report>
     where
         O: HessianObjective + ?Sized,
@@ -5733,17 +5657,19 @@ impl Solver {
         #[cfg(feature = "highs")]
         if self.highs {
             let center: Option<(usize, usize)> = None;
+            let model_hess = if newton_kind == Some(NewtonKind::Rfo) {
+                crate::sella_step::Descent::new(&hess, &grad).shifted_hessian(&hess)
+            } else {
+                // The quadratic program needs a convex model.
+                let shift = crate::newton::positive_shift(&hess);
+                let mut model_hess = hess.clone();
+                model_hess.diag_mut().mapv_inplace(|value| value + shift);
+                model_hess
+            };
             let feasible = if self.has_coordinate_box()
                 || self.highs_trust.is_some()
                 || !self.equalities.is_empty()
             {
-                let mut model_hess = hess.clone();
-                if newton_kind == Some(NewtonKind::Rfo) {
-                    let (_, shift) = crate::sella_step::rfo_step_and_shift(&hess, &grad, 0, 1.0);
-                    for k in 0..self.dim {
-                        model_hess[(k, k)] -= shift;
-                    }
-                }
                 Ok(crate::lbfgs_qp::highs_feasible_step_boxed(
                     None,
                     Some(&model_hess),
@@ -5758,7 +5684,7 @@ impl Solver {
             } else {
                 crate::lbfgs_qp::highs_feasible_step_with_options(
                     None,
-                    Some(&hess),
+                    Some(&model_hess),
                     &grad,
                     self.atom_maxmove,
                     self.control.maxmove_cap(),
@@ -9115,6 +9041,9 @@ impl Solver {
         self.validate_run_dims(obj, x)?;
         let budget = self.control.maxiter;
         if budget == 0 {
+            if self.checks_for_saddles() {
+                return Err(Error::NeedHessian);
+            }
             let report = self.assess(obj, x)?;
             return self.control.deliver(report);
         }

@@ -290,7 +290,7 @@ fn accurate_positive_length(v: ArrayView1<f64>) -> f64 {
             if square.is_finite() {
                 finite_tail += sign * square;
             } else if sign > 0.0 {
-                overflow_pos = overflow_pos.hypot(magnitude);
+                overflow_pos = rgsafemath_core::hypot_certified(overflow_pos, magnitude);
             } else {
                 return 0.0;
             }
@@ -365,7 +365,7 @@ fn positive_length_from_parts(max_abs: f64, q: f64, finite_tail: f64, overflow_p
         } else {
             0.0
         };
-        return base.hypot(overflow_pos);
+        return rgsafemath_core::hypot_certified(base, overflow_pos);
     }
     if finite_tail > 0.0 {
         finite_tail.sqrt()
@@ -508,7 +508,7 @@ fn project_finite(y: Array1<f64>) -> Array1<f64> {
     if !spatial.is_finite() {
         return sheet_origin(n);
     }
-    let graph_time = 1.0_f64.hypot(spatial);
+    let graph_time = rgsafemath_core::hypot_certified(1.0, spatial);
     if !(graph_time.is_finite() && (graph_time * graph_time).is_finite()) {
         return sheet_origin(n);
     }
@@ -608,8 +608,7 @@ impl Manifold for Hyperbolic {
         if nrm <= 1e-16 {
             return onto_sheet(x.clone());
         }
-        let chord = nrm.cosh();
-        let sinh_nrm = nrm.sinh();
+        let (sinh_nrm, chord) = rgsafemath_core::sinhcosh_certified(nrm);
         let inputs_finite = all_finite(x) && v_finite;
         if inputs_finite && (!chord.is_finite() || !sinh_nrm.is_finite()) {
             return sheet_origin(x.len());
@@ -624,7 +623,10 @@ impl Manifold for Hyperbolic {
         // An infinite step from the origin makes `0 * inf` in the linear
         // combination, so the image time is not finite. A finite strictly
         // timelike image has a finite `acosh` and is kept.
-        if is_sheet_origin(x) && !is_sheet_origin(&image) && !image[0].acosh().is_finite() {
+        if is_sheet_origin(x)
+            && !is_sheet_origin(&image)
+            && !rgsafemath_core::acosh_certified(image[0]).is_finite()
+        {
             return sheet_origin(x.len());
         }
         canonical_nan_vector(image)

@@ -237,7 +237,8 @@ fn expm_skew(omega: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
     let (a, b) = if t < 1e-4 {
         (1.0 - t2 / 6.0, 0.5 - t2 / 24.0)
     } else {
-        (t.sin() / t, (1.0 - t.cos()) / t2)
+        let (s, c) = rgsafemath_core::sincos_certified(t);
+        (s / t, (1.0 - c) / t2)
     };
     let sq = mul(omega, omega);
     let mut out = [[0.0; 3]; 3];
@@ -259,7 +260,7 @@ fn logm_rotation(r: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
     let c = (0.5 * (trace - 1.0)).clamp(-1.0, 1.0);
     let w = vee(skew_of(r));
     let s = (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]).sqrt();
-    let theta = s.atan2(c);
+    let theta = rgsafemath_core::atan2_certified(s, c);
     if c > -0.9 {
         let k = if s < 1e-12 { 1.0 } else { theta / s };
         return hat([k * w[0], k * w[1], k * w[2]]);

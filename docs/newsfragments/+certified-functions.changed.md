@@ -1,0 +1,1 @@
+The solvers use the elementary functions in `rgsafemath-core` for pair weights, rotations, curvature steps and residual norms. A host math library can round a last bit differently and change the iteration at which a stopping test passes.

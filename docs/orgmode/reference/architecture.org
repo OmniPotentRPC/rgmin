@@ -89,7 +89,7 @@ python3 docs/figures/architecture/draw_hourglass.py
 - =rgmin_solver_create= / =rgmin_solver_step= / =rgmin_solver_free= ::
   The session half of the waist.
   Callbacks are arguments of each step, not stored on the handle.
-  =include/rgmin.h= sets =abi_major= 1, =abi_minor= 84 and
+  =include/rgmin.h= sets =abi_major= 1, =abi_minor= 86 and
   =layout_revision= 8.
   Minor 49 adds =StopReason= on the report, the opt-in unmet-stop
   error, and the backward-error polish. A zero iteration budget
@@ -191,6 +191,13 @@ python3 docs/figures/architecture/draw_hourglass.py
   Minor 84 adds =rgmin_ccd_layout= and =rgmin_ccd_point=.
   They share the standard coordinates used by the Laplace integral.
   The layout revision stays 8.
+  Minor 85 adds =rgmin_solver_unresolved_curvature=, the doubt that a
+  Newton or dogleg session has about its minimum. No struct changes.
+  Minor 86 adds =rgmin_legendre_rule=. For an integral over one coordinate
+  on =[-1, 1]=, the caller chooses interior nodes or a rule that includes
+  the two boundaries. The two-node rule with both boundaries gives
+  coordinates =(-1, 1)= and weights =(1, 1)=. Both rules call
+  =gauss-jacobi-quad= through the Rust quadrature module.
   =rgmin_abi_compatible= checks the major version and the layout revision only.
 - =CentralComposite= :: Each point has one coordinate per independent direction.
   For two directions and the default radius 2, index 0 gives =(0, 0)=.

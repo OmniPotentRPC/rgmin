@@ -249,11 +249,11 @@ fn scaled_product<const N: usize>(factors: [f64; N]) -> f64 {
         if factor == 0.0 {
             return 0.0;
         }
-        let (mantissa, power) = libm::frexp(factor);
+        let (mantissa, power) = crate::portable::frexp(factor);
         significand *= mantissa;
         exponent += power;
     }
-    libm::scalbn(significand, exponent)
+    crate::portable::ldexp(significand, exponent)
 }
 
 /// Evaluate the classical Newton--Kantorovich existence ball.
@@ -706,7 +706,7 @@ fn phi_upper(q: f64) -> f64 {
         if delta.is_nan() || delta <= 0.0 {
             return f64::INFINITY;
         }
-        let (f, e) = libm::frexp(delta);
+        let (f, e) = crate::portable::frexp(delta);
         let num = if f >= 1.0 { 0.0 } else { (1.0 - f).next_up() };
         let den = (1.0 + f).next_down();
         let t = div_up(num, den);

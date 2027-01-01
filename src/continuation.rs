@@ -334,7 +334,7 @@ pub fn contraction_step_factor(theta: f64, target: f64, order: u32) -> f64 {
             theta / (2.0 * (0.25 + theta).sqrt() + 1.0)
         }
     };
-    (g(target) / g(theta)).powf(1.0 / f64::from(order))
+    rgsafemath_core::pow_certified(g(target) / g(theta), 1.0 / f64::from(order))
 }
 
 /// Increment of the parameter as a solution past a pitchfork or Hopf point

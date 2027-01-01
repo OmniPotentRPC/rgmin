@@ -536,7 +536,7 @@ fn abc_correct(state: &mut FireState) {
         return;
     }
     let mixes = (state.n_pos + 1) as f64;
-    let scale = 1.0 / (1.0 - (1.0 - state.alpha).powf(mixes));
+    let scale = 1.0 / (1.0 - rgsafemath_core::pow_certified(1.0 - state.alpha, mixes));
     state.vel.mapv_inplace(|v| v * scale);
 }
 

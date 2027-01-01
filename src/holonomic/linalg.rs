@@ -30,7 +30,7 @@ pub(super) fn extreme_eigenvalues(mut a: Vec<f64>, n: usize) -> (f64, f64) {
     let pairs = (n * n.saturating_sub(1) / 2).max(1) as f64;
     let off0 = off(&a);
     let budget = if off0 > target {
-        (pairs * (off0 / target).ln()).ceil() as usize
+        (pairs * rgsafemath_core::ln_certified(off0 / target)).ceil() as usize
     } else {
         0
     };

@@ -172,6 +172,27 @@ impl std::fmt::Display for StopReason {
     }
 }
 
+/// A curvature below zero in the Hessian that the gradient does not settle.
+///
+/// Before a Newton or dogleg run reports convergence it tests each unstable
+/// direction of the Hessian with the gradient on both sides of the point.
+/// This is the direction where the change of the gradient is smaller than
+/// its error, so the point can be a minimum or a very shallow saddle.
+///
+/// Each curvature is a second derivative of the objective along a direction
+/// of unit length.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UnresolvedCurvature {
+    /// Curvature in the Hessian.
+    pub hessian: f64,
+    /// Curvature that the two gradients give.
+    pub measured: f64,
+    /// Bound on the error of [`Self::measured`], from the two gradients and
+    /// [`crate::Control::gtol`].
+    pub error: f64,
+}
+
 /// Final point, value, and iteration count.
 ///
 /// Non-exhaustive, so a field added later is additive for callers that
@@ -214,6 +235,9 @@ pub struct Report {
     /// comparison, so a polish that accepts a point above `gtol` can be
     /// [`StopReason::Converged`] while this flag stays `false`.
     pub converged: bool,
+    /// The doubt that a Newton or dogleg run has about its minimum. `None`
+    /// when it has none, and for a method that does not look for saddles.
+    pub unresolved_curvature: Option<UnresolvedCurvature>,
 }
 
 impl Report {
@@ -231,6 +255,7 @@ impl Report {
             reason: None,
             evals: 0,
             converged: false,
+            unresolved_curvature: None,
         }
     }
 
@@ -249,6 +274,16 @@ impl Report {
     /// Whether [`Self::stop_reason`] is [`StopReason::Converged`].
     pub fn converged(&self) -> bool {
         self.stop_reason().converged()
+    }
+
+    /// Set [`Self::unresolved_curvature`].
+    #[must_use]
+    pub fn with_unresolved_curvature(
+        mut self,
+        doubt: impl Into<Option<UnresolvedCurvature>>,
+    ) -> Self {
+        self.unresolved_curvature = doubt.into();
+        self
     }
 
     /// Replace the `gtol` flag.

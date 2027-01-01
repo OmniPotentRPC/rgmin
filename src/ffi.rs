@@ -81,6 +81,7 @@ fn status_from_error(e: &Error) -> rgmin_status_t {
         Error::Oracle { .. }
         | Error::StepCrossesBox
         | Error::FireStalled { .. }
+        | Error::MinimumUnverified { .. }
         | Error::AcceptStalled { .. } => rgmin_status_t::RGMIN_INTERNAL_ERROR,
         Error::EigenUnavailable { .. } => rgmin_status_t::RGMIN_UNAVAILABLE,
         Error::Constraint(c) => {
@@ -119,7 +120,7 @@ pub struct rgmin_abi_stamp_t {
 }
 
 pub const RGMIN_ABI_VERSION_MAJOR: u16 = 1;
-pub const RGMIN_ABI_VERSION_MINOR: u16 = 84;
+pub const RGMIN_ABI_VERSION_MINOR: u16 = 86;
 pub const RGMIN_ABI_LAYOUT_REVISION: u16 = 8;
 
 /// Method tag. Keep this a closed C enum; Rust [`Method`] is the source.
@@ -786,6 +787,54 @@ pub unsafe extern "C" fn rgmin_ccd_point(
             // The iterator produces exactly dimension coordinates. Its byte
             // extent fits isize and the caller supplies the checked capacity.
             unsafe { out.add(axis).write(value) };
+        }
+        rgmin_status_t::RGMIN_SUCCESS
+    })
+}
+
+/// Write the ordered nodes and weights on `[-1, 1]` with or without the endpoints.
+///
+/// # Safety
+/// For valid arguments and non-null pointers, each output must point to
+/// at least `count` writable doubles. The buffers can be uninitialised.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rgmin_legendre_rule(
+    count: usize,
+    endpoints: i32,
+    nodes: *mut f64,
+    weights: *mut f64,
+    capacity: usize,
+) -> rgmin_status_t {
+    guarded("rgmin_legendre_rule", || {
+        if !matches!(endpoints, 0 | 1)
+            || count < 1 + endpoints as usize
+            || count > i32::MAX as usize
+            || count > isize::MAX as usize / size_of::<f64>()
+            || count > capacity
+            || nodes.is_null()
+            || weights.is_null()
+            || nodes.addr().abs_diff(weights.addr()) < count * size_of::<f64>()
+        {
+            set_last_error("rgmin_legendre_rule: invalid order, endpoint flag or output buffers");
+            return rgmin_status_t::RGMIN_INVALID_PARAMETER;
+        }
+        let rule = if endpoints == 0 {
+            crate::quadrature::gauss_legendre(count)
+        } else {
+            crate::quadrature::gauss_lobatto_legendre(count)
+        };
+        let rule = match rule {
+            Ok(rule) => rule,
+            Err(error) => {
+                set_last_error(&error.to_string());
+                return rgmin_status_t::RGMIN_INTERNAL_ERROR;
+            }
+        };
+        // Both slices have exactly count elements. The checked outputs are
+        // disjoint and the rule owns its storage until both copies finish.
+        unsafe {
+            nodes.copy_from_nonoverlapping(rule.nodes.as_ptr(), count);
+            weights.copy_from_nonoverlapping(rule.weights.as_ptr(), count);
         }
         rgmin_status_t::RGMIN_SUCCESS
     })
@@ -1668,6 +1717,7 @@ fn rcg_as_report(out: crate::RcgMin, grad_tol: f64, max_iter: usize) -> crate::R
         coords: out.x,
         steps: out.iterations,
         grad_norm: out.grad_norm,
+        unresolved_curvature: None,
         converged: out.grad_norm <= grad_tol,
         stop_norm: StopNorm::Two,
         grad: None,
@@ -2690,6 +2740,8 @@ pub struct rgmin_solver_t {
     solver: Solver,
     /// Gradient behind the last successful step report.
     grad: Option<Array1<f64>>,
+    /// Doubt of the last successful step report about its minimum.
+    doubt: Option<crate::UnresolvedCurvature>,
     /// The report layout of the caller that created this session.
     layout: CLayout,
 }
@@ -2754,6 +2806,7 @@ pub unsafe extern "C" fn rgmin_solver_create_sized(
     Box::into_raw(Box::new(rgmin_solver_t {
         solver,
         grad: None,
+        doubt: None,
         layout,
     }))
 }
@@ -5102,6 +5155,36 @@ pub unsafe extern "C" fn rgmin_solver_report_gradient(
     rgmin_status_t::RGMIN_SUCCESS
 }
 
+/// The doubt that the last successful step has about its minimum, as
+/// [`crate::Report::unresolved_curvature`]. Returns 1 when there is one, and
+/// 0, with the outputs as they were, when there is none or for a null
+/// solver. ABI minor 85.
+///
+/// # Safety
+/// `solver` is null or a live session from [`rgmin_solver_create`]. Each
+/// output is null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rgmin_solver_unresolved_curvature(
+    solver: *const rgmin_solver_t,
+    hessian: *mut f64,
+    measured: *mut f64,
+    error: *mut f64,
+) -> i32 {
+    let Some(doubt) = (unsafe { solver.as_ref() }).and_then(|s| s.doubt) else {
+        return 0;
+    };
+    for (out, value) in [
+        (hessian, doubt.hessian),
+        (measured, doubt.measured),
+        (error, doubt.error),
+    ] {
+        if let Some(out) = unsafe { out.as_mut() } {
+            *out = value;
+        }
+    }
+    1
+}
+
 /// Line-search kind. Integers match the C enum `rgmin_linesearch_kind_t`.
 /// `rgmin_linesearch_create` takes the integer. [`rgmin_solver_set_linesearch`]
 /// takes this enum. The C typedef `rgmin_linesearch_t` is the opaque handle.
@@ -5583,6 +5666,7 @@ fn write_report(
     unsafe {
         store_report(out, report_to_c(&rep), (*solver).layout);
         (*solver).grad = rep.grad;
+        (*solver).doubt = rep.unresolved_curvature;
     }
     rgmin_status_t::RGMIN_SUCCESS
 }

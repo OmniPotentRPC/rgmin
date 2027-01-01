@@ -42,6 +42,10 @@ assert!(tr.on_bound(&p, 1e-12));
 
 The kick uses ~lowest_eigenpair~ (Lanczos) or ~lowest_mode~ with
 an ~EigenParams~ on a ~HessianVector~ (analytic or ~FdHvp~).
+The answer of both carries ~converged~ and ~residual~. A search that
+ends at its limit returns its best pair with ~converged~ false, so read
+it before you follow the mode. A start vector that is not finite, or is
+zero for Lanczos, LOBPCG and the dimer, is ~Error::EigenInput~.
 ~lowest_eigenpairs~ is the block form: the k lowest pairs from the
 same product, for an index-k search. Each pair carries its residual.
 ~lowest_eigenpairs_precond~ applies ~T~ to that residual block.

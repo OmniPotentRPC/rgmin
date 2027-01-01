@@ -66,7 +66,7 @@ impl C64 {
     }
 
     fn abs(self) -> f64 {
-        self.re.hypot(self.im)
+        rgsafemath_core::hypot_certified(self.re, self.im)
     }
 }
 

@@ -600,7 +600,7 @@ fn push_bond(
     let r_bohr = r * BOHR_PER_ANGSTROM;
     let alpha = ALPHA[row_of(z, i)][row_of(z, j)];
     let rref = RREF[row_of(z, i)][row_of(z, j)];
-    let rho = (alpha * (rref * rref - r_bohr * r_bohr)).exp();
+    let rho = rgsafemath_core::exp_certified(alpha * (rref * rref - r_bohr * r_bohr));
     if rho.is_finite() && rho > STRETCH_RHO {
         let inv = 1.0 / r;
         bonds.push((i, j, rho, [d[0] * inv, d[1] * inv, d[2] * inv]));
@@ -627,7 +627,7 @@ fn stretch_cutoff(z: &[u8]) -> f64 {
             }
             let alpha = ALPHA[i][j];
             let rref = RREF[i][j];
-            let r2 = rref * rref - STRETCH_RHO.ln() / alpha;
+            let r2 = rref * rref - rgsafemath_core::ln_certified(STRETCH_RHO) / alpha;
             if r2 > 0.0 {
                 max_r = max_r.max(r2.sqrt() / BOHR_PER_ANGSTROM);
             }
@@ -791,7 +791,7 @@ mod tests {
                 let r_bohr = r * BOHR_PER_ANGSTROM;
                 let alpha = ALPHA[row_of(z, i)][row_of(z, j)];
                 let rref = RREF[row_of(z, i)][row_of(z, j)];
-                let rho = (alpha * (rref * rref - r_bohr * r_bohr)).exp();
+                let rho = rgsafemath_core::exp_certified(alpha * (rref * rref - r_bohr * r_bohr));
                 if rho > STRETCH_RHO {
                     out.insert((i, j));
                 }

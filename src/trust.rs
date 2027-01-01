@@ -18,6 +18,21 @@ const RHO_BAD: f64 = 0.25;
 const RHO_GOOD: f64 = 0.75;
 const BOUNDARY: f64 = 0.8;
 
+/// Positive root `t` of `dd t^2 + 2 ed t = gap`: how far a step `d` goes from
+/// a point `e` in the ball to the sphere, with `gap = radius^2 - e.e >= 0`,
+/// `ed = e.d` and `dd = d.d > 0`.
+pub(crate) fn sphere_crossing(gap: f64, ed: f64, dd: f64) -> f64 {
+    let disc = ed.mul_add(ed, dd * gap).max(0.0);
+    let sd = disc.sqrt();
+    // Kahan Citardauq positive root: avoids -ed + sqrt(disc) cancellation when ed >= 0
+    if ed >= 0.0 {
+        let denom = ed + sd;
+        if denom > 0.0 { gap / denom } else { 0.0 }
+    } else {
+        (-ed + sd) / dd
+    }
+}
+
 /// Cauchy / Newton dogleg point inside radius `delta`.
 pub fn dogleg_direction(hess: &Array2<f64>, grad: &Array1<f64>, delta: f64) -> Array1<f64> {
     let radius = delta.max(1e-16);

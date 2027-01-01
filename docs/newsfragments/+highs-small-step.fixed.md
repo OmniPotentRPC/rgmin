@@ -1,0 +1,1 @@
+With HiGHS a step no longer becomes zero near a minimum. HiGHS drops every entry of at most `1e-4` from its answer to a problem with bounds alone, and still reports an optimum. So Newton, the rational function optimization step and the projections of `lbfgs_qp` could stop while there was still a force. HiGHS now gets the step in a unit that fits its size.
