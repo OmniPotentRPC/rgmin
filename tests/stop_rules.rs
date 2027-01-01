@@ -16,7 +16,7 @@ use rgmin::{
 };
 use rgmin::{HessianVector, LineSearch};
 
-use common::{MORSE_R0, morse_value_grad};
+use common::{MorseTrimer, morse_start};
 
 /// Counts every evaluation the solver asks of the wrapped objective.
 struct Tally<O> {
@@ -144,55 +144,6 @@ impl HessianVector for Quadratic {
 
 fn quad_start() -> Array1<f64> {
     array![1.0, 1.0, 1.0, 1.0]
-}
-
-/// Three Morse atoms, started off the equilateral minimum.
-struct MorseTrimer;
-
-impl Objective<f64> for MorseTrimer {
-    fn dim(&self) -> usize {
-        9
-    }
-
-    fn bounds(&self) -> &Bounds<f64> {
-        static BOX: OnceLock<Bounds<f64>> = OnceLock::new();
-        BOX.get_or_init(|| Bounds::new(Array1::from_elem(9, -1e3), Array1::from_elem(9, 1e3), 0.0))
-    }
-
-    fn eval(&self, x: ArrayView1<f64>) -> f64 {
-        self.value_and_gradient(x).0
-    }
-}
-
-impl Gradient<f64> for MorseTrimer {
-    fn dim(&self) -> usize {
-        9
-    }
-
-    fn grad(&self, x: ArrayView1<f64>) -> Array1<f64> {
-        self.value_and_gradient(x).1
-    }
-}
-
-impl DifferentiableObjective<f64> for MorseTrimer {
-    fn value_and_gradient(&self, x: ArrayView1<f64>) -> (f64, Array1<f64>) {
-        morse_value_grad(x, [100.0, 100.0, 100.0])
-    }
-}
-
-fn morse_start() -> Array1<f64> {
-    let r = MORSE_R0 * 1.12;
-    array![
-        0.0,
-        0.0,
-        0.0,
-        r,
-        0.0,
-        0.0,
-        0.5 * r + 0.2,
-        0.866 * r - 0.1,
-        0.05
-    ]
 }
 
 fn rosenbrock_start() -> Array1<f64> {
@@ -437,7 +388,7 @@ impl HessianVector for RosenHess {
 }
 
 /// The cumulative evaluation count after every step of an unlimited run.
-fn evals_per_step(method: &Method) -> Vec<(usize, usize)> {
+fn evals_per_step(method: &Method) -> Vec<(usize, usize, Status)> {
     let control = strict();
     let obj = Tally::new(MorseTrimer);
     let mut solver = Solver::new(method.clone(), control.clone(), 9);
@@ -446,7 +397,7 @@ fn evals_per_step(method: &Method) -> Vec<(usize, usize)> {
     for _ in 0..control.maxiter {
         let report = solver.step(&obj, &mut x).unwrap();
         assert_eq!(solver.evals(), obj.calls(), "{method:?}");
-        spent.push((solver.steps(), solver.evals()));
+        spent.push((solver.steps(), solver.evals(), report.status));
         if report.status != Status::Iterating {
             break;
         }
@@ -466,18 +417,18 @@ fn max_evals_stops_at_the_first_step_boundary_with_the_exact_count() {
         Method::Bb,
     ] {
         let spent = evals_per_step(&method);
-        let (last_step, total) = *spent.last().unwrap();
+        let (_, total, _) = *spent.last().unwrap();
         assert!(total > 12, "{method:?}: {total}");
         let mut budgets: Vec<usize> = spent
             .iter()
             .take(25)
-            .flat_map(|(_, e)| [e.saturating_sub(1).max(1), *e, e + 1])
+            .flat_map(|(_, e, _)| [e.saturating_sub(1).max(1), *e, e + 1])
             .collect();
         budgets.extend([total - 1, total]);
         budgets.retain(|b| *b <= total);
         budgets.dedup();
         for budget in budgets {
-            let (steps, evals) = *spent.iter().find(|(_, e)| *e >= budget).unwrap();
+            let (steps, evals, status) = *spent.iter().find(|(_, e, _)| *e >= budget).unwrap();
             let obj = Tally::new(MorseTrimer);
             let control = strict().with_max_evals(budget);
             let mut solver = Solver::new(method.clone(), control, 9);
@@ -486,13 +437,27 @@ fn max_evals_stops_at_the_first_step_boundary_with_the_exact_count() {
             assert_eq!(report.steps, steps, "{method:?} {budget}");
             assert_eq!(report.evals, evals, "{method:?} {budget}");
             assert_eq!(obj.calls(), evals, "{method:?} {budget}");
-            if steps < last_step {
-                assert_eq!(report.status, Status::EvalBudget, "{method:?} {budget}");
-            } else {
-                assert_ne!(report.status, Status::EvalBudget, "{method:?} {budget}");
-            }
+            // The step can still be iterating at maxiter. Only a terminal
+            // step takes precedence over the evaluation cap at that point.
+            let expected = match status {
+                Status::Iterating => Status::EvalBudget,
+                stop => stop,
+            };
+            assert_eq!(report.status, expected, "{method:?} {budget}");
         }
     }
+}
+
+#[test]
+fn the_evaluation_budget_applies_on_the_last_allowed_iteration() {
+    let objective = Tally::new(MorseTrimer);
+    let control = strict().with_maxiter(1).with_max_evals(1);
+    let mut solver = Solver::new(Method::Steepest, control, 9);
+    let report = solver.run(&objective, &mut morse_start()).unwrap();
+    assert_eq!(report.steps, 1);
+    assert_eq!(report.status, Status::EvalBudget);
+    assert_eq!(report.evals, objective.calls());
+    assert!(report.evals >= 1);
 }
 
 #[test]

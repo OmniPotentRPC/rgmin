@@ -13,40 +13,7 @@ use rgmin::{
     minimize_pso, minimize_scg,
 };
 
-use common::{MORSE_R0, morse_value_grad};
-
-struct MorseTrimer;
-
-impl Objective<f64> for MorseTrimer {
-    fn dim(&self) -> usize {
-        9
-    }
-
-    fn bounds(&self) -> &Bounds<f64> {
-        static BOX: OnceLock<Bounds<f64>> = OnceLock::new();
-        BOX.get_or_init(|| Bounds::new(Array1::from_elem(9, -1e3), Array1::from_elem(9, 1e3), 0.0))
-    }
-
-    fn eval(&self, x: ArrayView1<f64>) -> f64 {
-        self.value_and_gradient(x).0
-    }
-}
-
-impl Gradient<f64> for MorseTrimer {
-    fn dim(&self) -> usize {
-        9
-    }
-
-    fn grad(&self, x: ArrayView1<f64>) -> Array1<f64> {
-        self.value_and_gradient(x).1
-    }
-}
-
-impl DifferentiableObjective<f64> for MorseTrimer {
-    fn value_and_gradient(&self, x: ArrayView1<f64>) -> (f64, Array1<f64>) {
-        morse_value_grad(x, [100.0; 3])
-    }
-}
+use common::{MORSE_R0, MorseTrimer, morse_start, morse_value_grad};
 
 /// Rosenbrock's valley in plain arithmetic. The last digits of the one in
 /// eindir-core depend on its version.
@@ -86,21 +53,6 @@ impl Gradient<f64> for Valley {
 }
 
 impl DifferentiableObjective<f64> for Valley {}
-
-fn morse_start() -> Array1<f64> {
-    let r = MORSE_R0 * 1.12;
-    array![
-        0.0,
-        0.0,
-        0.0,
-        r,
-        0.0,
-        0.0,
-        0.5 * r + 0.2,
-        0.866 * r - 0.1,
-        0.05
-    ]
-}
 
 #[test]
 fn morse_curvature_and_periodic_derivatives_match_the_energy() {
