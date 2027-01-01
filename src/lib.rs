@@ -175,7 +175,8 @@ mod restricted_trust;
 pub mod rigid;
 /// Cautious limited-memory Riemannian BFGS (Huang, Absil, Gallivan).
 pub mod rlbfgs;
-/// Bracketed scalar roots by bisection and by Brent's method.
+/// Bracketed scalar roots by bisection and by Brent's method, and the place
+/// where a yes/no question changes its answer.
 pub mod root;
 /// Tangent-space truncated conjugate gradients and trust-radius updates.
 pub mod rtr;
