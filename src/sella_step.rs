@@ -230,6 +230,8 @@ fn restricted(step: impl Fn(f64) -> Array1<f64>, delta: f64) -> Array1<f64> {
 /// [`rfo_restricted`] does with order 0. Sella keeps the sign there too, and
 /// then follows a second mode with a negative curvature up to `delta` also
 /// when `g` has almost no part along it.
+///
+/// [`crate::SaddleClimb`] picks the uphill columns for a cluster.
 pub fn prfo_restricted(
     evals: &Array1<f64>,
     evecs: &Array2<f64>,

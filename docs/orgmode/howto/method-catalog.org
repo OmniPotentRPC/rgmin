@@ -90,6 +90,8 @@ interpolation.
 ** Trust regions
 
 ~examples/tutorial_newton.rs~ runs only ~NewtonKind::Shifted~.
+~examples/tutorial_saddle.rs~ climbs to a first-order saddle with
+~SaddleClimb~.
 ~cargo test --test newton_cg_morse~ runs the two matrix free
 forms. ~cargo test --test irc_trust~ runs the mass weighted IRC sphere.
 
