@@ -7722,6 +7722,9 @@ pub const RGMIN_GEOM_CLUSTER: i32 = 3;
 ///
 /// `struct_size` is `sizeof` on the caller side. A shorter value is
 /// rejected. Bytes past the fields this build knows are ignored.
+/// `exp_a` sets the exponential decay and `cell` holds the orthorhombic
+/// lengths. `dihedrals` controls the Lindh torsions. Morse bonds and
+/// harmonic torsions belong to [`crate::PreconSpec::Ff`].
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct rgmin_precon_t {
@@ -8060,15 +8063,7 @@ pub unsafe extern "C" fn rgmin_minimize_scg_with_options_sized(
     }
 }
 
-/// Geometry preconditioner. ABI minor 32.
-///
-/// Field names that already existed on the old exponential parameters
-/// keep those names: `c_stab`, `mu`, `r_cut`. `exp_a` is the old `a`.
-/// `cell` replaces the three lattice lengths.
-///
-/// Morse bonds and FF harmonic torsions are not on this struct. They
-/// stay on [`crate::PreconSpec::Ff`]. The torsions of Lindh's model
-/// are `dihedrals`.
+/// One harmonic bond between two free atoms.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct rgmin_bond_t {
@@ -8119,7 +8114,7 @@ fn precon_blank(kind: u32) -> rgmin_precon_t {
         nbonds: 0,
         angles: std::ptr::null(),
         nangles: 0,
-        dihedrals: 1,
+        dihedrals: i32::from(crate::LindhParams::default().dihedrals),
         geometry_kind: 0,
     }
 }
