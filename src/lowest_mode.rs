@@ -1208,10 +1208,12 @@ fn reorthogonalize(w: &mut Array1<f64>, q: &[Array1<f64>]) {
     }
 }
 
-/// One Ritz pair from [`lowest_eigenpairs`].
+/// One Ritz pair from a block solve.
 ///
-/// Vectors from one solve are orthonormal. `converged` is the final
-/// residual test `||Hv − θv|| ≤ tol (1 + |θ|)`.
+/// Vectors from one solve are orthonormal. `converged` is the residual
+/// test of that solve. [`lowest_eigenpairs`] uses
+/// `||Hv − θv|| ≤ tol (1 + |θ|)`. [`try_block_lobpcg`] uses that test
+/// or `||Hv − θv|| ≤ tol`, whichever [`BlockLobpcgOptions`] selected.
 #[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct Eigenpair {
@@ -1219,9 +1221,10 @@ pub struct Eigenpair {
     pub vector: Array1<f64>,
     /// Ritz value, the Rayleigh quotient.
     pub value: f64,
-    /// `||Hv − θv||₂`.
+    /// `||Hv − θv||₂`. Under [`BlockRitzProducts::Reuse`], `Hv` is the
+    /// mixed image of the last expansion, not a fresh product.
     pub residual: f64,
-    /// Whether `residual` met the tolerance passed to [`lowest_eigenpairs`].
+    /// Whether `residual` met the stop of the solve that produced this pair.
     pub converged: bool,
 }
 
@@ -1277,7 +1280,9 @@ impl ApplyBlockPreconditioner for IdentityPreconditioner {
 /// `tol` is the residual tolerance `||Hv − θv|| ≤ tol (1 + |θ|)`.
 /// `max_iter` caps the number of block expansions. A solve that stops
 /// on the cap still returns its best pairs; `Eigenpair::converged`
-/// says which residuals met `tol`.
+/// says which residuals met `tol`. [`try_block_lobpcg`] is the same
+/// iteration with a fallible product, an absolute residual, a carried
+/// conjugate direction, and the choice to reuse the mixed Ritz images.
 ///
 /// # Errors
 ///
@@ -1434,6 +1439,203 @@ where
     solve_block_lobpcg(&Fallible(h), precond, x, seed, tol, max_iter, &mut |_| {})
 }
 
+/// Residual test of [`try_block_lobpcg`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BlockResidualStop {
+    /// `||r|| ≤ tol (1 + |θ|)`, the stop of [`lowest_eigenpairs`].
+    /// `tol` must be positive.
+    #[default]
+    Relative,
+    /// `||r|| ≤ tol`. `tol` may be zero.
+    Absolute,
+}
+
+/// Images of the Ritz block after an expansion of [`try_block_lobpcg`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BlockRitzProducts {
+    /// Apply `H` to the Ritz block after every expansion. This is the
+    /// product count of [`lowest_eigenpairs`].
+    #[default]
+    Refresh,
+    /// Keep the mixed images from the Rayleigh–Ritz step instead of
+    /// applying `H` again.
+    ///
+    /// The seed still costs one product per column. A linear product,
+    /// including a mildly nonsymmetric one, keeps those images consistent
+    /// with a fresh product. Additive noise on the scale of the tolerance
+    /// can make the mixed residual, and so [`Eigenpair::residual`],
+    /// smaller than a fresh residual.
+    Reuse,
+}
+
+/// Knobs for [`try_block_lobpcg`].
+///
+/// Start with [`BlockLobpcgOptions::new`] and chain the `with_*` setters.
+/// The defaults are the relative residual of [`lowest_eigenpairs`], a fresh
+/// product on the Ritz block after every expansion, and no conjugate
+/// direction. The solve checks the values.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockLobpcgOptions {
+    /// Residual tolerance, read by [`Self::stop`].
+    pub tol: f64,
+    /// Cap on block expansions. Must be positive.
+    pub max_iter: usize,
+    /// Residual test. [`BlockResidualStop::Relative`] in [`Self::new`].
+    pub stop: BlockResidualStop,
+    /// Ritz images. [`BlockRitzProducts::Refresh`] in [`Self::new`].
+    pub ritz_products: BlockRitzProducts,
+    /// Conjugate direction from a solve that stopped short of the
+    /// residual. `None` in [`Self::new`].
+    ///
+    /// The shape is `(n, m)`. The solve requires `m ≤ k`, one row per
+    /// unknown, and a finite entry in every column. The solve treats
+    /// `m = 0` as no direction. Columns already in the trial space are
+    /// dropped before a product is spent on them. A seed that already
+    /// meets the residual spends none.
+    pub direction: Option<Array2<f64>>,
+}
+
+impl BlockLobpcgOptions {
+    /// Relative stop, a fresh Ritz product, and no conjugate direction.
+    ///
+    /// `tol` and `max_iter` are checked when the solve runs.
+    #[must_use]
+    pub fn new(tol: f64, max_iter: usize) -> Self {
+        Self {
+            tol,
+            max_iter,
+            stop: BlockResidualStop::Relative,
+            ritz_products: BlockRitzProducts::Refresh,
+            direction: None,
+        }
+    }
+}
+
+with_setters!(BlockLobpcgOptions {
+    with_tol => tol: val f64,
+    with_max_iter => max_iter: val usize,
+    with_stop => stop: val BlockResidualStop,
+    with_ritz_products => ritz_products: val BlockRitzProducts,
+    with_direction => direction: opt Array2<f64>,
+});
+
+/// Pairs from [`try_block_lobpcg`], plus the conjugate direction to carry.
+#[non_exhaustive]
+#[derive(Clone, Debug)]
+pub struct BlockLobpcg {
+    /// The k lowest pairs, lowest value first, and the product count.
+    pub eigenpairs: Eigenpairs,
+    /// Conjugate direction when the solve stopped short of the residual.
+    ///
+    /// `None` when the residual test passed, and `None` when every column
+    /// was dropped. Otherwise the shape is `(n, m)` with `1 ≤ m ≤ k`.
+    /// The next solve deflates these columns against its seed.
+    pub direction: Option<Array2<f64>>,
+}
+
+/// Block LOBPCG on a fallible product, with [`BlockLobpcgOptions`].
+///
+/// The defaults take the iterates, residuals and product counts of
+/// [`try_lowest_eigenpairs`]. [`BlockResidualStop::Absolute`] stops at
+/// `||r|| ≤ tol` and accepts `tol = 0`. [`BlockRitzProducts::Reuse`] keeps
+/// the mixed images of each expansion. [`BlockLobpcgOptions::with_direction`] supplies the
+/// conjugate direction, and [`BlockLobpcg::direction`] returns the one to
+/// carry when the solve stops on the cap. Passing that direction is
+/// optional: a later product can be a different operator, and the old
+/// direction can raise the next residual.
+///
+/// The preconditioner is the identity and there is no tangent projector.
+/// [`lowest_eigenpairs_precond`] and [`lowest_eigenpairs_projected`] keep
+/// those controls.
+///
+/// # Errors
+///
+/// The errors of [`try_lowest_eigenpairs`]. An absolute tolerance that is
+/// negative or non-finite is [`Error::EigenInput`], and so is a conjugate
+/// direction with the wrong shape, more than `k` columns, or a non-finite
+/// entry. The solve does not panic on these inputs. The first product
+/// error is [`Error::Host`], and nothing is evaluated after it.
+///
+/// # Examples
+///
+/// ```
+/// use ndarray::{Array1, Array2, ArrayView1};
+/// use rgmin::{BlockLobpcgOptions, BlockResidualStop, TryApplyHessian, try_block_lobpcg};
+///
+/// struct Diag;
+/// impl TryApplyHessian for Diag {
+///     type Error = std::io::Error;
+///     fn try_apply_hessian(
+///         &self,
+///         _x: ArrayView1<f64>,
+///         v: ArrayView1<f64>,
+///     ) -> Result<Array1<f64>, Self::Error> {
+///         let lam = [1.0, -2.0, 4.0];
+///         Ok(Array1::from_iter(
+///             lam.iter().zip(v.iter()).map(|(l, vi)| l * vi),
+///         ))
+///     }
+/// }
+///
+/// let x = Array1::zeros(3);
+/// let mut seed = Array2::zeros((3, 2));
+/// seed[(0, 0)] = 1.0;
+/// seed[(1, 0)] = 0.2;
+/// seed[(1, 1)] = 0.2;
+/// seed[(2, 1)] = 1.0;
+/// let options = BlockLobpcgOptions::new(1e-8, 20).with_stop(BlockResidualStop::Absolute);
+/// let found = try_block_lobpcg(&Diag, x.view(), seed.view(), &options).unwrap();
+/// assert!((found.eigenpairs.pairs[0].value + 2.0).abs() < 1e-6);
+/// assert!(found.eigenpairs.pairs.iter().all(|pair| pair.converged));
+/// assert!(found.direction.is_none());
+/// ```
+pub fn try_block_lobpcg<H: TryApplyHessian + ?Sized>(
+    h: &H,
+    x: ArrayView1<f64>,
+    seed: ArrayView2<f64>,
+    options: &BlockLobpcgOptions,
+) -> Result<BlockLobpcg> {
+    let (eigenpairs, direction) = solve_block_lobpcg_with(
+        &Fallible(h),
+        None::<&IdentityPreconditioner>,
+        x,
+        seed,
+        options.tol,
+        options.max_iter,
+        &mut |_| {},
+        BlockKnobs {
+            absolute: options.stop == BlockResidualStop::Absolute,
+            reuse: options.ritz_products == BlockRitzProducts::Reuse,
+            direction: options.direction.clone(),
+        },
+    )?;
+    Ok(BlockLobpcg {
+        eigenpairs,
+        direction,
+    })
+}
+
+#[derive(Default)]
+struct BlockKnobs {
+    absolute: bool,
+    reuse: bool,
+    direction: Option<Array2<f64>>,
+}
+
+fn residuals_met(residuals: &[Array1<f64>], evals: &[f64], tol: f64, absolute: bool) -> bool {
+    residuals.iter().zip(evals).all(|(residual, theta)| {
+        let norm = nrm2(residual.view());
+        if absolute {
+            norm.is_finite() && norm <= tol
+        } else {
+            norm.is_finite() && norm <= tol * (1.0 + theta.abs())
+        }
+    })
+}
+
 fn solve_block_lobpcg<H, P, F>(
     h: &H,
     precond: Option<&P>,
@@ -1448,6 +1650,39 @@ where
     P: ApplyBlockPreconditioner + ?Sized,
     F: FnMut(&mut Array1<f64>) + ?Sized,
 {
+    solve_block_lobpcg_with(
+        h,
+        precond,
+        x,
+        seed,
+        tol,
+        max_iter,
+        project,
+        BlockKnobs::default(),
+    )
+    .map(|(pairs, _direction)| pairs)
+}
+
+fn solve_block_lobpcg_with<H, P, F>(
+    h: &H,
+    precond: Option<&P>,
+    x: ArrayView1<f64>,
+    seed: ArrayView2<f64>,
+    tol: f64,
+    max_iter: usize,
+    project: &mut F,
+    knobs: BlockKnobs,
+) -> Result<(Eigenpairs, Option<Array2<f64>>)>
+where
+    H: BlockAction + ?Sized,
+    P: ApplyBlockPreconditioner + ?Sized,
+    F: FnMut(&mut Array1<f64>) + ?Sized,
+{
+    let BlockKnobs {
+        absolute,
+        reuse,
+        direction,
+    } = knobs;
     let (n, k) = seed.dim();
     if k == 0 || k > n {
         return Err(Error::EigenBlock { k, dim: n });
@@ -1458,7 +1693,11 @@ where
             dim: n,
         });
     }
-    if !(tol.is_finite() && tol > 0.0) {
+    if absolute {
+        if !(tol.is_finite() && tol >= 0.0) {
+            return Err(eigen_input("tolerance must be non-negative and finite"));
+        }
+    } else if !(tol.is_finite() && tol > 0.0) {
         return Err(eigen_input("tolerance must be positive and finite"));
     }
     if max_iter == 0 {
@@ -1467,6 +1706,30 @@ where
     if x.iter().any(|v| !v.is_finite()) || seed.iter().any(|v| !v.is_finite()) {
         return Err(eigen_input("non-finite value"));
     }
+    let mut pending = match direction {
+        Some(block) if block.ncols() == 0 => None,
+        Some(block) => {
+            if block.nrows() != n {
+                return Err(eigen_input(
+                    "conjugate direction length does not match the dimension",
+                ));
+            }
+            if block.ncols() > k {
+                return Err(eigen_input("conjugate direction is wider than the block"));
+            }
+            if block.iter().any(|value| !value.is_finite()) {
+                return Err(eigen_input("non-finite value"));
+            }
+            let mut cols: Vec<Array1<f64>> = (0..block.ncols())
+                .map(|column| block.column(column).to_owned())
+                .collect();
+            for column in &mut cols {
+                project(column);
+            }
+            Some(cols)
+        }
+        None => None,
+    };
     let mut cols: Vec<Array1<f64>> = (0..k).map(|j| seed.column(j).to_owned()).collect();
     for column in &mut cols {
         project(column);
@@ -1474,21 +1737,24 @@ where
     let mut block = orthonormal_block(cols, n, k, project)?;
     let mut search: Vec<Array1<f64>> = Vec::new();
     let mut search_h: Vec<Array1<f64>> = Vec::new();
+    let mut carried: Option<Vec<Array1<f64>>> = None;
     let mut actions = 0usize;
     let mut iterations = 0usize;
-    let (_ax, evals, residuals) = loop {
-        let mut ax = apply_columns(h, x, &block, &mut actions)?;
-        for column in &mut ax {
-            project(column);
-        }
+    let (evals, residuals, all_converged) = loop {
+        let mut ax = if let Some(cached) = carried.take() {
+            cached
+        } else {
+            let mut ax = apply_columns(h, x, &block, &mut actions)?;
+            for column in &mut ax {
+                project(column);
+            }
+            ax
+        };
         let evals = align_block(&mut block, &mut ax)?;
         let residuals = column_residuals(&ax, &block, &evals)?;
-        let all_converged = residuals.iter().zip(&evals).all(|(r, theta)| {
-            let norm = nrm2(r.view());
-            norm.is_finite() && norm <= tol * (1.0 + theta.abs())
-        });
+        let all_converged = residuals_met(&residuals, &evals, tol, absolute);
         if all_converged || iterations == max_iter {
-            break (ax, evals, residuals);
+            break (evals, residuals, all_converged);
         }
         iterations += 1;
         let mut width = Vec::new();
@@ -1505,10 +1771,32 @@ where
         locked.extend(width.iter().cloned());
         let mut locked_h = ax.clone();
         locked_h.extend(width_h.iter().cloned());
-        let (search_use, search_h_use) = deflate_directions(&locked, &locked_h, search, search_h)?;
+        // A carried direction is orthogonalized against the trial block
+        // before its product, and only after the seed has missed the stop.
+        let (search_use, search_h_use) = if let Some(dirs) = pending.take() {
+            let mut kept = Vec::new();
+            absorb(&locked, &mut kept, dirs);
+            if kept.is_empty() {
+                (Vec::new(), Vec::new())
+            } else {
+                let mut images = apply_columns(h, x, &kept, &mut actions)?;
+                for image in &mut images {
+                    project(image);
+                }
+                deflate_directions(&locked, &locked_h, kept, images)?
+            }
+        } else {
+            deflate_directions(
+                &locked,
+                &locked_h,
+                std::mem::take(&mut search),
+                std::mem::take(&mut search_h),
+            )?
+        };
         if width.is_empty() && search_use.is_empty() {
             let residuals = column_residuals(&ax, &block, &evals)?;
-            break (ax, evals, residuals);
+            let all_converged = residuals_met(&residuals, &evals, tol, absolute);
+            break (evals, residuals, all_converged);
         }
         let mut basis = block.clone();
         basis.extend(width);
@@ -1523,6 +1811,9 @@ where
         block = mix(&basis, &vecs, k)?;
         let mut mixed_h = mix(&images, &vecs, k)?;
         rescale_pair(&mut block, &mut mixed_h)?;
+        if reuse {
+            carried = Some(mixed_h);
+        }
         let tail: Vec<Array1<f64>> = basis.into_iter().skip(k).collect();
         let tail_h: Vec<Array1<f64>> = images.into_iter().skip(k).collect();
         let raw_p = mix_rows(&tail, &vecs, k, k)?;
@@ -1545,18 +1836,35 @@ where
         if !residual.is_finite() || !theta.is_finite() {
             return Err(eigen_input("non-finite residual"));
         }
+        let converged = if absolute {
+            residual <= tol
+        } else {
+            residual <= tol * (1.0 + theta.abs())
+        };
         pairs.push(Eigenpair {
             vector,
             value: *theta,
             residual,
-            converged: residual <= tol * (1.0 + theta.abs()),
+            converged,
         });
     }
-    Ok(Eigenpairs {
-        pairs,
-        actions,
-        iterations,
-    })
+    let direction = if all_converged || search.is_empty() {
+        None
+    } else {
+        let mut outgoing = Array2::zeros((n, search.len()));
+        for (column, vector) in search.into_iter().enumerate() {
+            outgoing.column_mut(column).assign(&vector);
+        }
+        Some(outgoing)
+    };
+    Ok((
+        Eigenpairs {
+            pairs,
+            actions,
+            iterations,
+        },
+        direction,
+    ))
 }
 
 fn precondition_residuals<P: ApplyBlockPreconditioner + ?Sized>(

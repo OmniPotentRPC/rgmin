@@ -52,6 +52,17 @@ same product, for an index-k search. Each pair carries its residual.
 ~try_lowest_eigenpairs~ and ~try_lowest_eigenpairs_precond~ are
 those solves when the product can fail: the first error is
 ~Error::Host~, and nothing is evaluated after it.
+~try_block_lobpcg~ is that fallible solve with ~BlockLobpcgOptions~.
+~BlockResidualStop~ selects the relative residual or an absolute
+residual ~||r|| <= tol~ that accepts zero.
+~BlockRitzProducts~ selects a fresh product on the Ritz block or the
+mixed images from the last expansion.
+The options also take a conjugate direction carried from a solve
+that stopped on the iteration cap.
+A solve that meets the residual returns no direction.
+Passing that direction into the next solve is optional.
+The old direction can raise the next residual.
+The result is a ~BlockLobpcg~.
 Default Krylov dimension is small. Do not form the dense Hessian
 just to pick the imaginary mode. Unlinked backends fail closed.
 
