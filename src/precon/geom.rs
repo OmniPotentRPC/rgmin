@@ -814,7 +814,11 @@ mod tests {
         let nearest = half * 2.0_f64.sqrt();
         assert!((of(close_packed, &[[0.3, 0.1, -7.0]]) - nearest).abs() < 1e-12);
         // Rows that are longer than the shortest lattice vector.
-        let long = [[0.0, half, half], [half, 2.0 * half, 3.0 * half], [half, half, 0.0]];
+        let long = [
+            [0.0, half, half],
+            [half, 2.0 * half, 3.0 * half],
+            [half, half, 0.0],
+        ];
         assert!((of(long, &[[0.0; 3]]) - nearest).abs() < 1e-12);
         let body = [[2.9, 0.0, 0.0], [0.0, 2.9, 0.0], [0.0, 0.0, 2.9]];
         let centred = of(body, &[[0.0; 3], [1.45; 3]]);
