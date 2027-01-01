@@ -482,6 +482,8 @@ module rgmin_ffi
   public :: rgmin_solver_set_exp_mu_floor
   public :: rgmin_precon_init
   public :: rgmin_solver_set_precon
+  public :: rgmin_solver_set_precon_lattice
+  public :: rgmin_precon_hessian
   public :: rgmin_solver_clear_precon
   public :: rgmin_solver_precon_scale
   public :: rgmin_solver_set_accept
@@ -916,6 +918,23 @@ module rgmin_ffi
       type(c_ptr), value :: p
       integer(c_int32_t) :: fn_result
     end function rgmin_solver_set_precon
+
+    ! Each Fortran column holds one lattice vector, or zeros for an open axis.
+    function rgmin_solver_set_precon_lattice(s, p, lattice) &
+      bind(C, name="rgmin_solver_set_precon_lattice") result(fn_result)
+      import :: c_ptr, c_int32_t
+      type(c_ptr), value :: s, p, lattice
+      integer(c_int32_t) :: fn_result
+    end function rgmin_solver_set_precon_lattice
+
+    function rgmin_precon_hessian(p, lattice, x, n, hessian) &
+      bind(C, name="rgmin_precon_hessian") result(fn_result)
+      import :: c_ptr, c_int32_t, c_size_t
+      type(c_ptr), value :: p, lattice, x
+      integer(c_size_t), value :: n
+      type(c_ptr), value :: hessian
+      integer(c_int32_t) :: fn_result
+    end function rgmin_precon_hessian
 
     subroutine rgmin_solver_clear_precon(s) bind(C, name="rgmin_solver_clear_precon")
       import :: c_ptr
