@@ -219,6 +219,17 @@ struct Report {
     bool converged = false;
 };
 
+/// A curvature below zero in the Hessian that the gradient does not settle,
+/// each for a direction of unit length.
+struct UnresolvedCurvature {
+    /// Curvature in the Hessian.
+    double hessian = 0.0;
+    /// Curvature that the gradient gives on both sides of the point.
+    double measured = 0.0;
+    /// Bound on the error of \c measured.
+    double error = 0.0;
+};
+
 /// Thrown by the one-shots when \c Control::error_on_unmet is set and the
 /// run stops short of its criterion. It is a \c std::runtime_error, so
 /// existing handlers still catch it. \c report() is the C report of the
@@ -963,6 +974,16 @@ public:
     void clear_max_evals() { rgmin_solver_clear_max_evals(ptr_); }
     /// Objective evaluations the session's steps have made.
     std::size_t evals() const noexcept { return rgmin_solver_evals(ptr_); }
+    /// The doubt that the last Hessian step has about its minimum. See
+    /// \ref rgmin_solver_unresolved_curvature.
+    std::optional<UnresolvedCurvature> unresolved_curvature() const noexcept {
+        UnresolvedCurvature doubt{};
+        if (rgmin_solver_unresolved_curvature(ptr_, &doubt.hessian, &doubt.measured,
+                                              &doubt.error) == 0) {
+            return std::nullopt;
+        }
+        return doubt;
+    }
     /// Copy the gradient behind the last step report. n is the session dimension.
     rgmin_status_t report_gradient(double* out, std::size_t n) const {
         return rgmin_solver_report_gradient(ptr_, out, n);

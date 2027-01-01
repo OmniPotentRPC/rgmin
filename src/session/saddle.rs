@@ -3,10 +3,12 @@
 //!
 //! The curvature that decides is the one along the moves the session can
 //! make: tangent to its manifold, without the rigid motion it removes, and
-//! inside its box and its equalities.
+//! inside its box and its equalities. The Hessian names the directions, and
+//! the gradient on both sides of the point says whether they are real.
 
 use ndarray::{Array1, Array2, ArrayView1};
 
+use super::curvature::{Probe, Verdict, turning};
 use super::{Inner, RADIUS_START, SADDLE_KICKS, Solver, lowest, no_eigenvalue_below};
 use crate::accept::retract_within_cap;
 use crate::error::{Error, Result};
@@ -14,9 +16,9 @@ use crate::hvp::sym_eig_jacobi;
 use crate::lowest_mode::ApplyHessian;
 use crate::manifold::{Manifold, ManifoldKind};
 use crate::newton::HessianObjective;
-use crate::report::{Report, Status};
+use crate::report::{Report, Status, UnresolvedCurvature};
 use crate::rigid::RigidMode;
-use crate::step::scale_displacement_to_atom_cap;
+use crate::step::{max_atom_displacement, scale_displacement_to_atom_cap};
 use crate::vecops::Dot2;
 use eindir_core::DifferentiableObjective;
 
@@ -27,6 +29,23 @@ pub(super) const WRONG_SHAPE: &str = "the Hessian has the wrong shape";
 const NO_STEP_LEFT: &str = "the point is a saddle, and the run has no step to leave it";
 pub(super) const NOT_FINITE: &str = "the objective is not finite along the unstable direction";
 
+/// A direction along which the Hessian curves down.
+#[derive(Clone, PartialEq)]
+pub(super) struct Claim {
+    pub curvature: f64,
+    pub mode: Array1<f64>,
+}
+
+/// The last look that found no unstable direction. A session that is asked
+/// again at the same point makes the same claim, and it is not tested twice.
+pub(super) struct Settled {
+    x: Array1<f64>,
+    kick: f64,
+    tol: f64,
+    first: Option<Claim>,
+    doubt: Option<UnresolvedCurvature>,
+}
+
 pub(super) fn unverified(what: &'static str) -> Error {
     Error::MinimumUnverified { what }
 }
@@ -36,20 +55,19 @@ impl Solver {
         matches!(self.inner, Inner::Newton { .. } | Inner::Dogleg { .. })
     }
 
-    /// Lowest eigenvector of the `n` by `n` `hess` when its eigenvalue lies
-    /// below the stationarity tolerance.
+    /// Eigenpairs of the `n` by `n` `hess` below the stationarity tolerance,
+    /// lowest first, with that tolerance. Of a large matrix only one is
+    /// looked for, unless the caller asks for `all`.
     ///
     /// # Errors
     ///
     /// [`Error::MinimumUnverified`] when the eigenvalues cannot be found.
-    pub(super) fn unstable_mode(
+    pub(super) fn unstable_modes(
         &self,
         hess: &Array2<f64>,
         n: usize,
-    ) -> Result<Option<Array1<f64>>> {
-        if n == 0 {
-            return Ok(None);
-        }
+        all: bool,
+    ) -> Result<(f64, Vec<Claim>)> {
         if hess.dim() != (n, n) {
             return Err(unverified(WRONG_SHAPE));
         }
@@ -62,11 +80,24 @@ impl Solver {
             return Err(unverified("the norm of the Hessian overflows"));
         }
         let failed = || unverified("the eigenvalue solve of the Hessian failed");
-        let (value, vector) = if n <= 160 {
+        let below = |values: Vec<f64>, vector: &dyn Fn(usize) -> Array1<f64>| {
+            lowest(values.iter().copied()).ok_or_else(failed)?;
+            let mut order: Vec<usize> = (0..n).filter(|&k| values[k] < -tol).collect();
+            order.sort_by(|&a, &b| values[a].total_cmp(&values[b]));
+            let claims = order.into_iter().map(|k| Claim {
+                curvature: values[k],
+                mode: vector(k),
+            });
+            Ok((tol, claims.collect()))
+        };
+        if n == 0 {
+            return Ok((tol, Vec::new()));
+        }
+        if n <= 160 {
             let (evals, evecs) = sym_eig_jacobi(hess.clone());
-            let k = lowest(evals.iter().copied()).ok_or_else(failed)?;
-            (evals[k], evecs.column(k).to_owned())
-        } else {
+            return below(evals.to_vec(), &|k| evecs.column(k).to_owned());
+        }
+        if !all {
             struct Mat<'a>(&'a Array2<f64>);
             impl ApplyHessian for Mat<'_> {
                 fn apply_hessian(&self, _x: ArrayView1<f64>, v: ArrayView1<f64>) -> Array1<f64> {
@@ -90,18 +121,99 @@ impl Solver {
             // A Ritz value is never below the lowest eigenvalue. It can show
             // that a direction is unstable, but not that none is.
             match ritz {
-                Ok(found) if found.value < -tol => (found.value, found.vector),
-                _ if no_eigenvalue_below(hess, tol) => return Ok(None),
-                _ => {
-                    let entries: Vec<f64> = hess.iter().copied().collect();
-                    let dense = crate::sym_eigh(&entries, n).map_err(|_| failed())?;
-                    let k = lowest(dense.values.iter().copied()).ok_or_else(failed)?;
-                    let vector = (0..n).map(|row| dense.vectors[row * n + k]).collect();
-                    (dense.values[k], vector)
+                Ok(found) if found.value < -tol => {
+                    let claim = Claim {
+                        curvature: found.value,
+                        mode: found.vector,
+                    };
+                    return Ok((tol, vec![claim]));
+                }
+                _ if no_eigenvalue_below(hess, tol) => return Ok((tol, Vec::new())),
+                _ => {}
+            }
+        }
+        let entries: Vec<f64> = hess.iter().copied().collect();
+        let dense = crate::sym_eigh(&entries, n).map_err(|_| failed())?;
+        below(dense.values.to_vec(), &|k| {
+            (0..n).map(|row| dense.vectors[row * n + k]).collect()
+        })
+    }
+
+    /// Test the directions along which the `n` by `n` `hess` curves down,
+    /// one after the other, until the objective curves down along one.
+    ///
+    /// `judge` takes a claim and the tolerance. It gives the direction in
+    /// the coordinates of `x` and the verdict.
+    pub(super) fn test_claims(
+        &self,
+        x: &Array1<f64>,
+        hess: &Array2<f64>,
+        n: usize,
+        judge: impl Fn(&Claim, f64) -> Result<(Array1<f64>, Verdict)>,
+    ) -> Result<(Option<Array1<f64>>, Settled)> {
+        let (tol, mut claims) = self.unstable_modes(hess, n, false)?;
+        let mut settled = Settled {
+            x: x.clone(),
+            kick: self.kick_length(),
+            tol,
+            first: claims.first().cloned(),
+            doubt: None,
+        };
+        if let Some(known) = &self.settled
+            && known.x == settled.x
+            && known.kick == settled.kick
+            && known.tol == settled.tol
+            && known.first == settled.first
+        {
+            settled.doubt = known.doubt;
+            return Ok((None, settled));
+        }
+        let mut complete = n <= 160;
+        let mut k = 0;
+        while k < claims.len() {
+            let (mode, verdict) = judge(&claims[k], tol)?;
+            k += 1;
+            match verdict {
+                Verdict::Saddle => return Ok((Some(mode), settled)),
+                Verdict::Stable => {}
+                Verdict::Unresolved(doubt) => {
+                    settled.doubt.get_or_insert(doubt);
                 }
             }
-        };
-        Ok((value < -tol).then_some(vector))
+            if !complete {
+                // The eigenvectors, and not one vector of a Krylov space.
+                (_, claims) = self.unstable_modes(hess, n, true)?;
+                (complete, k) = (true, 0);
+                settled.doubt = None;
+            }
+        }
+        Ok((None, settled))
+    }
+
+    /// Length of the move of the farthest atom when the run leaves a saddle.
+    pub(super) fn kick_length(&self) -> f64 {
+        self.atom_maxmove
+            .unwrap_or_else(|| self.control.istep.max(RADIUS_START))
+    }
+
+    /// How far a straight move along `mode` stays in `bounds`, ahead and
+    /// behind, at most `long`.
+    pub(super) fn reach(
+        bounds: &eindir_core::Bounds<f64>,
+        x: &Array1<f64>,
+        mode: &Array1<f64>,
+        long: f64,
+    ) -> [f64; 2] {
+        let mut reach = [long; 2];
+        for (k, &v) in mode.iter().enumerate() {
+            if v != 0.0 {
+                let (up, down) = (bounds.high[k] - x[k], x[k] - bounds.low[k]);
+                let (ahead, behind) = if v > 0.0 { (up, down) } else { (down, up) };
+                reach[0] = reach[0].min((ahead / v.abs()).max(0.0));
+                reach[1] = reach[1].min((behind / v.abs()).max(0.0));
+            }
+        }
+        reach
     }
 
     /// Coordinates that no small move can change: a bound on each side at
@@ -235,17 +347,17 @@ impl Solver {
     }
 
     /// A direction in which the session can move from `x` and along which
-    /// the energy curves down.
+    /// the energy curves down, by the Hessian and by the gradient.
     ///
     /// # Errors
     ///
     /// [`Error::MinimumUnverified`] when that cannot be decided.
-    pub(crate) fn unstable_direction<O>(
+    fn unstable_direction<O>(
         &self,
         obj: &O,
         x: &Array1<f64>,
         grad: &Array1<f64>,
-    ) -> Result<Option<Array1<f64>>>
+    ) -> Result<(Option<Array1<f64>>, Settled)>
     where
         O: HessianObjective + ?Sized,
     {
@@ -254,29 +366,75 @@ impl Solver {
         if hess.dim() != (n, n) {
             return Err(unverified(WRONG_SHAPE));
         }
-        if let Some(mask) = self.frozen_mask(n) {
+        let mask = self.frozen_mask(n);
+        if let Some(mask) = &mask {
             mask.hold_hessian(&mut hess);
         }
         let bounds = self.step_bounds(obj.bounds(), n)?;
-        let Some(space) = self.move_space(&bounds, x, grad) else {
-            let mode = self.unstable_mode(&hess, n)?;
-            return Ok(mode.map(|mut mode| {
-                if let Some(mask) = self.frozen_mask(n) {
-                    mask.clear(&mut mode);
+        let space = self.move_space(&bounds, x, grad);
+        let flat = self.manifold.is_flat();
+        let mut here = grad.clone();
+        if let Some(space) = &space {
+            hess = space.t().dot2(&hess).dot2(space);
+            if !flat {
+                // `grad` has lost its normal part, which carries the bend.
+                here = obj.value_and_gradient(x.view()).1;
+                if let Some(mask) = &mask {
+                    mask.clear(&mut here);
                 }
-                mode
-            }));
-        };
-        let mut along = space.t().dot2(&hess).dot2(&space);
-        if !self.manifold.is_flat() {
-            // `grad` has lost its normal part, which carries the bend.
-            let (_, mut raw) = obj.value_and_gradient(x.view());
-            if let Some(mask) = self.frozen_mask(n) {
-                mask.clear(&mut raw);
+                hess += &self.bend(x, &here, space);
             }
-            along += &self.bend(x, &raw, &space);
         }
-        Ok(self.unstable_mode(&along, n)?.map(|mode| space.dot2(&mode)))
+        let mut held = self.held_by_bounds(&bounds, x, grad);
+        let turns = self.manifold == ManifoldKind::Euclidean
+            && self.level_set.is_none()
+            && !self.has_equalities()
+            && !held.contains(&true);
+        for (k, held) in held.iter_mut().enumerate() {
+            *held = self.frozen_slot(k);
+        }
+        let inside = |y: Array1<f64>| (bounds.clip(y.view()) == y).then_some(y);
+        self.test_claims(x, &hess, n, |claim, tol| {
+            let mut mode = match &space {
+                Some(space) => space.dot2(&claim.mode),
+                None => claim.mode.clone(),
+            };
+            if let Some(mask) = &mask {
+                mask.clear(&mut mode);
+            }
+            let long = self.kick_length() / max_atom_displacement(&mode);
+            if !long.is_finite() {
+                return Ok((mode, Verdict::Stable));
+            }
+            let mut probe = Probe {
+                at: Box::new(|t| Some(x + &(&mode * t))),
+                cut: Box::new(|_, mut g| {
+                    if let Some(mask) = &mask {
+                        mask.clear(&mut g);
+                    }
+                    Ok(g)
+                }),
+                velocity: &mode,
+                straight: true,
+                long,
+                reach: Self::reach(&bounds, x, &mode, long),
+            };
+            if !flat {
+                probe.at = Box::new(|t| inside(self.manifold.retract(x, &(&mode * t))));
+                probe.straight = false;
+            } else if turns
+                && let Some(turn) = turning(x, &mode, &held)
+                && [long, -long].into_iter().all(|t| inside(turn(t)).is_some())
+            {
+                probe.at = Box::new(move |t| Some(turn(t)));
+                probe.straight = false;
+                probe.reach = [long; 2];
+            }
+            probe.close_blocked_ends();
+            let verdict = probe.judge(obj, &here, claim.curvature, tol)?;
+            drop(probe);
+            Ok((mode, verdict))
+        })
     }
 
     /// Step from `x` along `mode`, scaled to the per-atom cap. A bound or a
@@ -291,10 +449,7 @@ impl Solver {
     where
         O: DifferentiableObjective<f64> + ?Sized,
     {
-        let cap = self
-            .atom_maxmove
-            .unwrap_or_else(|| self.control.istep.max(RADIUS_START));
-        let step = scale_displacement_to_atom_cap(mode, cap);
+        let step = scale_displacement_to_atom_cap(mode, self.kick_length());
         for step in [step.clone(), -step] {
             let (trial, whole) = if self.manifold.is_flat() {
                 let full = x + &step;
@@ -351,7 +506,9 @@ impl Solver {
     where
         O: HessianObjective + ?Sized,
     {
-        let Some(mode) = self.unstable_direction(obj, x, grad)? else {
+        let (found, settled) = self.unstable_direction(obj, x, grad)?;
+        let Some(mode) = found else {
+            self.settled = Some(settled);
             return Ok(false);
         };
         if self.saddle_kicks >= SADDLE_KICKS {
@@ -397,7 +554,7 @@ impl Solver {
     ///
     /// [`Error::MinimumUnverified`] when `x` is a saddle or the check fails.
     pub(crate) fn refuse_saddle<O>(
-        &self,
+        &mut self,
         obj: &O,
         x: &Array1<f64>,
         grad: &Array1<f64>,
@@ -414,7 +571,7 @@ impl Solver {
     /// Whether [`Self::unstable_direction`], or its form on a constraint
     /// set, finds one at `x`, where the objective has the gradient `grad`.
     pub(crate) fn unstable_here<O>(
-        &self,
+        &mut self,
         obj: &O,
         x: &Array1<f64>,
         grad: &Array1<f64>,
@@ -422,10 +579,19 @@ impl Solver {
     where
         O: HessianObjective + ?Sized,
     {
-        Ok(match self.constraints.as_deref() {
-            Some(set) => self.unstable_on_set(set, obj, x, grad)?.is_some(),
-            None => self.unstable_direction(obj, x, grad)?.is_some(),
-        })
+        let (found, settled) = match self.constraints.clone() {
+            Some(set) => self.unstable_on_set(&set, obj, x, grad)?,
+            None => self.unstable_direction(obj, x, grad)?,
+        };
+        if found.is_none() {
+            self.settled = Some(settled);
+        }
+        Ok(found.is_some())
+    }
+
+    /// The doubt that the look at `x` left.
+    pub(crate) fn doubt_at(&self, x: &Array1<f64>) -> Option<UnresolvedCurvature> {
+        self.settled.as_ref().filter(|s| s.x == *x)?.doubt
     }
 
     /// [`Self::assess`] for a Newton or dogleg session: a start whose
@@ -441,6 +607,7 @@ impl Solver {
                 .clone()
                 .unwrap_or_else(|| Array1::zeros(x.len()));
             self.refuse_saddle(obj, x, &grad)?;
+            return Ok(report.with_unresolved_curvature(self.doubt_at(x)));
         }
         Ok(report)
     }

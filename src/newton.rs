@@ -320,10 +320,12 @@ where
         let (mut value, mut grad) = obj.value_and_gradient(pos.view());
         if control.maxiter == 0 {
             saddles.refuse_saddle(obj, &pos, &grad)?;
-            return Ok(polished);
+            return Ok(polished.with_unresolved_curvature(saddles.doubt_at(&pos)));
         }
         if !saddles.leave_unstable_point(obj, &mut pos, &mut value, &mut grad)? {
-            return Ok(polished.with_steps(steps));
+            return Ok(polished
+                .with_steps(steps)
+                .with_unresolved_curvature(saddles.doubt_at(&pos)));
         }
     }
 }
@@ -339,7 +341,8 @@ where
     O: HessianObjective + ?Sized,
 {
     if !control.backward_polish {
-        return control.deliver(report);
+        let doubt = saddles.doubt_at(&report.coords);
+        return control.deliver(report.with_unresolved_curvature(doubt));
     }
     let prior = report.steps;
     let coords = report.coords.clone();
@@ -495,7 +498,11 @@ where
             && !(status == crate::report::Status::EnergyTolerance
                 && saddles.unstable_here(obj, &pos, &grad)?)
         {
-            return control.deliver(one_shot_report(value, pos, step + 1, l2(&grad), status));
+            let doubt = saddles.doubt_at(&pos);
+            return control.deliver(
+                one_shot_report(value, pos, step + 1, l2(&grad), status)
+                    .with_unresolved_curvature(doubt),
+            );
         }
     }
     if control.converged(l2(&grad)) {

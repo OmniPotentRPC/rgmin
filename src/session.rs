@@ -2,6 +2,7 @@
 
 mod chart;
 mod constrained;
+mod curvature;
 #[cfg(test)]
 mod defects;
 pub(crate) mod drive;
@@ -1037,6 +1038,8 @@ pub struct Solver {
     stops: StopRules,
     /// Negative-curvature kicks already taken in this solve.
     saddle_kicks: u8,
+    /// The last point that was found to be no saddle.
+    settled: Option<saddle::Settled>,
     /// Whether geometry L-BFGS needs a finite-difference stiffness probe.
     geometry_lbfgs_stiff: Option<bool>,
     /// Capped Cartesian L-BFGS takes the geometry step. `None` leaves
@@ -1324,6 +1327,7 @@ impl Solver {
             evals: 0,
             stops: StopRules::new(),
             saddle_kicks: 0,
+            settled: None,
             geometry_lbfgs_stiff: None,
             geometry_step: None,
             precon: None,
@@ -3047,6 +3051,7 @@ impl Solver {
             reason: None,
             evals: self.evals,
             converged: self.control.converged(grad_norm),
+            unresolved_curvature: None,
         }
     }
 
@@ -3786,6 +3791,7 @@ impl Solver {
     fn forget_point(&mut self) {
         self.last_pos = None;
         self.dogleg_retry = None;
+        self.settled = None;
     }
 
     fn plain_dogleg(&self) -> bool {
@@ -4491,6 +4497,9 @@ impl Solver {
             if self.unstable_here(obj, x, &grad)? {
                 report.status = Status::Iterating;
             }
+        }
+        if report.status != Status::Iterating {
+            report.unresolved_curvature = self.doubt_at(x);
         }
         Ok(report)
     }

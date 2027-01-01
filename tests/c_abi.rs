@@ -1357,11 +1357,12 @@ fn lowest_eigenpair_elpa_is_unavailable() {
 /// ABI minor 81 adds the per-iteration observer, `RGMIN_STOP_OBSERVER`,
 /// and layout revision 8. ABI minor 82 adds `rgmin_solver_set_fire_config`.
 /// ABI minor 83 adds `RGMIN_MDMIN`. Minor 84 adds central composite designs.
+/// Minor 85 adds `rgmin_solver_unresolved_curvature`.
 #[test]
 fn abi_stamp_identifies_this_optimizer_layout() {
     let stamp = rgmin_abi_stamp();
     assert_eq!(stamp.abi_major, 1);
-    assert_eq!(stamp.abi_minor, 84);
+    assert_eq!(stamp.abi_minor, 85);
     assert_eq!(stamp.layout_revision, 8);
     assert_eq!(rgmin_stop_t::RGMIN_STOP_LINE_SEARCH_ROUNDING as i32, 9);
     assert_eq!(rgmin_stop_t::RGMIN_STOP_OBSERVER as i32, 10);
@@ -7671,5 +7672,92 @@ fn step_hess_reports_a_failed_check_for_an_unstable_direction() {
             .expect("UTF-8");
         assert!(message.contains("not shown to be a minimum"), "{message}");
         assert_eq!((x, out.value, out.converged), ([0.0; 6], 7.0, 0));
+    }
+}
+
+unsafe extern "C" fn claimed_hess(
+    _user: *mut c_void,
+    _x: *const DLManagedTensorVersioned,
+    h: *mut DLManagedTensorVersioned,
+) -> rgmin_status_t {
+    let h = unsafe { cap_out(h) };
+    h.fill(0.0);
+    h[0] = -1e-2;
+    h[3] = 1.0;
+    rgmin_status_t::RGMIN_SUCCESS
+}
+
+/// `y^2 / 2` and a fixed force on `x` away from zero, below `gtol`, that
+/// points back on one side only.
+unsafe extern "C" fn uneven_fg(
+    _user: *mut c_void,
+    x: *const DLManagedTensorVersioned,
+    value: *mut f64,
+    g: *mut DLManagedTensorVersioned,
+) -> rgmin_status_t {
+    let (x, n) = unsafe { cpu_f64(x) };
+    let x = unsafe { std::slice::from_raw_parts(x, n) };
+    unsafe { *value = 0.5 * x[1] * x[1] };
+    let g = unsafe { cap_out(g) };
+    g[0] = if x[0] > 0.0 { -5e-4 } else { 0.0 };
+    g[1] = x[1];
+    rgmin_status_t::RGMIN_SUCCESS
+}
+
+/// A curvature that the force cannot settle is a met tolerance, and the
+/// session gives the doubt.
+#[test]
+fn an_unresolved_curvature_is_readable() {
+    use rgmin::ffi::{rgmin_solver_step_hess_fg, rgmin_solver_unresolved_curvature};
+    let ctrl = rgmin_control_t {
+        maxiter: 6,
+        gtol: 1e-3,
+        istep: 0.2,
+        memory: 0,
+        maxmove: 0.0,
+        noise_eps: 0.0,
+        noise_c: 0.0,
+        require_convergence: 0,
+        noise_eps_f: 0.0,
+        observer: None,
+        observer_user: std::ptr::null_mut(),
+    };
+    let (mut hessian, mut measured, mut error) = (7.0, 7.0, 7.0);
+    let mut read = |session| unsafe {
+        let found =
+            rgmin_solver_unresolved_curvature(session, &mut hessian, &mut measured, &mut error);
+        (found, hessian, measured, error)
+    };
+    assert_eq!(read(std::ptr::null_mut()), (0, 7.0, 7.0, 7.0));
+    for method in [rgmin_method_t::RGMIN_NEWTON, rgmin_method_t::RGMIN_DOGLEG] {
+        let session = unsafe { rgmin_solver_create(method, &ctrl, 2) };
+        assert!(!session.is_null(), "{method:?}");
+        let mut x = [0.0; 2];
+        let mut out = rgmin_report_t {
+            value: 0.0,
+            steps: 0,
+            grad_norm: 0.0,
+            stop: rgmin_stop_t::RGMIN_STOP_BUDGET,
+            converged: 0,
+        };
+        let status = unsafe {
+            let xt = rgmin_tensor_borrow_cpu_f64(x.as_mut_ptr(), 2);
+            let status = rgmin_solver_step_hess_fg(
+                session,
+                Some(uneven_fg),
+                Some(claimed_hess),
+                std::ptr::null_mut(),
+                xt,
+                &mut out,
+            );
+            rgmin_tensor_free(xt);
+            status
+        };
+        assert_eq!(status, rgmin_status_t::RGMIN_SUCCESS, "{method:?}");
+        assert_eq!(out.stop, rgmin_stop_t::RGMIN_STOP_TOLERANCE, "{method:?}");
+        let (found, hessian, measured, error) = read(session);
+        assert_eq!((found, hessian), (1, -1e-2), "{method:?}");
+        assert!(measured.abs() <= error, "{method:?}: {measured} {error}");
+        unsafe { rgmin_solver_free(session) };
     }
 }

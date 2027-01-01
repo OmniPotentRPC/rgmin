@@ -20,7 +20,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use eindir_core::{Bounds, DifferentiableObjective, Objective};
 use ndarray::{Array1, Array2, ArrayView1, Axis};
 
-use super::saddle::{KICKS_SPENT, NOT_FINITE, WRONG_SHAPE, unverified};
+use super::curvature::{Probe, Verdict};
+use super::saddle::{KICKS_SPENT, NOT_FINITE, Settled, WRONG_SHAPE, unverified};
 use super::{Inner, Overlay, RADIUS_GROWTH, RADIUS_START, SADDLE_KICKS, Solver};
 use crate::accept::{Accept, ENERGY_RISE, FALLBACK_STEP, HALVINGS, push_energy};
 use crate::adam::adam_direction;
@@ -47,7 +48,9 @@ use crate::qn::{
 use crate::qn_step::QnStep;
 use crate::report::{Report, Status};
 use crate::rigid::project_horizontal;
-use crate::step::{Caps, finite, l2, next_istep, non_finite, scale_displacement_to_atom_cap};
+use crate::step::{
+    Caps, finite, l2, max_atom_displacement, next_istep, non_finite, scale_displacement_to_atom_cap,
+};
 use crate::trust::{
     accept_ratio, dogleg_direction, predicted_reduction, reduction_ratio, update_radius,
 };
@@ -485,6 +488,11 @@ impl Inner {
         }
     }
 }
+
+const NO_CAPS: Caps = Caps {
+    atom: None,
+    euclid: None,
+};
 
 /// What a constrained step writes to the session before it can fail.
 /// The gradient and Hessian-vector call counters are not kept: they
@@ -1715,21 +1723,16 @@ impl Solver {
         let mut space = Space::at(set, x.view(), self.project_rigid)?;
         let (mut grad, _, _) = space.gradient(&raw)?;
         while self.checks_for_saddles() && self.stationarity_norm(x, &grad) <= self.control.gtol {
-            let Some(mode) = self.unstable_on_set(set, obj, x, &raw)? else {
+            let (found, settled) = self.unstable_on_set(set, obj, x, &raw)?;
+            let Some(mode) = found else {
+                self.settled = Some(settled);
                 break;
             };
             if self.saddle_kicks >= SADDLE_KICKS {
                 return Err(unverified(KICKS_SPENT));
             }
-            let cap = self
-                .atom_maxmove
-                .unwrap_or_else(|| self.control.istep.max(RADIUS_START));
-            let step = scale_displacement_to_atom_cap(&mode, cap);
-            let no_caps = Caps {
-                atom: None,
-                euclid: None,
-            };
-            let Ok(trial) = space.place(obj.bounds(), &step, no_caps) else {
+            let step = scale_displacement_to_atom_cap(&mode, self.kick_length());
+            let Ok(trial) = space.place(obj.bounds(), &step, NO_CAPS) else {
                 return Err(unverified(
                     "the constraints refuse the step along the unstable direction",
                 ));
@@ -1760,12 +1763,12 @@ impl Solver {
         obj: &O,
         x: &Array1<f64>,
         raw: &Array1<f64>,
-    ) -> Result<Option<Array1<f64>>>
+    ) -> Result<(Option<Array1<f64>>, Settled)>
     where
         O: HessianObjective + ?Sized,
     {
         let space = Space::at(set, x.view(), self.project_rigid)?;
-        let (_, gq, lambda) = space.gradient(raw)?;
+        let (here, gq, lambda) = space.gradient(raw)?;
         let mut hess = obj.hessian(x.view());
         if hess.dim() != (x.len(), x.len()) {
             return Err(unverified(WRONG_SHAPE));
@@ -1775,14 +1778,31 @@ impl Solver {
             mask.hold_hessian(&mut hess);
         }
         let Model { k, basis, .. } = space.reduced(set, &hess, &lambda, &gq)?;
-        let Some(mode) = self.unstable_mode(&k, basis.ncols())? else {
-            return Ok(None);
-        };
-        let mut mode = space.by_root_w(&basis.dot2(&mode));
-        if let Some(mask) = &mask {
-            mask.clear(&mut mode);
-        }
-        Ok(mode.iter().any(|v| *v != 0.0).then_some(mode))
+        self.test_claims(x, &k, basis.ncols(), |claim, tol| {
+            let mut mode = space.by_root_w(&basis.dot2(&claim.mode));
+            if let Some(mask) = &mask {
+                mask.clear(&mut mode);
+            }
+            let long = self.kick_length() / max_atom_displacement(&mode);
+            if !long.is_finite() {
+                return Ok((mode, Verdict::Stable));
+            }
+            let mut probe = Probe {
+                at: Box::new(|t| space.place(obj.bounds(), &(&mode * t), NO_CAPS).ok()),
+                cut: Box::new(|y, g| {
+                    let there = Space::at(set, y.view(), self.project_rigid)?;
+                    Ok(there.gradient(&g)?.0)
+                }),
+                velocity: &mode,
+                straight: false,
+                long,
+                reach: Self::reach(obj.bounds(), x, &mode, long),
+            };
+            probe.close_blocked_ends();
+            let verdict = probe.judge(obj, &here, claim.curvature, tol)?;
+            drop(probe);
+            Ok((mode, verdict))
+        })
     }
 
     /// One Steihaug-Toint step on the set: CG on the reduced Lagrangian

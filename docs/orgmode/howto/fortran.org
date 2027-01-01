@@ -85,7 +85,7 @@ C =enum= values are =integer(c_int32_t)=.
 Unsigned C integers are signed Fortran integers of the same width.
 The bit pattern is unchanged.
 =RGMIN_ABI_VERSION_MAJOR= is 1.
-=RGMIN_ABI_VERSION_MINOR= is 84.
+=RGMIN_ABI_VERSION_MINOR= is 85.
 =RGMIN_ABI_LAYOUT_REVISION= is 8.
 =rgmin_abi_stamp= returns that record by value.
 =rgmin_abi_compatible= accepts a pointer to that record.

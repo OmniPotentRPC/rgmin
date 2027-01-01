@@ -260,6 +260,12 @@ class Solver:
         """Objective evaluations the steps of this solver have made."""
 
     @property
+    def unresolved_curvature(self) -> tuple[float, float, float] | None:
+        """
+        Doubt of the last ``step_hess`` about its minimum, or ``None``: a curvature below zero in the Hessian, the one the gradient gives, and its error.
+        """
+
+    @property
     def method(self) -> Method: ...
 
     def step(self, f_and_grad: Callable[[NDArray[numpy.float64]], tuple[float, NDArray[numpy.float64]]], x: NDArray[numpy.float64]) -> Report:
