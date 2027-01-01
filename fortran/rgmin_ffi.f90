@@ -1668,11 +1668,11 @@ module rgmin_ffi
 
     function rgmin_solver_unresolved_curvature(solver, hessian, measured, error) &
       bind(C, name="rgmin_solver_unresolved_curvature") result(fn_result)
-      import :: c_ptr, c_double, c_int32_t
+      import :: c_ptr, c_int32_t
       type(c_ptr), value :: solver
-      real(c_double), intent(inout), optional :: hessian
-      real(c_double), intent(inout), optional :: measured
-      real(c_double), intent(inout), optional :: error
+      type(c_ptr), value :: hessian
+      type(c_ptr), value :: measured
+      type(c_ptr), value :: error
       integer(c_int32_t) :: fn_result
     end function rgmin_solver_unresolved_curvature
 
