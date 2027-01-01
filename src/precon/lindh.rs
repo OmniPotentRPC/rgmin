@@ -498,8 +498,8 @@ fn add_torsions(
 }
 
 /// The model Hessian of the first `free` sites with `c_stab` on its diagonal,
-/// and the largest nearest-neighbour distance of a free atom, 1 Å when none has
-/// a bond. The other sites are frozen.
+/// and the largest nearest-neighbour distance of a bonded free atom.
+/// Without a bond, the free sites and their images set the scale.
 pub(crate) fn assemble_model(
     sites: &[Site],
     free: usize,
@@ -529,10 +529,14 @@ pub(crate) fn assemble_model(
         let constant = model.energy * K_TORSION;
         add_torsions(&mut upper, &bonds, &legs, free, constant, least);
     }
-    Ok((
-        upper.finish(model.c_stab)?,
-        largest_finite(&nearest[..free]).unwrap_or(1.0),
-    ))
+    let distance = match largest_finite(&nearest[..free]) {
+        Some(r) => r,
+        None => {
+            let positions: Vec<_> = sites[..free].iter().map(|s| s.pos).collect();
+            super::geom::spacing(&positions, lattice)?.unwrap_or(1.0)
+        }
+    };
+    Ok((upper.finish(model.c_stab)?, distance))
 }
 
 /// An atom with no coordinate in the free vector.
@@ -879,6 +883,13 @@ mod tests {
 
     fn constants(z1: i32, z2: i32, r: f64) -> (f64, f64) {
         (k_stretch() * rho(z1, z2, r), 0.1)
+    }
+
+    #[test]
+    fn the_probe_uses_site_spacing_when_no_bond_reaches_a_free_atom() {
+        let pos = array![0.0, 0.0, 0.0, 0.0, 0.0, 12.0];
+        let metric = Lindh::assemble(pos.view(), &[1, 1], &[], &LindhParams::default()).unwrap();
+        assert_eq!(metric.r_nn(), 12.0);
     }
 
     #[test]

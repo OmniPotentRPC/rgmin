@@ -29,6 +29,14 @@ const COLLINEAR: f64 = 1.0e-8;
 /// needs no search for a nearer image. Half of the width is the limit, a
 /// quarter of its square, and the rest leaves the ties to the search.
 const CLEARLY_NEAR: f64 = 0.24;
+/// Neighbours of an atom, on average, up to which two atoms count as nearest
+/// neighbours. Close packing has 12, and a body-centred crystal has 14 in two
+/// shells of nearly the same radius.
+const CROWD: usize = 16;
+/// Growth of the radius in the search for the nearest neighbours.
+const GROWTH: f64 = 1.6;
+/// Atoms whose nearest neighbours give the first radius of that search.
+const SAMPLE: usize = 16;
 /// Sine of 10 degrees.
 const SIN_10: f64 = 0.173_648_177_666_930_35;
 /// Sine of 20 degrees.
@@ -181,6 +189,20 @@ impl Lattice {
         d
     }
 
+    /// Distance of an atom from its nearest own image, Å. Infinite in an open
+    /// cell.
+    fn own_image(&self) -> Result<f64> {
+        let rows = self.cell.h().into_iter().zip(self.periodic);
+        let lengths = rows.filter(|(_, periodic)| *periodic);
+        let lengths = lengths.map(|(row, _)| norm(row));
+        let shortest = lengths.fold(f64::INFINITY, f64::min);
+        if !shortest.is_finite() {
+            return Ok(shortest);
+        }
+        let images = pairs_in_range(&[[0.0; 3]], shortest * SEARCH_MARGIN, self)?;
+        Ok(images.iter().map(|pair| pair.r).fold(shortest, f64::min))
+    }
+
     /// A fully periodic box for a search that reaches `reach`, and the edge of
     /// its bins when that has to be longer than the search would choose.
     ///
@@ -314,6 +336,73 @@ pub(crate) fn nearest_pairs(
         }
     }
     Ok(nearest)
+}
+
+/// The largest distance of an atom from its nearest neighbour, which may be an
+/// image. `None` when no two atoms are apart.
+///
+/// An atom far away from all others does not count, because its distance says
+/// nothing about the bonds of the others. Such an atom has its nearest neighbour
+/// further away than the radius within which the atoms have [`CROWD`]
+/// neighbours on average.
+pub(crate) fn spacing(pos: &[[f64; 3]], lattice: &Lattice) -> Result<Option<f64>> {
+    if pos.is_empty() {
+        return Ok(None);
+    }
+    if pos.iter().flatten().any(|v| !v.is_finite()) {
+        return Err(refused(linkcell::Error::NonFinite));
+    }
+    let own = lattice.own_image()?;
+    let mut least = own;
+    for a in pos.iter().step_by(pos.len().div_ceil(SAMPLE).max(1)) {
+        for b in pos {
+            let r = norm(lattice.nearest(*a, *b));
+            if r > COINCIDENT && r < least {
+                least = r;
+            }
+        }
+    }
+    if !least.is_finite() {
+        return Ok(None);
+    }
+    // No atom has its nearest neighbour beyond this.
+    let most = if own.is_finite() { own } else { diagonal(pos) };
+    let enough = (CROWD / 2).saturating_mul(pos.len());
+    let mut reach = GROWTH * least;
+    loop {
+        if !reach.is_finite() {
+            return Err(refused(linkcell::Error::DistanceOverflow));
+        }
+        let pairs = pairs_in_range(pos, reach, lattice)?;
+        let mut nearest = vec![f64::INFINITY; pos.len()];
+        for pair in &pairs {
+            for atom in [pair.i, pair.j] {
+                nearest[atom] = nearest[atom].min(pair.r);
+            }
+        }
+        if pairs.len() > enough || reach > most || nearest.iter().all(|r| r.is_finite()) {
+            let mut lengths: Vec<f64> = pairs.iter().map(|pair| pair.r).collect();
+            let crowded = if lengths.len() > enough {
+                *lengths.select_nth_unstable_by(enough, f64::total_cmp).1
+            } else {
+                f64::INFINITY
+            };
+            let counted = nearest
+                .into_iter()
+                .filter(|r| r.is_finite() && *r <= crowded);
+            return Ok(counted.reduce(f64::max));
+        }
+        reach *= GROWTH;
+    }
+}
+
+/// Diagonal of the box around the atoms.
+fn diagonal(pos: &[[f64; 3]]) -> f64 {
+    norm([0, 1, 2].map(|axis| {
+        let along = pos.iter().map(|p| p[axis]);
+        let least = along.clone().fold(f64::INFINITY, f64::min);
+        along.fold(f64::NEG_INFINITY, f64::max) - least
+    }))
 }
 
 /// Unit vector normal to the unit vector `u`.
@@ -680,6 +769,88 @@ mod tests {
             }
         }
         assert_eq!(lattice.extents(), [2.6 + 1.1, 2.9, 0.0]);
+    }
+
+    /// The definition of [`spacing`], with every pair up to `cutoff`.
+    fn spacing_of(pos: &[[f64; 3]], rows: [[f64; 3]; 3], cutoff: f64, most: i32) -> Option<f64> {
+        let pairs = every_image(pos, cutoff, rows, most);
+        let mut lengths: Vec<f64> = pairs.iter().map(|pair| pair.3).collect();
+        lengths.sort_by(f64::total_cmp);
+        let crowded = lengths.get(8 * pos.len()).copied();
+        let nearest = (0..pos.len()).filter_map(|atom| {
+            let own = pairs.iter().filter(|pair| pair.0 == atom || pair.1 == atom);
+            own.map(|pair| pair.3).reduce(f64::min)
+        });
+        let counted = nearest.filter(|r| crowded.is_none_or(|limit| *r <= limit));
+        counted.reduce(f64::max)
+    }
+
+    #[test]
+    fn the_spacing_is_the_largest_nearest_distance() {
+        let sheared = [[4.6, 0.0, 0.0], [1.1, 4.9, 0.0], [-0.7, 0.8, 5.1]];
+        let slab = [[4.6, 0.0, 0.0], [1.1, 4.9, 0.0], [0.0; 3]];
+        for rows in [sheared, slab, [[0.0; 3]; 3]] {
+            let lattice = Lattice::new(rows).expect("lattice");
+            for n in [1, 2, 7, 30] {
+                let pos = scattered(n, 5.0);
+                let got = spacing(&pos, &lattice).expect("spacing");
+                let want = spacing_of(&pos, rows, 14.0, 5);
+                assert_eq!(got.is_some(), want.is_some());
+                if let (Some(got), Some(want)) = (got, want) {
+                    assert!((got - want).abs() < 1e-12, "{n} atoms: {got} {want}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_spacing_of_a_crystal_is_its_nearest_neighbour_distance() {
+        let of = |rows: [[f64; 3]; 3], pos: &[[f64; 3]]| {
+            let lattice = Lattice::new(rows).expect("lattice");
+            spacing(pos, &lattice).expect("spacing").expect("distance")
+        };
+        let half = 1.8;
+        let close_packed = [[0.0, half, half], [half, 0.0, half], [half, half, 0.0]];
+        let nearest = half * 2.0_f64.sqrt();
+        assert!((of(close_packed, &[[0.3, 0.1, -7.0]]) - nearest).abs() < 1e-12);
+        // Rows that are longer than the shortest lattice vector.
+        let long = [[0.0, half, half], [half, 2.0 * half, 3.0 * half], [half, half, 0.0]];
+        assert!((of(long, &[[0.0; 3]]) - nearest).abs() < 1e-12);
+        let body = [[2.9, 0.0, 0.0], [0.0, 2.9, 0.0], [0.0, 0.0, 2.9]];
+        let centred = of(body, &[[0.0; 3], [1.45; 3]]);
+        assert!((centred - 1.45 * 3.0_f64.sqrt()).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_molecule_and_a_far_atom_leave_the_spacing_of_a_metal() {
+        let step = 2.6;
+        let rows = [[5.0 * step, 0.0, 0.0], [0.0, 5.0 * step, 0.0], [0.0; 3]];
+        let lattice = Lattice::new(rows).expect("lattice");
+        let site = |n: usize| [n % 5, n / 5 % 5, n / 25].map(|n| n as f64 * step);
+        let mut pos: Vec<[f64; 3]> = (0..75).map(site).collect();
+        let near = |pos: &[[f64; 3]]| {
+            let got = spacing(pos, &lattice).expect("spacing").expect("distance");
+            (got - step).abs() < 1e-12
+        };
+        assert!(near(&pos));
+        pos.extend([[2.0, 2.0, 7.5], [2.0, 2.9, 7.8]]);
+        assert!(near(&pos));
+        pos.push([4.0, 4.0, 40.0]);
+        assert!(near(&pos));
+    }
+
+    #[test]
+    fn atoms_on_one_site_have_no_spacing() {
+        let open = Lattice::orthorhombic(None).expect("open");
+        let of = |pos: &[[f64; 3]]| spacing(pos, &open).expect("spacing");
+        assert_eq!(of(&[]), None);
+        assert_eq!(of(&[[1.0; 3]]), None);
+        assert_eq!(of(&[[1.0; 3], [1.0; 3]]), None);
+        assert_eq!(of(&[[0.0; 3], [0.0; 3], [0.0, 3.0, 4.0]]), Some(5.0));
+        // The middle one lies on both of the others.
+        let line = [0.0, 0.7e-8, 1.4e-8].map(|x| [x, 0.0, 0.0]);
+        assert_eq!(of(&line), Some(1.4e-8));
+        assert!(spacing(&[[f64::NAN; 3], [0.0; 3], [1.0; 3]], &open).is_err());
     }
 
     #[test]
