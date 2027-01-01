@@ -209,6 +209,10 @@ fn newton_direction(kind: NewtonKind, hess: &Array2<f64>, grad: &Array1<f64>) ->
 /// existing step. The point is kept only when
 /// [`newton_decrement_acceptable`] holds, including after the last
 /// step. Otherwise the report is [`crate::StopReason::PolishUnmet`].
+///
+/// An accepted point is stationary to roundoff. That it is a minimum is not
+/// checked: from a saddle the polish stays there. [`minimize_newton`] with
+/// [`Control::with_backward_polish`] checks and leaves the saddle.
 pub fn polish_newton<O>(
     obj: &O,
     init: impl Into<Array1<f64>>,
@@ -290,21 +294,81 @@ fn polished_report(
     }
 }
 
-fn finish_newton<O>(obj: &O, control: &Control, kind: NewtonKind, report: Report) -> Result<Report>
+/// Polish `pos`, and leave the point along an unstable direction and polish
+/// again while the polish accepts a saddle.
+///
+/// `saddles` is the session of the search before the polish, so its count
+/// of kicks goes on.
+pub(crate) fn polish_to_minimum<O>(
+    obj: &O,
+    mut pos: Array1<f64>,
+    control: &Control,
+    kind: NewtonKind,
+    saddles: &mut crate::Solver,
+) -> Result<Report>
+where
+    O: HessianObjective + ?Sized,
+{
+    let mut steps = 0;
+    loop {
+        let polished = polish_inner(obj, pos, control, kind)?;
+        steps += polished.steps;
+        if !polished.converged() {
+            return Ok(polished.with_steps(steps));
+        }
+        pos = polished.coords.clone();
+        let (mut value, mut grad) = obj.value_and_gradient(pos.view());
+        if control.maxiter == 0 {
+            saddles.refuse_saddle(obj, &pos, &grad)?;
+            return Ok(polished.with_unresolved_curvature(saddles.doubt_at(&pos)));
+        }
+        if !saddles.leave_unstable_point(obj, &mut pos, &mut value, &mut grad)? {
+            return Ok(polished
+                .with_steps(steps)
+                .with_unresolved_curvature(saddles.doubt_at(&pos)));
+        }
+    }
+}
+
+fn finish_newton<O>(
+    obj: &O,
+    control: &Control,
+    kind: NewtonKind,
+    saddles: &mut crate::Solver,
+    report: Report,
+) -> Result<Report>
 where
     O: HessianObjective + ?Sized,
 {
     if !control.backward_polish {
-        return control.deliver(report);
+        let doubt = saddles.doubt_at(&report.coords);
+        return control.deliver(report.with_unresolved_curvature(doubt));
     }
     let prior = report.steps;
     let coords = report.coords.clone();
-    let polished = polish_inner(obj, coords, control, kind)?;
+    let polished = polish_to_minimum(obj, coords, control, kind, saddles)?;
     let steps = prior + polished.steps;
     control.deliver(polished.with_steps(steps))
 }
 
 /// Minimize with a Newton or RFO direction on the supplied Hessian.
+///
+/// A small gradient is also a saddle point, so before it reports
+/// convergence the run looks for an unstable direction of the Hessian. It
+/// leaves the point along that direction and goes on. This takes one more
+/// Hessian and is the check of a [`crate::Solver`] session with
+/// [`crate::Method::Newton`]. The check also follows the backward-error
+/// polish of [`Control::with_backward_polish`], and
+/// [`Control::with_etol`] ends no run where the Hessian has an unstable
+/// direction. [`polish_newton`] and [`crate::minimize_newton_cg`] do not
+/// check: their convergence is that of the gradient.
+///
+/// # Errors
+///
+/// [`Error::MinimumUnverified`] when that check fails, when the run stands
+/// on a saddle after it has left four of them, and when it starts on one
+/// with a budget of zero steps. Also the errors of the objective and of
+/// `control`.
 pub fn minimize_newton<O>(
     obj: &O,
     init: impl Into<Array1<f64>>,
@@ -354,14 +418,19 @@ where
     let (mut value, mut grad) = obj.value_and_gradient(pos.view());
     crate::step::refuse_non_finite(value, &grad)?;
     let mut stops = StopRules::from_start(value);
+    let mut saddles = crate::Solver::new(crate::Method::newton(kind), control.clone(), pos.len());
 
     for step in 0..control.maxiter {
+        if control.converged(l2(&grad)) {
+            saddles.leave_saddle(obj, &mut pos, &mut value, &mut grad)?;
+        }
         let gnorm = l2(&grad);
         if let Some(status) = control.halt(gnorm, grad.len()) {
             return finish_newton(
                 obj,
                 control,
                 kind,
+                &mut saddles,
                 one_shot_report(value, pos, step, gnorm, status),
             );
         }
@@ -386,6 +455,7 @@ where
                     obj,
                     control,
                     kind,
+                    &mut saddles,
                     one_shot_report(
                         value,
                         pos,
@@ -424,8 +494,22 @@ where
                 .with_stop_reason(StopReason::ObserverRequested),
             );
         }
-        if let Some(status) = stop_after(&mut stops, control, obj, value, accepted, &grad) {
-            return control.deliver(one_shot_report(value, pos, step + 1, l2(&grad), status));
+        if let Some(status) = stop_after(&mut stops, control, obj, value, accepted, &grad)
+            && !(status == crate::report::Status::EnergyTolerance
+                && saddles.unstable_here(obj, &pos, &grad)?)
+        {
+            let doubt = saddles.doubt_at(&pos);
+            return control.deliver(
+                one_shot_report(value, pos, step + 1, l2(&grad), status)
+                    .with_unresolved_curvature(doubt),
+            );
+        }
+    }
+    if control.converged(l2(&grad)) {
+        if control.maxiter == 0 {
+            saddles.refuse_saddle(obj, &pos, &grad)?;
+        } else {
+            saddles.leave_saddle(obj, &mut pos, &mut value, &mut grad)?;
         }
     }
     let gnorm = l2(&grad);
@@ -433,6 +517,7 @@ where
         obj,
         control,
         kind,
+        &mut saddles,
         one_shot_report(
             value,
             pos,
@@ -488,10 +573,25 @@ pub(crate) fn shifted_newton(h: &Array2<f64>, g: &Array1<f64>) -> Array1<f64> {
     g.mapv(|v| -v)
 }
 
+/// The shift with which [`shifted_newton`] makes an indefinite `h` positive
+/// definite. Zero when `h` is positive semidefinite, which is convex already.
+#[cfg(feature = "highs")]
+pub(crate) fn positive_shift(h: &Array2<f64>) -> f64 {
+    let none = Array1::zeros(h.nrows());
+    let mut mu = 0.0;
+    for _ in 0..24 {
+        let mut a = h.clone();
+        a.diag_mut().mapv_inplace(|v| v + mu);
+        if ldlt_solve(&a, &none, false).is_some() {
+            break;
+        }
+        mu = if mu == 0.0 { EIG_FLOOR } else { mu * 10.0 };
+    }
+    if mu > EIG_FLOOR { mu } else { 0.0 }
+}
+
 pub(crate) fn rfo_direction(h: &Array2<f64>, g: &Array1<f64>) -> Array1<f64> {
-    // Minimization selects the lowest eigenpair of [H g; g^T 0].
-    // The stationary equation also has higher roots with uphill steps.
-    crate::sella_step::rfo_get_s(h, g, 0, 1.0)
+    crate::sella_step::Descent::new(h, g).step(1.0)
 }
 
 /// LDLT solve `A x = b`. `allow_indefinite` keeps negative pivots (RFO).
@@ -1352,10 +1452,12 @@ impl BunchKaufman {
         let mut total = crate::vecops::Acc::new();
         for block in &self.blocks {
             match *block {
-                PivotBlock::One { d, .. } => total.add(d.abs().ln()),
+                PivotBlock::One { d, .. } => total.add(rgsafemath_core::ln_certified(d.abs())),
                 PivotBlock::Two { d00, d01, d11, .. } => {
-                    total.add(2.0 * d01.abs().ln());
-                    total.add(((d00 / d01) * (d11 / d01) - 1.0).abs().ln());
+                    total.add(2.0 * rgsafemath_core::ln_certified(d01.abs()));
+                    total.add(rgsafemath_core::ln_certified(
+                        ((d00 / d01) * (d11 / d01) - 1.0).abs(),
+                    ));
                 }
             }
         }

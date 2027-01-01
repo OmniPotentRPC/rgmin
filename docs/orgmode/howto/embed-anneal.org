@@ -38,7 +38,7 @@ let (f, x, evals) = opt.minimize(x0.view(), 200, |v| Some(fg(v)));
 structurally different basin. ~minimize_watched~ still sits at the top of
 each accepted iterate so a screening predictor can stop the relaxation.
 
-** Why this crate, not a copy
+** Shared crate instead of a local copy
 
 A second two-loop in anneal drifted from the Nocedal-Wright 7.20 scale
 once already. The production method and the pair history belong in

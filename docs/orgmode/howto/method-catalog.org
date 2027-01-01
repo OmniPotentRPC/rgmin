@@ -4,7 +4,7 @@
 
 * Run every method family
 
-This is the routing table for the complete method surface. Each row names
+This page routes to every solver method in the crate. Each row names
 the constructor or token, a runnable example, and the primary literature.
 The linked focused page explains the parameters without repeating that
 material here.
@@ -65,7 +65,7 @@ The file names no ~Conjugacy~ value. Run it with
 | Hager-Zhang | ~Conjugacy::HagerZhang~ | Hager and Zhang, [[https://doi.org/10.1137/030601880][10.1137/030601880]] |
 | Liu-Storey | ~Conjugacy::LiuStorey~ | Liu and Storey, [[https://doi.org/10.1007/BF00940464][10.1007/BF00940464]] |
 | FR-PR hybrid | ~Conjugacy::FrPr~ | Nocedal and Wright, [[https://doi.org/10.1007/978-0-387-40065-5][10.1007/978-0-387-40065-5]] |
-| Bounded hybrid | ~Conjugacy::hybrid(a, b, take_max)~ | The larger or the smaller of the two child coefficients. Not the Gilbert-Nocedal hybrid. |
+| Bounded hybrid | ~Conjugacy::hybrid(a, b, take_max)~ | The larger or the smaller of the two child coefficients, distinct from the Gilbert-Nocedal hybrid. |
 
 ** Line searches
 
@@ -83,13 +83,15 @@ cargo run --locked --example tutorial_linesearch
 | Goldstein | ~LineSearch::goldstein(c, beta, maxiter)~ | Goldstein, [[https://doi.org/10.1137/0303013][10.1137/0303013]] |
 | Strong Wolfe | ~LineSearch::wolfe(c1, c2, maxiter)~ | Armijo and strong curvature. Wolfe, [[https://doi.org/10.1137/1011036][10.1137/1011036]], states the one-sided curvature test. |
 
-@@rst::doc:`../tutorials/linesearch`@@ is the runnable walk through.
+@@rst::doc:`../tutorials/linesearch`@@ is the runnable guide.
 @@rst::doc:`../explanation/linesearch`@@ explains termination and
 interpolation.
 
 ** Trust regions
 
 ~examples/tutorial_newton.rs~ runs only ~NewtonKind::Shifted~.
+~examples/tutorial_saddle.rs~ climbs to a first-order saddle with
+~SaddleClimb~.
 ~cargo test --test newton_cg_morse~ runs the two matrix free
 forms. ~cargo test --test irc_trust~ runs the mass weighted IRC sphere.
 
@@ -196,6 +198,31 @@ or ~SingularProjectedSystem~.
 ~minres_solve_bounded~ and ~minres_solve_precond~ are matrix-free MINRES.
 The bounded solve stops on a recomputed true preconditioned residual.
 Paige and Saunders, [[https://doi.org/10.1137/0712047][10.1137/0712047]].
+
+~minres_solve_with~ and ~minres_solve_precond_with~ take ~MinresOptions~.
+~with_radius~ keeps the solution in a ball around zero, measured in the
+unknowns of the system and not of the preconditioner. The solve ends where
+the iterates first leave the ball, with ~MinresStatus::TrustBoundary~.
+~with_acceptance(MinresAcceptance::Recurrence)~ accepts on the residual of
+the recurrence and saves the product that recomputes it.
+~with_abs_tol~ sets a floor for the residual norm beside the relative tolerance.
+~MinresRun::residual_history~ stores the relative residual of every iterate.
+
+#+begin_src rust
+use rgmin::{MinresAcceptance, MinresOptions, MinresStatus, minres_solve_with};
+
+let options = MinresOptions::new(1e-10, 3)
+    .with_radius(1.0)
+    .with_acceptance(MinresAcceptance::Recurrence);
+let run = minres_solve_with(
+    |v: &[f64]| Ok::<_, std::convert::Infallible>(vec![4.0 * v[0], -3.0 * v[1], 8.0 * v[2]]),
+    &[4.0, -6.0, 16.0],
+    |r| r.to_vec(),
+    |z| z.to_vec(),
+    options,
+)?;
+assert_eq!(run.status, MinresStatus::TrustBoundary);
+#+end_src
 
 ** Constraints
 

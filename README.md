@@ -9,7 +9,7 @@ Start with the [Rust quickstart](https://rgmin.rgoswami.me/tutorials/quickstart.
 The [manual](https://rgmin.rgoswami.me/) also covers C, C++, Fortran, ASE and LAMMPS.
 
 Use `Lbfgs::minimize` when a Rust closure can supply both the value and gradient.
-Use a `Solver` when a host program such as eOn owns the loop and needs one step per call.
+Use a `Solver` when a host program such as eOn drives the loop and needs one step per call.
 A step can stay on a manifold such as the unit sphere or a cluster with its rigid motions removed.
 The solvers use the `DifferentiableObjective` interface from [eindir](https://github.com/HaoZeke/eindir).
 For saddles, bands and intrinsic reaction coordinates, see [rgsaddle](https://github.com/OmniPotentRPC/rgsaddle).
@@ -21,7 +21,7 @@ Use Rust 1.91.1 or newer to create a project and install the release from crates
 ``` bash
 cargo new rosenbrock
 cd rosenbrock
-cargo add rgmin@=2.5.0 ndarray@0.17 eindir-core@0.6.0
+cargo add rgmin@=2.6.0 ndarray@0.17 eindir-core@0.8.1
 ```
 
 Save this program as `src/main.rs` and run `cargo run`.
@@ -69,9 +69,11 @@ The [manifold guide](https://rgmin.rgoswami.me/howto/manifolds.html) lists the s
 - `Solver::set_fire_variant(FireVariant::Guenole2020)` selects FIRE 2.0.
   For quick-min use `QuickMinOptions::eon()` or `QuickMinOptions::per_atom()` with `Solver::set_quickmin_options`.
 - `Solver::set_precon` installs the exponential, Lindh or bonded metric.
-  L-BFGS takes it as the initial inverse Hessian. FIRE and nonlinear CG use it as the metric.
+  L-BFGS takes its inverse as the initial inverse Hessian, and nonlinear CG takes it as the metric of its direction.
   `select_precon` considers the system size, the elements in the Lindh tables and the availability of a force field.
   `Solver::set_exp` implements the exponential preconditioner of Packwood et al., J. Chem. Phys. 144, 164109 (2016).
+- `Lindh::hessian` is the model Hessian of Lindh et al., Chem. Phys. Lett. 241, 423 (1995), for a molecule or a periodic cell, with atoms free or fixed.
+  C has it as `rgmin_precon_hessian`, C++ as `rgmin::Precon::hessian` and Python as `rgmin.lindh_hessian`.
 
 ## Use C or C++
 
@@ -129,7 +131,7 @@ See the [migration guide](https://rgmin.rgoswami.me/howto/lammps-migration.html)
 
 - `bench/atomistic` counts force calls on rgpot potentials. The `gate` Pixi task uses `bench/gate` to compare runs at the same stationary point with censoring.
 - `validation/` checks the algebra of interpolation, the two-loop map and FIRE 2.0 with SymPy.
-  The [proof index](https://rgmin.rgoswami.me/reference/proofs.html) links to the formal statements in [proofs/lean](https://github.com/OmniPotentRPC/rgmin/tree/main/proofs/lean).
+  The [formal verification index](https://rgmin.rgoswami.me/reference/proofs.html) links to the formal statements in [proofs/lean](https://github.com/OmniPotentRPC/rgmin/tree/main/proofs/lean).
 - Edit `README.org` and the chapters in `docs/orgmode/`. Run `pixi run -e docs docs-readme` to regenerate `README.md` and `pixi run -e docs docbld` to build the manual.
   `docs/source/references.bib` supplies the [bibliography](https://rgmin.rgoswami.me/reference/bibliography.html).
 - For the C reference, run `scripts/get_doxyyoda.sh` and then `doxygen docs/source/Doxyfile_doxyyoda.cfg`.

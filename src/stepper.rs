@@ -10,9 +10,10 @@
 //! FIRE and FIRE 2.0 are [`crate::Method::Fire`]. Nonlinear CG is
 //! [`crate::Method::Nlcg`]; the eOn coefficient and restart are
 //! [`crate::Method::eon_cg`], and the line-search-free client step is
-//! [`crate::minimize_eon_cg`]. The exponential preconditioner is
-//! [`crate::Solver::set_exp`]: L-BFGS uses it as `H0`, and FIRE and CG
-//! use it as the metric.
+//! [`crate::minimize_eon_cg`]. A geometry preconditioner is installed with
+//! [`crate::Solver::set_precon`]: L-BFGS uses its inverse as `H0`, nonlinear
+//! CG uses it as the metric, and FIRE 2.0 does so with
+//! [`crate::Solver::set_fire_metric_kick`].
 //!
 //! ```
 //! use ndarray::array;

@@ -398,8 +398,9 @@ pub fn counter_direction(seed: u64, n: usize) -> Array1<f64> {
 fn normal(seed: u64, index: usize) -> f64 {
     let u1 = uniform(seed, (2 * index) as u64);
     let u2 = uniform(seed, (2 * index + 1) as u64);
-    // libm, not the platform libm, so the bits do not depend on the target.
-    (-2.0 * libm::log(u1)).sqrt() * libm::cos(std::f64::consts::TAU * u2)
+    // Keep the probe independent of the host math library.
+    (-2.0 * rgsafemath_core::ln_certified(u1)).sqrt()
+        * rgsafemath_core::cos_certified(std::f64::consts::TAU * u2)
 }
 
 fn uniform(seed: u64, index: u64) -> f64 {
@@ -528,7 +529,7 @@ where
     if !f0.is_finite() {
         return None;
     }
-    let ha = eps_f.powf(0.25);
+    let ha = rgsafemath_core::pow_certified(eps_f, 0.25);
     let (mu_a, ok_a) = second_mu(oracle, x, unit.view(), f0, ha, eps_f)?;
     if ok_a {
         return Some(mu_a);
@@ -536,7 +537,7 @@ where
     if !(mu_a.is_finite() && mu_a > 0.0) {
         return None;
     }
-    let hb = (eps_f / mu_a).powf(0.25);
+    let hb = rgsafemath_core::pow_certified(eps_f / mu_a, 0.25);
     if !(hb.is_finite() && hb > 0.0) {
         return None;
     }
@@ -584,7 +585,7 @@ where
         Some(dot_ordered(g.view(), unit.view()))
     };
     let p0 = phi(0.0)?;
-    let ha = eps_g.powf(0.25);
+    let ha = rgsafemath_core::pow_certified(eps_g, 0.25);
     let (mu_a, ok_a) = third_mu(&phi, p0, ha, eps_g)?;
     if ok_a {
         return Some(mu_a);
@@ -592,7 +593,7 @@ where
     if !(mu_a.is_finite() && mu_a > 0.0) {
         return None;
     }
-    let hb = (eps_g / mu_a).powf(0.25);
+    let hb = rgsafemath_core::pow_certified(eps_g / mu_a, 0.25);
     if !(hb.is_finite() && hb > 0.0) {
         return None;
     }
@@ -682,7 +683,12 @@ fn unit_vector(p: ArrayView1<f64>) -> Option<Array1<f64>> {
 /// A zero scale, and a missing estimate (`None`), with positive noise
 /// return the upper clamp. A zero noise returns the lower clamp.
 pub fn forward_step(eps_f: f64, second: Option<f64>, point_scale: f64) -> f64 {
-    clamped_step(eps_f, second, 8.0_f64.powf(0.25), point_scale)
+    clamped_step(
+        eps_f,
+        second,
+        rgsafemath_core::pow_certified(8.0, 0.25),
+        point_scale,
+    )
 }
 
 /// Gradient-difference step `dr* = 2 sqrt(eps_g / |T|)`.

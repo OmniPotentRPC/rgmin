@@ -260,6 +260,12 @@ class Solver:
         """Objective evaluations the steps of this solver have made."""
 
     @property
+    def unresolved_curvature(self) -> tuple[float, float, float] | None:
+        """
+        Doubt of the last ``step_hess`` about its minimum, or ``None``: a curvature below zero in the Hessian, the one the gradient gives, and its error.
+        """
+
+    @property
     def method(self) -> Method: ...
 
     def step(self, f_and_grad: Callable[[NDArray[numpy.float64]], tuple[float, NDArray[numpy.float64]]], x: NDArray[numpy.float64]) -> Report:
@@ -313,6 +319,11 @@ def minimize(f_and_grad: Callable[[NDArray[numpy.float64]], tuple[float, NDArray
 
 def backward_error_floor(value: float, x: object) -> float:
     """First-order floor ``n * eps * (1 + |value| + sum |x_i|)``."""
+
+def lindh_hessian(positions: NDArray[numpy.float64], numbers: NDArray[numpy.int32], lattice: NDArray[numpy.float64] | None, frozen_positions: NDArray[numpy.float64], frozen_numbers: NDArray[numpy.int32], r_cut: float | None, dihedrals: bool, hessian: NDArray[numpy.float64]) -> None:
+    """
+    Lindh model Hessian of the free atoms, written into ``hessian`` by rows. ``rgmin.lindh_hessian`` wraps this function.
+    """
 
 def gromacs_steep_max_constraint_shrinks(istep: float, shrink: float) -> int:
     """Closed-form capped constraint-failure budget for ``gromacs-steep``."""

@@ -149,7 +149,7 @@ jobs:
       - name: Tutorial examples
         if: matrix.name == 'default'
         run: |
-          for ex in tutorial_quickstart tutorial_session tutorial_lbfgs tutorial_fire tutorial_cg tutorial_bfgs tutorial_newton tutorial_scg tutorial_rcg tutorial_linesearch tutorial_lbfgs_direction howto_level_set; do
+          for ex in tutorial_quickstart tutorial_session tutorial_lbfgs tutorial_fire tutorial_cg tutorial_bfgs tutorial_newton tutorial_saddle tutorial_scg tutorial_rcg tutorial_linesearch tutorial_lbfgs_direction howto_level_set; do
             cargo run --locked --quiet --example "$ex"
           done
 
@@ -221,7 +221,7 @@ jobs:
         working-directory: python
         run: maturin build --release -o target/wheels
       - run: python -m pip install --force-reinstall python/target/wheels/*.whl
-      - run: python -m pytest python/tests -q --import-mode=importlib --timeout=180 -o faulthandler_timeout=120
+      - run: python -m pytest python/tests tests/python/test_lindh_hessian.py -q --import-mode=importlib --timeout=180 -o faulthandler_timeout=120
       - name: Tutorial example
         run: python examples/tutorial_lowest_eigenpairs.py
       - name: Manifold tutorial
@@ -336,6 +336,10 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo clippy --locked --all-targets ${{ matrix.args }} -- -D warnings
+      - name: Check production elementary functions
+        env:
+          CLIPPY_CONF_DIR: ${{ github.workspace }}/ci/numerics
+        run: cargo clippy --locked --lib ${{ matrix.args }} -- -D warnings -D clippy::disallowed_methods
 
   # The all-features rows above find no backend libraries, so each
   # eigensolver backend there is the EigenUnavailable stub. This row links
@@ -457,7 +461,7 @@ jobs:
         run: cargo test --locked --no-fail-fast --features simd,par --test vecops_isa -- --nocapture
 
   # Unstripped simd libraries for the static ISA audit.
-  # LTO is off so each multiversion clone keeps its own symbol.
+  # LTO is off so each vector kernel keeps its own symbol.
   # 1.89 emits the avx512f clone. That is not a target-cpu flag.
   isa-build:
     name: unstripped simd libs

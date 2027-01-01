@@ -19,19 +19,14 @@ const ALPHA_MAXITER: usize = 64;
 ///
 /// Augmented matrix \(\alpha\begin{bmatrix}\alpha H & g\\ g^\top & 0\end{bmatrix}\);
 /// the step is the `order`-th eigenvector, scaled by \(\alpha/V_{n}\).
+///
+/// Order 0 is the lowest one. Where `h` has a negative eigenvalue, that
+/// eigenvector follows its mode without limit when `g` has almost no part
+/// along it. A minimization takes [`rfo_restricted`] with order 0.
 pub fn rfo_get_s(h: &Array2<f64>, g: &Array1<f64>, order: usize, alpha: f64) -> Array1<f64> {
-    rfo_step_and_shift(h, g, order, alpha).0
-}
-
-pub(crate) fn rfo_step_and_shift(
-    h: &Array2<f64>,
-    g: &Array1<f64>,
-    order: usize,
-    alpha: f64,
-) -> (Array1<f64>, f64) {
     let n = g.len();
     if n == 0 || h.nrows() != n || h.ncols() != n {
-        return (Array1::zeros(n), 0.0);
+        return Array1::zeros(n);
     }
     let a = alpha.max(0.0);
     let mut aug = Array2::<f64>::zeros((n + 1, n + 1));
@@ -48,10 +43,8 @@ pub(crate) fn rfo_step_and_shift(
     // and the step as they are. The scale is a power of two, so no normal
     // number is rounded.
     let largest = aug.iter().fold(0.0_f64, |top, value| top.max(value.abs()));
-    let mut scale = 1.0;
     if largest > f64::MAX / (n + 1) as f64 {
-        scale = 1.0 / (n + 1).next_power_of_two() as f64;
-        aug *= scale;
+        aug *= 1.0 / (n + 1).next_power_of_two() as f64;
     }
     let (evals, evecs) = sym_eig_jacobi(aug);
     let mut idxs: Vec<usize> = (0..=n).collect();
@@ -73,13 +66,137 @@ pub(crate) fn rfo_step_and_shift(
     for i in 0..n {
         s[i] = evecs[(i, col)] * a / denom;
     }
-    (s, evals[col] / scale)
+    s
+}
+
+/// A rational function optimization (RFO) model that goes to a minimum.
+///
+/// It is the model of [`rfo_get_s`] with order 0 on the Hessian with the size
+/// `|λ|` of each of its eigenvalues. Without that the step follows a mode
+/// with a negative `λ` as far as it may, however small the gradient along it
+/// is. A turn of a free cluster is such a mode: its curvature has the size of
+/// the force and the gradient has no part along it, so the step would leave
+/// every minimum again.
+pub(crate) struct Descent {
+    /// Size of each eigenvalue of the Hessian.
+    sizes: Array1<f64>,
+    /// The eigenvectors, one in each column.
+    modes: Array2<f64>,
+    /// The gradient along each eigenvector.
+    along: Array1<f64>,
+    /// Whether the Hessian has a negative eigenvalue.
+    #[cfg(feature = "highs")]
+    bent_down: bool,
+    /// The power of two that `sizes` and `along` are divided by.
+    #[cfg(feature = "highs")]
+    unit: f64,
+}
+
+impl Descent {
+    pub(crate) fn new(h: &Array2<f64>, g: &Array1<f64>) -> Self {
+        // The step has no unit of energy, but the squares in a norm leave the
+        // range of numbers in an extreme one. A power of two rounds nothing.
+        let largest = h
+            .iter()
+            .chain(g)
+            .fold(0.0_f64, |top, value| top.max(value.abs()));
+        let unit = if largest.is_normal() {
+            f64::from_bits(largest.to_bits() & f64::INFINITY.to_bits())
+        } else {
+            1.0
+        };
+        let (values, modes) = sym_eig_jacobi(h / unit);
+        Self {
+            along: modes.t().dot2(&(g / unit)),
+            #[cfg(feature = "highs")]
+            unit,
+            #[cfg(feature = "highs")]
+            bent_down: values.iter().any(|&value| value < 0.0),
+            sizes: values.mapv(f64::abs),
+            modes,
+        }
+    }
+
+    /// How far the lowest eigenvalue of the augmented matrix is below zero,
+    /// for the scale `alpha` of [`rfo_get_s`].
+    ///
+    /// It is the root of `m = sum_i (a g_i)^2 / (a^2 |λ_i| + m)`. The right
+    /// side falls with `m`, so there is one, and it is at most `a ||g||`.
+    fn shift(&self, alpha: f64) -> f64 {
+        let (mut low, mut high) = (0.0, alpha * nrm2(self.along.view()));
+        let mut middle = 0.5 * high;
+        // No comparison holds for a NaN, which ends the search.
+        while low < middle && middle < high {
+            let sum: f64 = self
+                .along
+                .iter()
+                .zip(&self.sizes)
+                .map(|(&g, &size)| {
+                    let g = alpha * g;
+                    g * (g / (alpha * alpha * size + middle))
+                })
+                .sum();
+            if sum > middle {
+                low = middle;
+            } else {
+                high = middle;
+            }
+            middle = low + 0.5 * (high - low);
+        }
+        high
+    }
+
+    pub(crate) fn step(&self, alpha: f64) -> Array1<f64> {
+        let shift = self.shift(alpha);
+        let along = Array1::from_shape_fn(self.along.len(), |i| {
+            let g = alpha * self.along[i];
+            if g == 0.0 {
+                0.0
+            } else {
+                -alpha * (g / (alpha * alpha * self.sizes[i] + shift))
+            }
+        });
+        self.modes.dot2(&along)
+    }
+
+    /// The Hessian whose Newton step is [`Self::step`] at scale 1. `h` is the
+    /// Hessian of [`Self::new`].
+    #[cfg(feature = "highs")]
+    pub(crate) fn shifted_hessian(&self, h: &Array2<f64>) -> Array2<f64> {
+        let mut shifted = if self.bent_down {
+            (&self.modes * &self.sizes).dot2(&self.modes.t()) * self.unit
+        } else {
+            h.clone()
+        };
+        let shift = self.shift(1.0) * self.unit;
+        shifted.diag_mut().mapv_inplace(|value| value + shift);
+        shifted
+    }
 }
 
 /// Sella TrustRegion + RFO: \(\|s\|\le\delta\). Alpha lives in \(\[0,1\]\);
 /// \(\alpha=1\) is the unrestricted Banerjee step.
+///
+/// Order 0 goes to a minimum and takes the size of each curvature of `h`.
+/// There it differs from Sella where `h` has a negative eigenvalue: Sella
+/// follows that mode up to `delta` also when `g` has almost no part along it,
+/// as for a turn of a free cluster.
 pub fn rfo_restricted(h: &Array2<f64>, g: &Array1<f64>, order: usize, delta: f64) -> Array1<f64> {
-    let s1 = rfo_get_s(h, g, order, 1.0);
+    let n = g.len();
+    if order == 0 && n > 0 && h.nrows() == n && h.ncols() == n {
+        let model = Descent::new(h, g);
+        return restricted(|alpha| model.step(alpha), delta);
+    }
+    signed_restricted(h, g, order, delta)
+}
+
+/// [`rfo_restricted`] as in Sella, with the sign of each curvature.
+fn signed_restricted(h: &Array2<f64>, g: &Array1<f64>, order: usize, delta: f64) -> Array1<f64> {
+    restricted(|alpha| rfo_get_s(h, g, order, alpha), delta)
+}
+
+fn restricted(step: impl Fn(f64) -> Array1<f64>, delta: f64) -> Array1<f64> {
+    let s1 = step(1.0);
     let n1 = nrm2(s1.view());
     if n1 <= delta + 1e-14 {
         return s1;
@@ -89,7 +206,7 @@ pub fn rfo_restricted(h: &Array2<f64>, g: &Array1<f64>, order: usize, delta: f64
     let mut best = s1;
     for _ in 0..ALPHA_MAXITER {
         let mid = 0.5 * (lo + hi);
-        let s = rfo_get_s(h, g, order, mid);
+        let s = step(mid);
         let val = nrm2(s.view());
         best = s;
         if (val - delta).abs() <= 1e-10 {
@@ -107,6 +224,14 @@ pub fn rfo_restricted(h: &Array2<f64>, g: &Array1<f64>, order: usize, delta: f64
 /// Sella `PartitionedRationalFunctionOptimization`: RFO in the
 /// `order` uphill modes plus RFO in the downhill complement, then
 /// a Euclidean trust clip.
+///
+/// The first `order` columns of `evecs` go uphill and keep the sign of their
+/// curvature. The others go to a minimum, so they take the size of theirs, as
+/// [`rfo_restricted`] does with order 0. Sella keeps the sign there too, and
+/// then follows a second mode with a negative curvature up to `delta` also
+/// when `g` has almost no part along it.
+///
+/// [`crate::SaddleClimb`] picks the uphill columns for a cluster.
 pub fn prfo_restricted(
     evals: &Array1<f64>,
     evecs: &Array2<f64>,
@@ -129,7 +254,7 @@ pub fn prfo_restricted(
                 gmax[i] += evecs[(k, i)] * g[k];
             }
         }
-        let smax = rfo_restricted(&hmax, &gmax, order, delta);
+        let smax = signed_restricted(&hmax, &gmax, order, delta);
         for i in 0..order {
             let mut col = Array1::zeros(n);
             for k in 0..n {
@@ -249,6 +374,24 @@ pub fn ts_bfgs_update(b: &mut Array2<f64>, s: &Array1<f64>, y: &Array1<f64>) {
 mod tests {
     use super::*;
     use ndarray::array;
+
+    #[test]
+    fn a_model_that_is_not_finite_gives_a_step_that_is_not() {
+        let (hessian, gradient) = (Array2::<f64>::eye(3), array![0.5, 0.0, -0.1]);
+        for bad in [f64::NAN, f64::INFINITY] {
+            let full = Array2::from_elem((3, 3), bad);
+            let mut one = hessian.clone();
+            one[(1, 1)] = bad;
+            let mut force = gradient.clone();
+            force[2] = bad;
+            for (h, g) in [(&one, &gradient), (&full, &gradient), (&hessian, &force)] {
+                for delta in [0.1, f64::INFINITY] {
+                    let step = rfo_restricted(h, g, 0, delta);
+                    assert!(step.iter().any(|value| !value.is_finite()), "{step}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn rfo_on_identity_points_downhill() {

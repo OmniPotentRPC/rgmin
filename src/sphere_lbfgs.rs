@@ -73,7 +73,7 @@ where
             trial_step
         };
         let geodesic = |alpha: f64| {
-            let (sine, cosine) = (alpha * speed).sin_cos();
+            let (sine, cosine) = rgsafemath_core::sincos_certified(alpha * speed);
             (
                 cosine * origin + sine * &unit,
                 -sine * origin + cosine * &unit,

@@ -16,7 +16,7 @@ use crate::eigenexa_kind::EigenExaParams;
 use crate::error::{Error, Result};
 use crate::hvp::HessianVector;
 use crate::slepc_kind::SlepcParams;
-use crate::vecops::{axpy, dot, nrm2};
+use crate::vecops::{Dot2, axpy, dot, nrm2};
 
 /// Cutoff used by gpr_optim `kMinDistributedSymmetricEigenOrder`.
 /// Dense distributed backends (ELPA, SLATE) sit at or above this.
@@ -147,7 +147,8 @@ pub struct EigenParams {
     pub krylov: usize,
     /// Outer iterations. 0 selects `n`.
     pub max_iter: usize,
-    /// Residual tolerance. Non-positive selects `1e-8`.
+    /// Residual tolerance. Non-positive selects `1e-8`. Lanczos builds its
+    /// whole Krylov space and applies it only to [`LowestMode::converged`].
     pub tol: f64,
     /// ChASE filter degree. 0 selects 20 with per-vector optimization.
     pub degree: usize,
@@ -395,6 +396,11 @@ impl<H: TryApplyHessian + ?Sized> BlockAction for Fallible<'_, H> {
 }
 
 /// Result of [`lowest_eigenpair`] / [`lowest_mode`].
+///
+/// A search that ends at its limit still returns its best pair. Read
+/// [`Self::converged`] before you use the pair as an eigenpair. A converged
+/// pair is an eigenpair, but it can be a higher one when the start vector
+/// has no part along the lowest mode.
 #[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct LowestMode {
@@ -404,6 +410,25 @@ pub struct LowestMode {
     pub value: f64,
     /// Number of Hessian actions.
     pub actions: usize,
+    /// `||Hv − θv||₂` from the products of the search, without another one.
+    /// `None` for PRIMME, libkrylov and SLEPc, which do not hand it over.
+    pub residual: Option<f64>,
+    /// Whether the search has converged: `residual ≤ tol (1 + |θ|)` with the
+    /// `tol` of [`EigenParams`]. PRIMME, libkrylov and SLEPc apply their own
+    /// test and return an error when it fails, so here it is `true`.
+    pub converged: bool,
+}
+
+impl LowestMode {
+    fn tested(vector: Array1<f64>, value: f64, actions: usize, residual: f64, tol: f64) -> Self {
+        Self {
+            vector,
+            value,
+            actions,
+            residual: Some(residual),
+            converged: residual.is_finite() && residual <= tol * (1.0 + value.abs()),
+        }
+    }
 }
 
 /// Lanczos for the lowest eigenpair of `H(x)`.
@@ -427,6 +452,10 @@ pub fn lowest_eigenpair<H: ApplyHessian + ?Sized>(
 
 /// Dispatch on [`EigenParams::kind`]. Unlinked backends return
 /// [`Error::EigenUnavailable`].
+///
+/// A search that ends at its limit returns its best pair with
+/// [`LowestMode::converged`] false. A start vector that is not finite, or is
+/// zero for Lanczos, LOBPCG and the dimer, is [`Error::EigenInput`].
 pub fn lowest_mode<H: ApplyHessian + ?Sized>(
     h: &H,
     x: ArrayView1<f64>,
@@ -519,6 +548,8 @@ pub fn lowest_mode_slepc<H: ApplyHessian + ?Sized>(
             vector,
             value,
             actions,
+            residual: None,
+            converged: true,
         })
     }
     #[cfg(not(feature = "slepc"))]
@@ -578,6 +609,8 @@ where
             vector,
             value,
             actions,
+            residual: None,
+            converged: true,
         })
     }
     #[cfg(not(feature = "primme"))]
@@ -619,6 +652,8 @@ pub fn lowest_mode_libkrylov<H: ApplyHessian + ?Sized>(
             vector,
             value,
             actions,
+            residual: None,
+            converged: true,
         })
     }
     #[cfg(not(feature = "libkrylov"))]
@@ -742,11 +777,11 @@ pub fn lowest_mode_chase(
         params.tolerance(),
     )?;
     let _ = params.chase_iterations();
-    Ok(LowestMode {
-        vector,
-        value,
-        actions,
-    })
+    let mut defect = h.dot2(&vector);
+    axpy(-value, vector.view(), &mut defect);
+    let residual = nrm2(defect.view());
+    let tol = params.tolerance();
+    Ok(LowestMode::tested(vector, value, actions, residual, tol))
 }
 
 /// Assembled symmetric `H` entry for ELPA / ELPA2 / SLATE.
@@ -856,29 +891,30 @@ where
     let n = seed.len();
     let mode = match params.kind {
         EigensolverKind::Lanczos => {
-            let start = projected_start(seed, project)?;
-            Ok(lanczos_from(
+            let start = usable_start(params.kind, seed, project)?;
+            lanczos_from(
                 h,
                 x,
                 start.view(),
                 params.krylov_dim(n),
+                params.tolerance(),
                 project,
-            ))
+            )
         }
         EigensolverKind::RayleighRitz => {
-            let start = projected_start(seed, project)?;
+            let start = usable_start(params.kind, seed, project)?;
             Ok(rayleigh_ritz(h, x, start.view(), params, project))
         }
         EigensolverKind::JacobiDavidson => {
-            let start = projected_start(seed, project)?;
+            let start = usable_start(params.kind, seed, project)?;
             Ok(jacobi_davidson(h, x, start.view(), params, t, project))
         }
         EigensolverKind::Lobpcg => {
-            let start = projected_start(seed, project)?;
+            let start = usable_start(params.kind, seed, project)?;
             Ok(lobpcg(h, x, start.view(), params, t, project))
         }
         EigensolverKind::Dimer => {
-            let start = projected_start(seed, project)?;
+            let start = usable_start(params.kind, seed, project)?;
             Ok(dimer(h, x, start.view(), params, project))
         }
         EigensolverKind::Primme => lowest_mode_primme(h, x, seed, params, t),
@@ -923,6 +959,36 @@ const LANCZOS_PROJECTED_START_RTOL: f64 = 1e-12;
 /// eOn `client/Lanczos.cpp`: `beta <= 1e-10 * |alpha|` is linear dependence.
 const LANCZOS_LINDEP: f64 = 1e-10;
 
+const UNUSABLE_START: Error = Error::EigenInput {
+    what: "the start vector is zero or not finite",
+};
+
+/// [`projected_start`], refused when `kind` cannot search from it.
+///
+/// Rayleigh-Ritz and Jacobi-Davidson replace a zero start by the first
+/// coordinate vector.
+fn usable_start<F>(
+    kind: EigensolverKind,
+    seed: ArrayView1<f64>,
+    project: &mut F,
+) -> Result<Array1<f64>>
+where
+    F: FnMut(&mut Array1<f64>),
+{
+    let start = projected_start(seed, project)?;
+    let norm = nrm2(start.view());
+    let least = match kind {
+        EigensolverKind::Lanczos => LANCZOS_START_EPS,
+        EigensolverKind::Lobpcg | EigensolverKind::Dimer => NORMALIZE_FLOOR,
+        _ => 0.0,
+    };
+    if norm.is_finite() && norm >= least {
+        Ok(start)
+    } else {
+        Err(UNUSABLE_START)
+    }
+}
+
 /// A start vector inside the projected space, or [`Error::ProjectedSolve`]
 /// when the projector leaves no direction to start from.
 fn projected_start<F>(seed: ArrayView1<f64>, project: &mut F) -> Result<Array1<f64>>
@@ -960,8 +1026,7 @@ fn is_external(kind: EigensolverKind) -> bool {
     )
 }
 
-/// [`lanczos_from`] on the projected, reseeded start of `seed`. A projector
-/// with no direction left gives the empty result.
+/// [`lanczos_from`] on the projected, reseeded start of `seed`.
 #[cfg(test)]
 fn lanczos<H, F>(
     h: &H,
@@ -969,19 +1034,13 @@ fn lanczos<H, F>(
     seed: ArrayView1<f64>,
     krylov: usize,
     project: &mut F,
-) -> LowestMode
+) -> Result<LowestMode>
 where
     H: ApplyHessian + ?Sized,
     F: FnMut(&mut Array1<f64>),
 {
-    match projected_start(seed, project) {
-        Ok(start) => lanczos_from(h, x, start.view(), krylov, project),
-        Err(_) => LowestMode {
-            vector: Array1::zeros(seed.len()),
-            value: 0.0,
-            actions: 0,
-        },
-    }
+    let start = projected_start(seed, project)?;
+    lanczos_from(h, x, start.view(), krylov, 1e-8, project)
 }
 
 /// Lanczos from a start vector already inside the projected space.
@@ -990,20 +1049,24 @@ fn lanczos_from<H, F>(
     x: ArrayView1<f64>,
     start: ArrayView1<f64>,
     krylov: usize,
+    tol: f64,
     project: &mut F,
-) -> LowestMode
+) -> Result<LowestMode>
 where
     H: ApplyHessian + ?Sized,
     F: FnMut(&mut Array1<f64>),
 {
-    let (q, alpha, beta, actions) = lanczos_basis_from(h, x, start, krylov, project);
+    let basis = lanczos_basis_from(h, x, start, krylov, project);
+    let LanczosBasis {
+        q,
+        alpha,
+        beta,
+        next_beta,
+        actions,
+    } = basis;
     let n = start.len();
     if q.is_empty() || alpha.is_empty() {
-        return LowestMode {
-            vector: Array1::zeros(n),
-            value: 0.0,
-            actions,
-        };
+        return Err(UNUSABLE_START);
     }
     let k = alpha.len();
     let mut t = vec![vec![0.0; k]; k];
@@ -1020,11 +1083,26 @@ where
     for (i, qi) in q.iter().enumerate().take(k) {
         axpy(evecs[i][lowest], qi.view(), &mut mode);
     }
-    LowestMode {
-        vector: normalize(mode),
-        value: evals[lowest],
+    // The recurrence leaves `H Q - Q T` as `next_beta` times the next
+    // direction in its last column alone.
+    let residual = (next_beta * evecs[k - 1][lowest]).abs();
+    Ok(LowestMode::tested(
+        normalize(mode),
+        evals[lowest],
         actions,
-    }
+        residual,
+        tol,
+    ))
+}
+
+/// What one Lanczos run leaves behind.
+struct LanczosBasis {
+    q: Vec<Array1<f64>>,
+    alpha: Vec<f64>,
+    beta: Vec<f64>,
+    /// Norm of the direction after the last column, which the run dropped.
+    next_beta: f64,
+    actions: usize,
 }
 
 /// Real-symmetric Lanczos. Two-pass full reorthogonalization
@@ -1046,7 +1124,10 @@ where
     F: FnMut(&mut Array1<f64>),
 {
     match projected_start(seed, project) {
-        Ok(start) => lanczos_basis_from(h, x, start.view(), krylov, project),
+        Ok(start) => {
+            let basis = lanczos_basis_from(h, x, start.view(), krylov, project);
+            (basis.q, basis.alpha, basis.beta, basis.actions)
+        }
         Err(_) => (Vec::new(), Vec::new(), Vec::new(), 0),
     }
 }
@@ -1060,7 +1141,7 @@ fn lanczos_basis_from<H, F>(
     q0: ArrayView1<f64>,
     krylov: usize,
     project: &mut F,
-) -> (Vec<Array1<f64>>, Vec<f64>, Vec<f64>, usize)
+) -> LanczosBasis
 where
     H: ApplyHessian + ?Sized,
     F: FnMut(&mut Array1<f64>),
@@ -1068,7 +1149,13 @@ where
     let n = q0.len();
     let start = nrm2(q0);
     if !start.is_finite() || start < LANCZOS_START_EPS {
-        return (Vec::new(), Vec::new(), Vec::new(), 0);
+        return LanczosBasis {
+            q: Vec::new(),
+            alpha: Vec::new(),
+            beta: Vec::new(),
+            next_beta: f64::NAN,
+            actions: 0,
+        };
     }
     let q0 = q0.to_owned();
     let m = krylov.min(n).max(1);
@@ -1078,15 +1165,13 @@ where
     q.push(q0 / start);
 
     let mut actions = 0;
+    let mut next_beta = f64::NAN;
     for j in 0..m {
         let mut hv = h.apply_hessian(x, q[j].view());
         project(&mut hv);
         actions += 1;
         let a = dot(hv.view(), q[j].view());
         alpha.push(a);
-        if j + 1 == m {
-            break;
-        }
         let mut w = hv;
         axpy(-a, q[j].view(), &mut w);
         if j > 0 {
@@ -1098,13 +1183,20 @@ where
         // division by `b` below would amplify it near an invariant subspace.
         project(&mut w);
         let b = nrm2(w.view());
-        if !b.is_finite() || b <= LANCZOS_LINDEP * a.abs() {
+        next_beta = b;
+        if j + 1 == m || !b.is_finite() || b <= LANCZOS_LINDEP * a.abs() {
             break;
         }
         beta.push(b);
         q.push(w / b);
     }
-    (q, alpha, beta, actions)
+    LanczosBasis {
+        q,
+        alpha,
+        beta,
+        next_beta,
+        actions,
+    }
 }
 
 fn reorthogonalize(w: &mut Array1<f64>, q: &[Array1<f64>]) {
@@ -1116,10 +1208,12 @@ fn reorthogonalize(w: &mut Array1<f64>, q: &[Array1<f64>]) {
     }
 }
 
-/// One Ritz pair from [`lowest_eigenpairs`].
+/// One Ritz pair from a block solve.
 ///
-/// Vectors from one solve are orthonormal. `converged` is the final
-/// residual test `||Hv − θv|| ≤ tol (1 + |θ|)`.
+/// Vectors from one solve are orthonormal. `converged` is the residual
+/// test of that solve. [`lowest_eigenpairs`] uses
+/// `||Hv − θv|| ≤ tol (1 + |θ|)`. [`try_block_lobpcg`] uses that test
+/// or `||Hv − θv|| ≤ tol`, whichever [`BlockLobpcgOptions`] selected.
 #[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct Eigenpair {
@@ -1127,9 +1221,10 @@ pub struct Eigenpair {
     pub vector: Array1<f64>,
     /// Ritz value, the Rayleigh quotient.
     pub value: f64,
-    /// `||Hv − θv||₂`.
+    /// `||Hv − θv||₂`. Under [`BlockRitzProducts::Reuse`], `Hv` is the
+    /// mixed image of the last expansion, not a fresh product.
     pub residual: f64,
-    /// Whether `residual` met the tolerance passed to [`lowest_eigenpairs`].
+    /// Whether `residual` met the stop of the solve that produced this pair.
     pub converged: bool,
 }
 
@@ -1185,7 +1280,9 @@ impl ApplyBlockPreconditioner for IdentityPreconditioner {
 /// `tol` is the residual tolerance `||Hv − θv|| ≤ tol (1 + |θ|)`.
 /// `max_iter` caps the number of block expansions. A solve that stops
 /// on the cap still returns its best pairs; `Eigenpair::converged`
-/// says which residuals met `tol`.
+/// says which residuals met `tol`. [`try_block_lobpcg`] is the same
+/// iteration with a fallible product, an absolute residual, a carried
+/// conjugate direction, and the choice to reuse the mixed Ritz images.
 ///
 /// # Errors
 ///
@@ -1342,6 +1439,203 @@ where
     solve_block_lobpcg(&Fallible(h), precond, x, seed, tol, max_iter, &mut |_| {})
 }
 
+/// Residual test of [`try_block_lobpcg`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BlockResidualStop {
+    /// `||r|| ≤ tol (1 + |θ|)`, the stop of [`lowest_eigenpairs`].
+    /// `tol` must be positive.
+    #[default]
+    Relative,
+    /// `||r|| ≤ tol`. `tol` may be zero.
+    Absolute,
+}
+
+/// Images of the Ritz block after an expansion of [`try_block_lobpcg`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BlockRitzProducts {
+    /// Apply `H` to the Ritz block after every expansion. This is the
+    /// product count of [`lowest_eigenpairs`].
+    #[default]
+    Refresh,
+    /// Keep the mixed images from the Rayleigh–Ritz step instead of
+    /// applying `H` again.
+    ///
+    /// The seed still costs one product per column. A linear product,
+    /// including a mildly nonsymmetric one, keeps those images consistent
+    /// with a fresh product. Additive noise on the scale of the tolerance
+    /// can make the mixed residual, and so [`Eigenpair::residual`],
+    /// smaller than a fresh residual.
+    Reuse,
+}
+
+/// Knobs for [`try_block_lobpcg`].
+///
+/// Start with [`BlockLobpcgOptions::new`] and chain the `with_*` setters.
+/// The defaults are the relative residual of [`lowest_eigenpairs`], a fresh
+/// product on the Ritz block after every expansion, and no conjugate
+/// direction. The solve checks the values.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockLobpcgOptions {
+    /// Residual tolerance, read by [`Self::stop`].
+    pub tol: f64,
+    /// Cap on block expansions. Must be positive.
+    pub max_iter: usize,
+    /// Residual test. [`BlockResidualStop::Relative`] in [`Self::new`].
+    pub stop: BlockResidualStop,
+    /// Ritz images. [`BlockRitzProducts::Refresh`] in [`Self::new`].
+    pub ritz_products: BlockRitzProducts,
+    /// Conjugate direction from a solve that stopped short of the
+    /// residual. `None` in [`Self::new`].
+    ///
+    /// The shape is `(n, m)`. The solve requires `m ≤ k`, one row per
+    /// unknown, and a finite entry in every column. The solve treats
+    /// `m = 0` as no direction. Columns already in the trial space are
+    /// dropped before a product is spent on them. A seed that already
+    /// meets the residual spends none.
+    pub direction: Option<Array2<f64>>,
+}
+
+impl BlockLobpcgOptions {
+    /// Relative stop, a fresh Ritz product, and no conjugate direction.
+    ///
+    /// `tol` and `max_iter` are checked when the solve runs.
+    #[must_use]
+    pub fn new(tol: f64, max_iter: usize) -> Self {
+        Self {
+            tol,
+            max_iter,
+            stop: BlockResidualStop::Relative,
+            ritz_products: BlockRitzProducts::Refresh,
+            direction: None,
+        }
+    }
+}
+
+with_setters!(BlockLobpcgOptions {
+    with_tol => tol: val f64,
+    with_max_iter => max_iter: val usize,
+    with_stop => stop: val BlockResidualStop,
+    with_ritz_products => ritz_products: val BlockRitzProducts,
+    with_direction => direction: opt Array2<f64>,
+});
+
+/// Pairs from [`try_block_lobpcg`], plus the conjugate direction to carry.
+#[non_exhaustive]
+#[derive(Clone, Debug)]
+pub struct BlockLobpcg {
+    /// The k lowest pairs, lowest value first, and the product count.
+    pub eigenpairs: Eigenpairs,
+    /// Conjugate direction when the solve stopped short of the residual.
+    ///
+    /// `None` when the residual test passed, and `None` when every column
+    /// was dropped. Otherwise the shape is `(n, m)` with `1 ≤ m ≤ k`.
+    /// The next solve deflates these columns against its seed.
+    pub direction: Option<Array2<f64>>,
+}
+
+/// Block LOBPCG on a fallible product, with [`BlockLobpcgOptions`].
+///
+/// The defaults take the iterates, residuals and product counts of
+/// [`try_lowest_eigenpairs`]. [`BlockResidualStop::Absolute`] stops at
+/// `||r|| ≤ tol` and accepts `tol = 0`. [`BlockRitzProducts::Reuse`] keeps
+/// the mixed images of each expansion. [`BlockLobpcgOptions::with_direction`] supplies the
+/// conjugate direction, and [`BlockLobpcg::direction`] returns the one to
+/// carry when the solve stops on the cap. Passing that direction is
+/// optional: a later product can be a different operator, and the old
+/// direction can raise the next residual.
+///
+/// The preconditioner is the identity and there is no tangent projector.
+/// [`lowest_eigenpairs_precond`] and [`lowest_eigenpairs_projected`] keep
+/// those controls.
+///
+/// # Errors
+///
+/// The errors of [`try_lowest_eigenpairs`]. An absolute tolerance that is
+/// negative or non-finite is [`Error::EigenInput`], and so is a conjugate
+/// direction with the wrong shape, more than `k` columns, or a non-finite
+/// entry. The solve does not panic on these inputs. The first product
+/// error is [`Error::Host`], and nothing is evaluated after it.
+///
+/// # Examples
+///
+/// ```
+/// use ndarray::{Array1, Array2, ArrayView1};
+/// use rgmin::{BlockLobpcgOptions, BlockResidualStop, TryApplyHessian, try_block_lobpcg};
+///
+/// struct Diag;
+/// impl TryApplyHessian for Diag {
+///     type Error = std::io::Error;
+///     fn try_apply_hessian(
+///         &self,
+///         _x: ArrayView1<f64>,
+///         v: ArrayView1<f64>,
+///     ) -> Result<Array1<f64>, Self::Error> {
+///         let lam = [1.0, -2.0, 4.0];
+///         Ok(Array1::from_iter(
+///             lam.iter().zip(v.iter()).map(|(l, vi)| l * vi),
+///         ))
+///     }
+/// }
+///
+/// let x = Array1::zeros(3);
+/// let mut seed = Array2::zeros((3, 2));
+/// seed[(0, 0)] = 1.0;
+/// seed[(1, 0)] = 0.2;
+/// seed[(1, 1)] = 0.2;
+/// seed[(2, 1)] = 1.0;
+/// let options = BlockLobpcgOptions::new(1e-8, 20).with_stop(BlockResidualStop::Absolute);
+/// let found = try_block_lobpcg(&Diag, x.view(), seed.view(), &options).unwrap();
+/// assert!((found.eigenpairs.pairs[0].value + 2.0).abs() < 1e-6);
+/// assert!(found.eigenpairs.pairs.iter().all(|pair| pair.converged));
+/// assert!(found.direction.is_none());
+/// ```
+pub fn try_block_lobpcg<H: TryApplyHessian + ?Sized>(
+    h: &H,
+    x: ArrayView1<f64>,
+    seed: ArrayView2<f64>,
+    options: &BlockLobpcgOptions,
+) -> Result<BlockLobpcg> {
+    let (eigenpairs, direction) = solve_block_lobpcg_with(
+        &Fallible(h),
+        None::<&IdentityPreconditioner>,
+        x,
+        seed,
+        options.tol,
+        options.max_iter,
+        &mut |_| {},
+        BlockKnobs {
+            absolute: options.stop == BlockResidualStop::Absolute,
+            reuse: options.ritz_products == BlockRitzProducts::Reuse,
+            direction: options.direction.clone(),
+        },
+    )?;
+    Ok(BlockLobpcg {
+        eigenpairs,
+        direction,
+    })
+}
+
+#[derive(Default)]
+struct BlockKnobs {
+    absolute: bool,
+    reuse: bool,
+    direction: Option<Array2<f64>>,
+}
+
+fn residuals_met(residuals: &[Array1<f64>], evals: &[f64], tol: f64, absolute: bool) -> bool {
+    residuals.iter().zip(evals).all(|(residual, theta)| {
+        let norm = nrm2(residual.view());
+        if absolute {
+            norm.is_finite() && norm <= tol
+        } else {
+            norm.is_finite() && norm <= tol * (1.0 + theta.abs())
+        }
+    })
+}
+
 fn solve_block_lobpcg<H, P, F>(
     h: &H,
     precond: Option<&P>,
@@ -1356,6 +1650,39 @@ where
     P: ApplyBlockPreconditioner + ?Sized,
     F: FnMut(&mut Array1<f64>) + ?Sized,
 {
+    solve_block_lobpcg_with(
+        h,
+        precond,
+        x,
+        seed,
+        tol,
+        max_iter,
+        project,
+        BlockKnobs::default(),
+    )
+    .map(|(pairs, _direction)| pairs)
+}
+
+fn solve_block_lobpcg_with<H, P, F>(
+    h: &H,
+    precond: Option<&P>,
+    x: ArrayView1<f64>,
+    seed: ArrayView2<f64>,
+    tol: f64,
+    max_iter: usize,
+    project: &mut F,
+    knobs: BlockKnobs,
+) -> Result<(Eigenpairs, Option<Array2<f64>>)>
+where
+    H: BlockAction + ?Sized,
+    P: ApplyBlockPreconditioner + ?Sized,
+    F: FnMut(&mut Array1<f64>) + ?Sized,
+{
+    let BlockKnobs {
+        absolute,
+        reuse,
+        direction,
+    } = knobs;
     let (n, k) = seed.dim();
     if k == 0 || k > n {
         return Err(Error::EigenBlock { k, dim: n });
@@ -1366,7 +1693,11 @@ where
             dim: n,
         });
     }
-    if !(tol.is_finite() && tol > 0.0) {
+    if absolute {
+        if !(tol.is_finite() && tol >= 0.0) {
+            return Err(eigen_input("tolerance must be non-negative and finite"));
+        }
+    } else if !(tol.is_finite() && tol > 0.0) {
         return Err(eigen_input("tolerance must be positive and finite"));
     }
     if max_iter == 0 {
@@ -1375,6 +1706,30 @@ where
     if x.iter().any(|v| !v.is_finite()) || seed.iter().any(|v| !v.is_finite()) {
         return Err(eigen_input("non-finite value"));
     }
+    let mut pending = match direction {
+        Some(block) if block.ncols() == 0 => None,
+        Some(block) => {
+            if block.nrows() != n {
+                return Err(eigen_input(
+                    "conjugate direction length does not match the dimension",
+                ));
+            }
+            if block.ncols() > k {
+                return Err(eigen_input("conjugate direction is wider than the block"));
+            }
+            if block.iter().any(|value| !value.is_finite()) {
+                return Err(eigen_input("non-finite value"));
+            }
+            let mut cols: Vec<Array1<f64>> = (0..block.ncols())
+                .map(|column| block.column(column).to_owned())
+                .collect();
+            for column in &mut cols {
+                project(column);
+            }
+            Some(cols)
+        }
+        None => None,
+    };
     let mut cols: Vec<Array1<f64>> = (0..k).map(|j| seed.column(j).to_owned()).collect();
     for column in &mut cols {
         project(column);
@@ -1382,21 +1737,24 @@ where
     let mut block = orthonormal_block(cols, n, k, project)?;
     let mut search: Vec<Array1<f64>> = Vec::new();
     let mut search_h: Vec<Array1<f64>> = Vec::new();
+    let mut carried: Option<Vec<Array1<f64>>> = None;
     let mut actions = 0usize;
     let mut iterations = 0usize;
-    let (_ax, evals, residuals) = loop {
-        let mut ax = apply_columns(h, x, &block, &mut actions)?;
-        for column in &mut ax {
-            project(column);
-        }
+    let (evals, residuals, all_converged) = loop {
+        let mut ax = if let Some(cached) = carried.take() {
+            cached
+        } else {
+            let mut ax = apply_columns(h, x, &block, &mut actions)?;
+            for column in &mut ax {
+                project(column);
+            }
+            ax
+        };
         let evals = align_block(&mut block, &mut ax)?;
         let residuals = column_residuals(&ax, &block, &evals)?;
-        let all_converged = residuals.iter().zip(&evals).all(|(r, theta)| {
-            let norm = nrm2(r.view());
-            norm.is_finite() && norm <= tol * (1.0 + theta.abs())
-        });
+        let all_converged = residuals_met(&residuals, &evals, tol, absolute);
         if all_converged || iterations == max_iter {
-            break (ax, evals, residuals);
+            break (evals, residuals, all_converged);
         }
         iterations += 1;
         let mut width = Vec::new();
@@ -1413,10 +1771,32 @@ where
         locked.extend(width.iter().cloned());
         let mut locked_h = ax.clone();
         locked_h.extend(width_h.iter().cloned());
-        let (search_use, search_h_use) = deflate_directions(&locked, &locked_h, search, search_h)?;
+        // A carried direction is orthogonalized against the trial block
+        // before its product, and only after the seed has missed the stop.
+        let (search_use, search_h_use) = if let Some(dirs) = pending.take() {
+            let mut kept = Vec::new();
+            absorb(&locked, &mut kept, dirs);
+            if kept.is_empty() {
+                (Vec::new(), Vec::new())
+            } else {
+                let mut images = apply_columns(h, x, &kept, &mut actions)?;
+                for image in &mut images {
+                    project(image);
+                }
+                deflate_directions(&locked, &locked_h, kept, images)?
+            }
+        } else {
+            deflate_directions(
+                &locked,
+                &locked_h,
+                std::mem::take(&mut search),
+                std::mem::take(&mut search_h),
+            )?
+        };
         if width.is_empty() && search_use.is_empty() {
             let residuals = column_residuals(&ax, &block, &evals)?;
-            break (ax, evals, residuals);
+            let all_converged = residuals_met(&residuals, &evals, tol, absolute);
+            break (evals, residuals, all_converged);
         }
         let mut basis = block.clone();
         basis.extend(width);
@@ -1431,6 +1811,9 @@ where
         block = mix(&basis, &vecs, k)?;
         let mut mixed_h = mix(&images, &vecs, k)?;
         rescale_pair(&mut block, &mut mixed_h)?;
+        if reuse {
+            carried = Some(mixed_h);
+        }
         let tail: Vec<Array1<f64>> = basis.into_iter().skip(k).collect();
         let tail_h: Vec<Array1<f64>> = images.into_iter().skip(k).collect();
         let raw_p = mix_rows(&tail, &vecs, k, k)?;
@@ -1453,18 +1836,35 @@ where
         if !residual.is_finite() || !theta.is_finite() {
             return Err(eigen_input("non-finite residual"));
         }
+        let converged = if absolute {
+            residual <= tol
+        } else {
+            residual <= tol * (1.0 + theta.abs())
+        };
         pairs.push(Eigenpair {
             vector,
             value: *theta,
             residual,
-            converged: residual <= tol * (1.0 + theta.abs()),
+            converged,
         });
     }
-    Ok(Eigenpairs {
-        pairs,
-        actions,
-        iterations,
-    })
+    let direction = if all_converged || search.is_empty() {
+        None
+    } else {
+        let mut outgoing = Array2::zeros((n, search.len()));
+        for (column, vector) in search.into_iter().enumerate() {
+            outgoing.column_mut(column).assign(&vector);
+        }
+        Some(outgoing)
+    };
+    Ok((
+        Eigenpairs {
+            pairs,
+            actions,
+            iterations,
+        },
+        direction,
+    ))
 }
 
 fn precondition_residuals<P: ApplyBlockPreconditioner + ?Sized>(
@@ -1778,8 +2178,8 @@ where
         actions += 1;
         let b = dot(nvec.view(), ht.view());
         let c_th = dot(theta.view(), ht.view());
-        let phi = 0.5 * (2.0 * b).atan2(curvature - c_th);
-        let (co, si) = (phi.cos(), phi.sin());
+        let phi = 0.5 * rgsafemath_core::atan2_certified(2.0 * b, curvature - c_th);
+        let (si, co) = rgsafemath_core::sincos_certified(phi);
         let c1 = co * co * curvature + 2.0 * co * si * b + si * si * c_th;
         let c2 = si * si * curvature - 2.0 * co * si * b + co * co * c_th;
         let (cuse, suse, cval) = if c1 <= c2 {
@@ -1796,11 +2196,11 @@ where
         nvec = normalize(next);
         curvature = cval;
     }
-    LowestMode {
-        vector: nvec,
-        value: curvature,
-        actions,
-    }
+    let mut frot = hn;
+    axpy(-curvature, nvec.view(), &mut frot);
+    project(&mut frot);
+    let residual = nrm2(frot.view());
+    LowestMode::tested(nvec, curvature, actions, residual, tol)
 }
 
 type Ritz = (f64, Array1<f64>, Array1<f64>, Array1<f64>);
@@ -1907,22 +2307,20 @@ where
         unit[0] = 1.0;
         space.try_append_projected(h, x, unit, project);
     }
-    let mut last = LowestMode {
-        vector: normalize(seed.to_owned()),
-        value: 0.0,
-        actions: space.actions,
-    };
+    let mut last = LowestMode::tested(
+        normalize(seed.to_owned()),
+        0.0,
+        space.actions,
+        f64::NAN,
+        tol,
+    );
     while space.q.len() <= m {
         let Some((theta, mode, residual, _)) = space.ritz(n) else {
             break;
         };
-        last = LowestMode {
-            vector: mode,
-            value: theta,
-            actions: space.actions,
-        };
         let rnorm = nrm2(residual.view());
-        if rnorm <= tol * (1.0 + theta.abs()) {
+        last = LowestMode::tested(mode, theta, space.actions, rnorm, tol);
+        if last.converged {
             break;
         }
         if space.q.len() >= m {
@@ -2053,23 +2451,27 @@ where
         unit[0] = 1.0;
         space.try_append_projected(h, x, unit, project);
     }
-    let mut last = LowestMode {
-        vector: normalize(seed.to_owned()),
-        value: 0.0,
-        actions: space.actions,
-    };
+    let mut last = LowestMode::tested(
+        normalize(seed.to_owned()),
+        0.0,
+        space.actions,
+        f64::NAN,
+        tol,
+    );
     let mut extra_actions = 0;
     while space.q.len() <= m {
         let Some((theta, mode, residual, _)) = space.ritz(n) else {
             break;
         };
-        last = LowestMode {
-            vector: mode.clone(),
-            value: theta,
-            actions: space.actions + extra_actions,
-        };
         let rnorm = nrm2(residual.view());
-        if rnorm <= tol * (1.0 + theta.abs()) {
+        last = LowestMode::tested(
+            mode.clone(),
+            theta,
+            space.actions + extra_actions,
+            rnorm,
+            tol,
+        );
+        if last.converged {
             break;
         }
         if space.q.len() >= m {
@@ -2151,11 +2553,11 @@ where
             p = Some(dir);
         }
     }
-    LowestMode {
-        vector: vec,
-        value: theta,
-        actions,
-    }
+    let mut defect = avec;
+    axpy(-theta, vec.view(), &mut defect);
+    project(&mut defect);
+    let residual = nrm2(defect.view());
+    LowestMode::tested(vec, theta, actions, residual, tol)
 }
 
 fn argmin(vals: &[f64]) -> usize {
@@ -2168,9 +2570,12 @@ fn argmin(vals: &[f64]) -> usize {
     best
 }
 
+/// [`normalize`] leaves a vector of this norm or less as it is.
+const NORMALIZE_FLOOR: f64 = 1e-14;
+
 fn normalize(mut v: Array1<f64>) -> Array1<f64> {
     let n = nrm2(v.view());
-    if n > 1e-14 {
+    if n > NORMALIZE_FLOOR {
         v.mapv_inplace(|c| c / n);
     }
     v
@@ -2288,11 +2693,7 @@ mod tests {
         for i in 0..n {
             mode[i] = evecs[i][lowest];
         }
-        LowestMode {
-            vector: normalize(mode),
-            value: evals[lowest],
-            actions,
-        }
+        LowestMode::tested(normalize(mode), evals[lowest], actions, 0.0, 1e-8)
     }
 
     #[test]
@@ -2525,7 +2926,7 @@ mod tests {
         assert!((alpha[0] - 1.0).abs() < 1e-14);
         assert!(q[0].iter().all(|v| v.is_finite()));
         assert_eq!(actions, 1);
-        let mode = lanczos(&h, x.view(), seed.view(), 4, &mut |_| {});
+        let mode = lanczos(&h, x.view(), seed.view(), 4, &mut |_| {}).unwrap();
         assert!(mode.value.is_finite());
         assert!((mode.value - 1.0).abs() < 1e-12);
         assert!(mode.vector.iter().all(|v| v.is_finite()));
@@ -2537,7 +2938,7 @@ mod tests {
         let x = Array1::zeros(3);
         let seed = array![1.0, 0.0, 0.0];
         let mut remove_rigid = |v: &mut Array1<f64>| v[0] = 0.0;
-        let mode = lanczos(&h, x.view(), seed.view(), 3, &mut remove_rigid);
+        let mode = lanczos(&h, x.view(), seed.view(), 3, &mut remove_rigid).unwrap();
         assert!((mode.value - 1.0).abs() < 1e-12, "Ritz {}", mode.value);
         assert!((nrm2(mode.vector.view()) - 1.0).abs() < 1e-12);
         assert!(mode.vector[0].abs() < 1e-12, "mode {:?}", mode.vector);
@@ -2605,7 +3006,7 @@ mod tests {
         let x = Array1::zeros(n);
         let mut seed = Array1::from_elem(n, 1e-6);
         seed[0] = 1.0;
-        let mode = lanczos(&h, x.view(), seed.view(), 16, &mut |_| {});
+        let mode = lanczos(&h, x.view(), seed.view(), 16, &mut |_| {}).unwrap();
         assert!(mode.vector.iter().all(|v| v.is_finite()));
         assert!(
             (mode.value - 1.0).abs() < 2e-3,
@@ -2625,9 +3026,8 @@ mod tests {
         assert!(alpha.is_empty());
         assert!(beta.is_empty());
         assert_eq!(actions, 0);
-        let mode = lanczos(&h, x.view(), seed.view(), 4, &mut |_| {});
-        assert_eq!(mode.value, 0.0);
-        assert!(mode.vector.iter().all(|v| *v == 0.0));
+        let refused = lanczos(&h, x.view(), seed.view(), 4, &mut |_| {});
+        assert!(matches!(refused, Err(Error::EigenInput { .. })));
     }
 
     #[test]
@@ -4058,30 +4458,18 @@ mod tests {
 
     #[test]
     fn the_final_normalize_does_not_amplify_projection_residue() {
-        let mode = LowestMode {
-            vector: array![1.0, 1e-15, 0.0],
-            value: -5.0,
-            actions: 3,
-        };
+        let mode = LowestMode::tested(array![1.0, 1e-15, 0.0], -5.0, 3, 0.0, 1e-8);
         let mut kill_first = |v: &mut Array1<f64>| v[0] = 0.0;
         let err = finish_projected(mode, &mut kill_first).expect_err("residue is not a mode");
         assert!(matches!(err, Error::ProjectedSolve { .. }), "{err:?}");
 
-        let mode = LowestMode {
-            vector: array![1.0, 3.0, 4.0],
-            value: -5.0,
-            actions: 3,
-        };
+        let mode = LowestMode::tested(array![1.0, 3.0, 4.0], -5.0, 3, 0.0, 1e-8);
         let mut kill_first = |v: &mut Array1<f64>| v[0] = 0.0;
         let done = finish_projected(mode, &mut kill_first).unwrap();
         assert!((nrm2(done.vector.view()) - 1.0).abs() < 1e-15);
         assert_eq!(done.value, -5.0);
 
-        let zero = LowestMode {
-            vector: Array1::<f64>::zeros(3),
-            value: 0.0,
-            actions: 0,
-        };
+        let zero = LowestMode::tested(Array1::zeros(3), 0.0, 0, 0.0, 1e-8);
         let mut keep = |_: &mut Array1<f64>| {};
         assert_eq!(
             finish_projected(zero, &mut keep).unwrap().vector,

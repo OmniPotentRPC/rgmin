@@ -4,7 +4,7 @@
 
 * Measure CPU strong scaling
 
-The ~strong_scale~ example holds one system fixed and reruns it on
+The ~strong_scale~ example keeps one system fixed and reruns it on
 rayon pools of 1, 2, 4, ... threads up to the physical core count.
 It needs the opt-in ~par~ feature, which runs the length-n vector
 algebra on the pool.
@@ -41,7 +41,7 @@ of ~--hardware~.
 1-thread run.
 It is nonzero only where a parallel reduction changes the last bits.
 ~efficiency~ is the speedup over 1 thread divided by the thread count.
-The harness is CPU only, so the ~gpu~ column stays empty.
+The benchmark runs on CPU only, so the ~gpu~ column stays empty.
 ~--max-threads~ caps the thread counts.
 
 After the timed ~lbfgs~ repeats on each pool, one untimed solve
@@ -58,4 +58,4 @@ step fails either count.
 
 ~docs/figures/strong-scaling/strong_scale_r11.csv~ is one run with
 ~--cells 20 --repeats 11~ on an 8-core Xeon KVM guest.
-~strong_scale_r11.log~ beside it holds the stderr of that run.
+~strong_scale_r11.log~ beside it records the stderr of that run.

@@ -244,7 +244,8 @@ fn position_key(x: ArrayView1<f64>) -> u64 {
 fn normal(seed: u64, key: u64, index: u64) -> f64 {
     let u1 = uniform(seed ^ key, 2 * index);
     let u2 = uniform(seed ^ key, 2 * index + 1);
-    (-2.0 * libm::log(u1)).sqrt() * libm::cos(std::f64::consts::TAU * u2)
+    (-2.0 * rgsafemath_core::ln_certified(u1)).sqrt()
+        * rgsafemath_core::cos_certified(std::f64::consts::TAU * u2)
 }
 
 fn uniform(seed: u64, index: u64) -> f64 {

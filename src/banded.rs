@@ -317,7 +317,7 @@ impl BandedSymmetric {
             if pivot <= 0.0 {
                 return Err(BandedError::NotPositiveDefinite { column: p, pivot });
             }
-            log_det.add(pivot.ln());
+            log_det.add(rgsafemath_core::ln_certified(pivot));
             let root = pivot.sqrt();
             row[0] = root;
             scale_slice(root.recip(), &mut row[1..]);

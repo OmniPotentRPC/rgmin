@@ -82,7 +82,7 @@ fn c_header_steps_a_fire_session_with_lammps_alpha0_zero() {
 
 #[test]
 fn c_header_reads_riemannian_cg_through_the_xts_aliases() {
-    assert_eq!(RGMIN_ABI_VERSION_MINOR, 84);
+    assert_eq!(RGMIN_ABI_VERSION_MINOR, 87);
     consumer::compile_and_run("tests/c_xts_rcg.c", "rgmin_c_xts_rcg", &[]);
 }
 
@@ -293,7 +293,7 @@ fn c_initializers_hold_the_rust_defaults() {
         nbonds: 0,
         angles: null(),
         nangles: 0,
-        dihedrals: 0,
+        dihedrals: i32::from(rgmin::LindhParams::default().dihedrals),
         geometry_kind: 0,
     }));
     consumer::compile_and_run("tests/c_defaults.c", "rgmin_c_defaults", &args);

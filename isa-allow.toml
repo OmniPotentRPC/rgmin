@@ -3,19 +3,19 @@
 # not emit vfmadd. AVX-512 is avx512f plus fma, and only on rustc >= 1.89.
 
 [[allow]]
-symbol = 'rgmin::vecops::.*avx2(_fma)?_version.*'
+symbol = 'rgmin::vecops::.*avx2_version.*'
 features = ["avx", "avx2", "fma"]
-reason = "multiversion x86_64+avx2+fma clone and the direct avx2 shim"
+reason = "runtime-detected x86_64+avx2+fma kernel"
 
 [[allow]]
-symbol = 'rgmin::vecops::.*avx512(f)?(_fma)?_version.*'
+symbol = 'rgmin::vecops::.*avx512_version.*'
 features = ["avx", "avx2", "avx512f", "fma"]
-reason = "multiversion x86_64+avx512f+fma clone and the direct avx512f shim"
+reason = "runtime-detected x86_64+avx512f+fma kernel"
 
 [[allow]]
 symbol = 'rgmin::vecops::.*sve_version.*'
 features = ["sve"]
-reason = "multiversion aarch64+sve clone and the direct sve shim"
+reason = "runtime-detected aarch64+sve kernel"
 
 [[allow]]
 symbol = 'rgmin::vecops::(two_prod_fma3|dot_ordered_fma|dot3_fma|dot_iter_fma|dot_short_fma|diff_sq_short_fma).*'

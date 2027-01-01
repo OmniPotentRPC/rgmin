@@ -46,8 +46,7 @@
 //! [`Manifold::retract`] and carry vectors through the isometric
 //! [`Manifold::transport`].
 
-use crate::vecops::{Dot2, dot_slice as dot2};
-use std::borrow::Cow;
+use crate::vecops::{Dot2, contiguous_slice, dot_slice as dot2};
 use std::sync::{Arc, Mutex};
 
 use ndarray::{Array1, Array2, ArrayView1};
@@ -76,14 +75,6 @@ fn mach_eps() -> f64 {
 #[inline]
 fn sqrt_eps() -> f64 {
     mach_eps().sqrt()
-}
-
-/// Borrow a contiguous slice of `v` without allocation when already standard layout.
-fn contiguous_slice<'a>(v: ArrayView1<'a, f64>) -> Cow<'a, [f64]> {
-    match v.to_slice() {
-        Some(s) => Cow::Borrowed(s),
-        None => Cow::Owned(v.iter().copied().collect()),
-    }
 }
 
 /// Unpack a flat `3 N` coordinate slice into `[f64; 3]` atomic positions.

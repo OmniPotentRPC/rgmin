@@ -1,0 +1,14 @@
+#+TITLE: Saddle
+#+OPTIONS: toc:nil todo:nil num:nil author:nil title:nil
+
+* Saddle
+
+A partitioned rational function step climbs one mode of the Hessian and goes down along all others. ~SaddleClimb~ picks the mode. It leaves out the turns and shifts of the whole cluster, which cost no energy, and it stays on the mode that the last step climbed.
+
+~RigidRequest~ says which turns and shifts there are. Held atoms go into its ~frozen~ field, and periodic lattice flags into ~pbc~.
+
+The search needs a Hessian at each step. Sessions for bands, reaction paths and saddles without a Hessian live in ~rgsaddle~.
+
+The listing is ~examples/tutorial_saddle.rs~, whole. Continuous integration executes this exact file.
+
+#+INCLUDE: "../../../examples/tutorial_saddle.rs" src rust

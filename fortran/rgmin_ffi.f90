@@ -244,10 +244,10 @@ module rgmin_ffi
 
   ! Release version. scripts/sync_header_version.py writes these from Cargo.toml.
   integer(c_int32_t), parameter, public :: RGMIN_H_MAJOR = 2_c_int32_t
-  integer(c_int32_t), parameter, public :: RGMIN_H_MINOR = 5_c_int32_t
+  integer(c_int32_t), parameter, public :: RGMIN_H_MINOR = 6_c_int32_t
   integer(c_int32_t), parameter, public :: RGMIN_H_PATCH = 0_c_int32_t
   integer(c_int32_t), parameter, public :: RGMIN_ABI_VERSION_MAJOR = 1_c_int32_t
-  integer(c_int32_t), parameter, public :: RGMIN_ABI_VERSION_MINOR = 84_c_int32_t
+  integer(c_int32_t), parameter, public :: RGMIN_ABI_VERSION_MINOR = 87_c_int32_t
   integer(c_int32_t), parameter, public :: RGMIN_ABI_LAYOUT_REVISION = 8_c_int32_t
   integer(c_size_t), parameter, public :: RGMIN_CONTROL_REVISION5_SIZE = 56_c_size_t
   integer(c_size_t), parameter, public :: RGMIN_CONTROL_REVISION6_SIZE = 64_c_size_t
@@ -459,7 +459,7 @@ module rgmin_ffi
   public :: rgmin_version
   public :: rgmin_abi_stamp
   public :: rgmin_abi_compatible
-  public :: rgmin_ccd_layout, rgmin_ccd_point
+  public :: rgmin_ccd_layout, rgmin_ccd_point, rgmin_legendre_rule
   public :: rgmin_last_error
   public :: rgmin_last_error_message
   public :: rgmin_tensor_borrow_cpu_f64
@@ -482,6 +482,8 @@ module rgmin_ffi
   public :: rgmin_solver_set_exp_mu_floor
   public :: rgmin_precon_init
   public :: rgmin_solver_set_precon
+  public :: rgmin_solver_set_precon_lattice
+  public :: rgmin_precon_hessian
   public :: rgmin_solver_clear_precon
   public :: rgmin_solver_precon_scale
   public :: rgmin_solver_set_accept
@@ -579,6 +581,7 @@ module rgmin_ffi
   public :: rgmin_solver_hvp_calls
   public :: rgmin_solver_pair_count
   public :: rgmin_solver_report_gradient
+  public :: rgmin_solver_unresolved_curvature
   public :: rgmin_solver_set_linesearch
   public :: rgmin_solver_set_cg_probe
   public :: rgmin_linesearch_create
@@ -725,6 +728,15 @@ module rgmin_ffi
       type(c_ptr), value :: out
       integer(c_int) :: fn_result
     end function rgmin_ccd_point
+
+    function rgmin_legendre_rule(count, endpoints, nodes, weights, capacity) &
+      bind(C, name="rgmin_legendre_rule") result(fn_result)
+      import :: c_ptr, c_int, c_size_t, c_int32_t
+      integer(c_size_t), value :: count, capacity
+      integer(c_int32_t), value :: endpoints
+      type(c_ptr), value :: nodes, weights
+      integer(c_int) :: fn_result
+    end function rgmin_legendre_rule
 
     function rgmin_last_error() bind(C, name="rgmin_last_error") result(fn_result)
       import :: c_ptr
@@ -906,6 +918,23 @@ module rgmin_ffi
       type(c_ptr), value :: p
       integer(c_int32_t) :: fn_result
     end function rgmin_solver_set_precon
+
+    ! Each Fortran column holds one lattice vector, or zeros for an open axis.
+    function rgmin_solver_set_precon_lattice(s, p, lattice) &
+      bind(C, name="rgmin_solver_set_precon_lattice") result(fn_result)
+      import :: c_ptr, c_int32_t
+      type(c_ptr), value :: s, p, lattice
+      integer(c_int32_t) :: fn_result
+    end function rgmin_solver_set_precon_lattice
+
+    function rgmin_precon_hessian(p, lattice, x, n, hessian) &
+      bind(C, name="rgmin_precon_hessian") result(fn_result)
+      import :: c_ptr, c_int32_t, c_size_t
+      type(c_ptr), value :: p, lattice, x
+      integer(c_size_t), value :: n
+      type(c_ptr), value :: hessian
+      integer(c_int32_t) :: fn_result
+    end function rgmin_precon_hessian
 
     subroutine rgmin_solver_clear_precon(s) bind(C, name="rgmin_solver_clear_precon")
       import :: c_ptr
@@ -1664,6 +1693,16 @@ module rgmin_ffi
       integer(c_size_t), value :: n
       integer(c_int32_t) :: fn_result
     end function rgmin_solver_report_gradient
+
+    function rgmin_solver_unresolved_curvature(solver, hessian, measured, error) &
+      bind(C, name="rgmin_solver_unresolved_curvature") result(fn_result)
+      import :: c_ptr, c_int32_t
+      type(c_ptr), value :: solver
+      type(c_ptr), value :: hessian
+      type(c_ptr), value :: measured
+      type(c_ptr), value :: error
+      integer(c_int32_t) :: fn_result
+    end function rgmin_solver_unresolved_curvature
 
     function rgmin_solver_set_linesearch(solver, kind, c1, c2, maxiter) &
       bind(C, name="rgmin_solver_set_linesearch") result(fn_result)

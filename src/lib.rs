@@ -175,10 +175,13 @@ mod restricted_trust;
 pub mod rigid;
 /// Cautious limited-memory Riemannian BFGS (Huang, Absil, Gallivan).
 pub mod rlbfgs;
-/// Bracketed scalar roots by bisection and by Brent's method.
+/// Bracketed scalar roots by bisection and by Brent's method, and the place
+/// where a yes/no question changes its answer.
 pub mod root;
 /// Tangent-space truncated conjugate gradients and trust-radius updates.
 pub mod rtr;
+/// Partitioned RFO steps that keep climbing the same mode of a cluster.
+pub mod saddle_climb;
 /// Moller scaled conjugate gradient (damped-model step, no line search).
 pub mod scg;
 /// Symmetric secant updates (PSB, SR1, Bofill) of a dense Hessian model.
@@ -293,13 +296,14 @@ pub use linesearch::{
     SuppliedSearch,
 };
 pub use lowest_mode::{
-    ApplyBlockPreconditioner, ApplyHessian, ApplyPreconditioner, Block3Jacobi, DENSE_EIGEN_CUTOFF,
-    DiagonalJacobi, EigenParams, Eigenpair, Eigenpairs, EigensolverKind, LowestMode,
-    PreconditionerKind, TryApplyHessian, lowest_eigenpair, lowest_eigenpairs,
-    lowest_eigenpairs_precond, lowest_eigenpairs_projected, lowest_mode, lowest_mode_chase,
-    lowest_mode_dense, lowest_mode_dlaf, lowest_mode_eigenexa, lowest_mode_libkrylov,
-    lowest_mode_precond, lowest_mode_precond_with, lowest_mode_primme, lowest_mode_slepc,
-    lowest_mode_with, try_lowest_eigenpairs, try_lowest_eigenpairs_precond,
+    ApplyBlockPreconditioner, ApplyHessian, ApplyPreconditioner, Block3Jacobi, BlockLobpcg,
+    BlockLobpcgOptions, BlockResidualStop, BlockRitzProducts, DENSE_EIGEN_CUTOFF, DiagonalJacobi,
+    EigenParams, Eigenpair, Eigenpairs, EigensolverKind, LowestMode, PreconditionerKind,
+    TryApplyHessian, lowest_eigenpair, lowest_eigenpairs, lowest_eigenpairs_precond,
+    lowest_eigenpairs_projected, lowest_mode, lowest_mode_chase, lowest_mode_dense,
+    lowest_mode_dlaf, lowest_mode_eigenexa, lowest_mode_libkrylov, lowest_mode_precond,
+    lowest_mode_precond_with, lowest_mode_primme, lowest_mode_slepc, lowest_mode_with,
+    try_block_lobpcg, try_lowest_eigenpairs, try_lowest_eigenpairs_precond,
 };
 #[cfg(feature = "descriptor")]
 pub use manifold::DescriptorManifold;
@@ -318,8 +322,9 @@ pub use minimize::{
     minimize_method_observed,
 };
 pub use minres::{
-    BoundedKrylovSolve, MinresError, MinresFailure, MinresVector, minres_solve_bounded,
-    minres_solve_precond,
+    BoundedKrylovSolve, MinresAcceptance, MinresError, MinresFailure, MinresOptions, MinresRun,
+    MinresStatus, MinresVector, minres_solve_bounded, minres_solve_precond,
+    minres_solve_precond_with, minres_solve_with,
 };
 pub use newton::{
     BunchKaufman, HessianObjective, HessianOracle, LdlError, LdlInertiaBound, NewtonKind,
@@ -344,8 +349,8 @@ pub use precon::{
     AngleTerm, BondTerm, DEFAULT_PRECON_RTOL, DihedralTerm, Exp, ExpParams, ExpPcKind, Ff,
     FfParams, FfTerms, GeometryKind, Ghost, Lindh, LindhParams, MorseTerm, N_LINDH, N_PAR_ASSEMBLE,
     N_PAR_EXP_APPLY, N_PAR_EXP_SOLVE, N_PAR_LINDH_APPLY, N_PAR_LINDH_SOLVE, Neighbours,
-    OptimizerFamily, PreconChoice, PreconSpec, bonded_terms, estimate_mu, max_atom_displacement,
-    nearest_neighbour_distance, needs_rebuild, select_precon, sine_probe,
+    OptimizerFamily, PreconChoice, PreconSpec, bonded_terms, bonded_terms_in_cell, estimate_mu,
+    max_atom_displacement, nearest_neighbour_distance, needs_rebuild, select_precon, sine_probe,
 };
 #[cfg(feature = "descriptor")]
 pub use precon::{DescriptorParams, DescriptorPrecon};
@@ -366,7 +371,7 @@ pub use rcg::{
     RCG_GRAD_TOL, RCG_HAGER_ZHANG_ETA, RCG_INITIAL_STEP, RCG_MAX_ITER, RCG_WOLFE_C1, RCG_WOLFE_C2,
     RCG_WOLFE_MAX_ITER, RcgBeta, RcgMin, RcgOptions, RcgTransport, minimize_rcg, scaled_transport,
 };
-pub use report::{Report, Status, StopReason};
+pub use report::{Report, Status, StopReason, UnresolvedCurvature};
 pub use rigid::{
     RigidMode, RigidRequest, RigidWorkspace, SuperpositionError, align_rigid,
     quaternion_from_spectrum, rigid_quaternion, rigid_rotation, rotation_about_origin,
@@ -375,6 +380,7 @@ pub use rlbfgs::{
     HUANG_ARMIJO, HUANG_BACKTRACK, HUANG_CAUTIOUS_SLOPE, HUANG_GRADIENT_RATIO,
     HUANG_LINESEARCH_MAX, HUANG_MEMORY, Rlbfgs, minimize_rlbfgs, minimize_rlbfgs_observed,
 };
+pub use saddle_climb::SaddleClimb;
 pub use scg::{
     DirectionalCurvature, ScgOptions, ScgParams, ScgStepTolerance, minimize_scg,
     minimize_scg_exact, minimize_scg_exact_with_options, minimize_scg_exact_with_options_observed,

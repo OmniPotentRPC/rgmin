@@ -95,7 +95,7 @@ impl DenseLu {
             if diagonal < 0.0 {
                 sign = -sign;
             }
-            log_abs_det.add(diagonal.abs().ln());
+            log_abs_det.add(rgsafemath_core::ln_certified(diagonal.abs()));
             for row in column + 1..n {
                 data[row * n + column] /= diagonal;
                 let multiplier = data[row * n + column];

@@ -675,9 +675,10 @@ impl<O: TryHessianVector + ?Sized> StepOracle for crate::stop::Counted<'_, HostO
         self.inner().bounds()
     }
     fn step_value_and_gradient(&self, x: ArrayView1<f64>) -> Result<(f64, Array1<f64>)> {
-        let out = self.inner().step_value_and_gradient(x)?;
-        self.note(x, Some(out.0));
-        Ok(out)
+        let x = self.asked(x);
+        let (value, grad) = self.inner().step_value_and_gradient(x.view())?;
+        self.note(x.view(), Some(value));
+        Ok((value, self.free(grad)))
     }
 }
 
@@ -1051,6 +1052,11 @@ where
 /// [`crate::Status::NoiseFloor`] instead: the value cannot resolve that
 /// step or any shorter one. The report carries the gradient norm there,
 /// and [`Report::converged`] stays `false` unless it is below `gtol`.
+///
+/// Convergence here is a small gradient. The run does not look for an
+/// unstable direction at its end, so the point can be a saddle:
+/// [`crate::lowest_mode()`] tells which it is. [`crate::minimize_newton`]
+/// checks by itself.
 pub fn minimize_newton_cg<O>(
     obj: &O,
     init: impl Into<Array1<f64>>,

@@ -984,10 +984,10 @@ where
     };
     let prepared = prepare_walls(&normals, metric, walls)?;
     let half = 0.5 * config.time_step;
-    let decay = (-config.friction * config.time_step).exp();
+    let decay = rgsafemath_core::exp_certified(-config.friction * config.time_step);
     let noise_amp = (config.thermal
         * config.kinetic_scale
-        * (1.0 - (-2.0 * config.friction * config.time_step).exp()))
+        * (1.0 - rgsafemath_core::exp_certified(-2.0 * config.friction * config.time_step)))
     .sqrt();
     let mut rng = SplitMix64::new(config.seed);
     let mut hits = 0u64;

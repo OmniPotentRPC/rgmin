@@ -96,8 +96,8 @@ GROMACS 2023.3 ~do_lbfgs~. ~do_lbfgs~ is the same algorithm in the tagged
   uses its larger ~GMX_REAL_EPS~.
 - GROMACS uses 1 nm as the characteristic coordinate in its
   machine-precision step test (lines 2289--2307). The unit-agnostic Rust
-  API uses 1 in the objective's coordinate unit. Consequently the Python
-  Å mapping can stop at a slightly different last representable step.
+  API uses 1 in the objective's coordinate unit. The Python
+  Å mapping can therefore stop at a slightly different last representable step.
 - rgmin checks ~emtol~ at the point supplied to a session before taking
   another step. ~do_lbfgs~ checks it after an accepted step.
 - The existing Python MDP helper defaults ~nsteps~ to ~-1~ (unlimited);
@@ -137,7 +137,7 @@ the last digits because a coordinate difference far below the printed
 energy moves the force. ~tests/data/gromacs_lbfgs_argon.txt~, produced
 by ~tests/data/gromacs_lbfgs_argon_driver.py~, records the same footer
 energy, maximum force, and evaluation count at every inclusive
-~nsteps~ for several ~nbfgscorr~ and ~emstep~ settings.
+~nsteps~ for multiple ~nbfgscorr~ and ~emstep~ settings.
 ~tests/gromacs_lbfgs.rs~ asserts that file. A single-precision GROMACS
 build still uses a larger ~GMX_REAL_EPS~ than ~f64::EPSILON~, so this
 table does not describe that build.

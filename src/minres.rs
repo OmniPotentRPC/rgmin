@@ -13,6 +13,18 @@
 //! up to `iteration_bound` iterations and certifies every candidate solution
 //! by recomputing the true preconditioned residual $L^T b - L^T J (L y)$ before
 //! accepting. Inner products reuse [`crate::vecops::dot_ordered`].
+//!
+//! [`minres_solve_with`] and [`minres_solve_precond_with`] run the same two
+//! recurrences under [`MinresOptions`]: an optional trust radius on
+//! $\|x\|_2$, acceptance on the recurrence's own residual without another
+//! operator product, and the residual after every iteration.
+//!
+//! The iterate minimizes the residual over a growing Krylov space, so the
+//! part $\varphi_k$ that step $k$ removes is orthogonal to what remains
+//! (Paige and Saunders, <https://doi.org/10.1137/0712047>):
+//! $\bar\varphi_{k-1}^2 = \bar\varphi_k^2 + \varphi_k^2$. A step cut at the
+//! fraction $t$ by the trust sphere then leaves
+//! $\sqrt{\bar\varphi_k^2 + (1 - t)^2 \varphi_k^2}$, which costs no product.
 
 use std::error::Error as StdError;
 use std::fmt;
@@ -20,7 +32,126 @@ use std::fmt;
 use ndarray::{Array1, ArrayView1};
 
 use crate::hvp::Preconditioner;
+use crate::trust::sphere_crossing;
 use crate::vecops::dot_ordered;
+
+/// Which residual lets a MINRES solve return its iterate.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum MinresAcceptance {
+    /// The residual recomputed from the operator. Each candidate costs one
+    /// operator product more.
+    #[default]
+    Recomputed,
+    /// The residual of the Lanczos/Givens recurrence, with no further
+    /// product. Both agree in exact arithmetic for a symmetric linear
+    /// operator. Rounding, and a product that is only nearly linear or
+    /// symmetric, such as a finite difference, separates them.
+    Recurrence,
+}
+
+/// Controls of [`minres_solve_with`] and [`minres_solve_precond_with`].
+///
+/// Non-exhaustive: start from [`Self::new`] and chain the `with_*` setters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct MinresOptions {
+    /// Stop when the preconditioned relative residual is at most this.
+    pub rel_tol: f64,
+    /// Stop as well when the norm of the preconditioned residual itself is at
+    /// most this, for a right-hand side near the rounding of the operator
+    /// product. A right-hand side already inside it returns `x = 0`.
+    pub abs_tol: f64,
+    /// Krylov iterations allowed. The dimension of the system is enough in
+    /// exact arithmetic.
+    pub iteration_bound: usize,
+    /// Radius of the closed ball $\|x\|_2 \le r$ around zero, in the
+    /// unknowns of the original system whatever the preconditioner is.
+    /// `None` leaves the iterate free.
+    pub radius: Option<f64>,
+    /// Which residual accepts an iterate.
+    pub acceptance: MinresAcceptance,
+}
+
+impl MinresOptions {
+    /// No absolute tolerance, no trust radius, and acceptance on the
+    /// recomputed residual.
+    pub fn new(rel_tol: f64, iteration_bound: usize) -> Self {
+        Self {
+            rel_tol,
+            abs_tol: 0.0,
+            iteration_bound,
+            radius: None,
+            acceptance: MinresAcceptance::Recomputed,
+        }
+    }
+
+    fn refusal<E>(&self) -> Option<MinresError<E>> {
+        let Self {
+            rel_tol,
+            abs_tol,
+            iteration_bound,
+            radius,
+            ..
+        } = *self;
+        if !(rel_tol > 0.0 && rel_tol.is_finite()) {
+            return Some(MinresError::InvalidTolerance { rel_tol });
+        }
+        if !(abs_tol >= 0.0 && abs_tol.is_finite()) {
+            return Some(MinresError::InvalidAbsoluteTolerance { abs_tol });
+        }
+        if let Some(radius) = radius
+            && !(radius > 0.0 && radius.is_finite())
+        {
+            return Some(MinresError::InvalidRadius { radius });
+        }
+        (iteration_bound == 0).then_some(MinresError::ZeroIterationBound)
+    }
+}
+
+with_setters!(MinresOptions {
+    with_rel_tol => rel_tol: val f64,
+    with_abs_tol => abs_tol: val f64,
+    with_iteration_bound => iteration_bound: val usize,
+    with_radius => radius: opt f64,
+    with_acceptance => acceptance: val MinresAcceptance,
+});
+
+/// How a MINRES solve that returned an iterate ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MinresStatus {
+    /// The residual that [`MinresOptions::acceptance`] names met the relative
+    /// or the absolute tolerance.
+    Converged,
+    /// The right-hand side was exactly zero, so `x = 0` without a product.
+    ZeroRightHandSide,
+    /// The next iterate lay outside the trust ball. `x` is the point of the
+    /// step on the sphere, and its residual can be above the tolerance.
+    TrustBoundary,
+}
+
+/// Result of [`minres_solve_with`] and [`minres_solve_precond_with`].
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct MinresRun {
+    /// Approximate solution in the original unknowns.
+    pub x: Vec<f64>,
+    /// How the solve ended.
+    pub status: MinresStatus,
+    /// Krylov iterations performed.
+    pub iterations: usize,
+    /// Preconditioned relative residual of `x`.
+    pub relative_residual: f64,
+    /// `relative_residual` was recomputed from the operator. Otherwise it is
+    /// the value of the recurrence.
+    pub certified: bool,
+    /// Norm of the preconditioned right-hand side. Its product with a
+    /// relative residual is the absolute one.
+    pub rhs_norm: f64,
+    /// Relative residuals of the recurrence: 1 for the start at zero, then
+    /// one value for each iterate. The last belongs to `x`, also on the
+    /// trust sphere. Empty for a zero right-hand side.
+    pub residual_history: Vec<f64>,
+}
 
 /// Outcome of a bounded MINRES solve with its verified true
 /// preconditioned relative residual $\|L^T b - L^T J L y\|_2 / \|L^T b\|_2$
@@ -76,6 +207,16 @@ pub enum MinresError<E> {
         /// Refused relative tolerance.
         rel_tol: f64,
     },
+    /// `abs_tol` is negative or non-finite.
+    InvalidAbsoluteTolerance {
+        /// Refused absolute tolerance.
+        abs_tol: f64,
+    },
+    /// The trust radius is non-positive or non-finite.
+    InvalidRadius {
+        /// Refused radius.
+        radius: f64,
+    },
     /// `iteration_bound` is zero.
     ZeroIterationBound,
     /// `iteration_bound` or workspace allocation exceeded `Vec` capacity.
@@ -105,19 +246,21 @@ pub enum MinresError<E> {
     /// produced a non-positive inner product $\langle r, P^{-1} r \rangle \le 0$
     /// (singular or non-positive-definite preconditioner).
     SingularPreconditioner,
-    /// Lanczos/Givens breakdown before meeting the true preconditioned residual tolerance.
+    /// Lanczos/Givens breakdown before meeting the preconditioned residual tolerance.
     Breakdown {
         /// Iteration where breakdown occurred.
         iterations: usize,
-        /// True preconditioned relative residual at breakdown.
+        /// Preconditioned relative residual at breakdown, recomputed under
+        /// [`MinresAcceptance::Recomputed`].
         relative_residual: f64,
     },
-    /// Numerically invariant subspace reached without meeting the true
+    /// Numerically invariant subspace reached without meeting the
     /// preconditioned residual tolerance.
     InvariantSubspace {
         /// Iteration where the scaled relative threshold detected invariance.
         iterations: usize,
-        /// True preconditioned relative residual at termination.
+        /// Preconditioned relative residual at termination, recomputed under
+        /// [`MinresAcceptance::Recomputed`].
         relative_residual: f64,
     },
     /// `iteration_bound` exhausted without meeting `rel_tol`.
@@ -148,6 +291,14 @@ pub struct MinresFailure<E> {
     pub error: MinresError<E>,
     /// Last finite iterate and its residual estimate or certification.
     pub last_iterate: BoundedKrylovSolve,
+    /// The residual of `last_iterate` was recomputed from the operator.
+    pub certified: bool,
+    /// Norm of the preconditioned right-hand side, or zero when the solve
+    /// stopped before it was formed.
+    pub rhs_norm: f64,
+    /// Relative residuals of the recurrence up to `last_iterate`, as in
+    /// [`MinresRun::residual_history`].
+    pub residual_history: Vec<f64>,
 }
 
 impl<E> MinresFailure<E> {
@@ -167,7 +318,17 @@ impl<E> MinresFailure<E> {
                 iteration_bound,
                 relative_residual,
             },
+            certified: false,
+            rhs_norm: 0.0,
+            residual_history: Vec::new(),
         }
+    }
+
+    fn with_trace(mut self, trace: Trace) -> Self {
+        self.certified = trace.certified;
+        self.rhs_norm = trace.rhs_norm;
+        self.residual_history = trace.residual_history;
+        self
     }
 
     fn fill_initial_state(mut self, n: usize, iteration_bound: usize) -> Self {
@@ -207,6 +368,14 @@ impl<E: fmt::Display> fmt::Display for MinresError<E> {
                     "MINRES relative tolerance must be positive and finite, got {rel_tol}"
                 )
             }
+            Self::InvalidAbsoluteTolerance { abs_tol } => write!(
+                f,
+                "MINRES absolute tolerance must be finite and not negative, got {abs_tol}"
+            ),
+            Self::InvalidRadius { radius } => write!(
+                f,
+                "MINRES trust radius must be positive and finite, got {radius}"
+            ),
             Self::ZeroIterationBound => f.write_str("MINRES iteration bound must be at least 1"),
             Self::CapacityOverflow { iteration_bound } => {
                 write!(
@@ -236,14 +405,14 @@ impl<E: fmt::Display> fmt::Display for MinresError<E> {
                 relative_residual,
             } => write!(
                 f,
-                "MINRES broke down at iteration {iterations} with true relative residual {relative_residual:.3e}"
+                "MINRES broke down at iteration {iterations} with relative residual {relative_residual:.3e}"
             ),
             Self::InvariantSubspace {
                 iterations,
                 relative_residual,
             } => write!(
                 f,
-                "MINRES invariant subspace stopped at iteration {iterations} with true relative residual {relative_residual:.3e}"
+                "MINRES invariant subspace stopped at iteration {iterations} with relative residual {relative_residual:.3e}"
             ),
             Self::IterationCapExceeded { iteration_bound } => {
                 write!(f, "MINRES exceeded the iteration cap {iteration_bound}")
@@ -274,30 +443,117 @@ impl<E: StdError + 'static> StdError for MinresFailure<E> {
 }
 
 enum LoopExit<E> {
-    Solved(BoundedKrylovSolve),
+    Solved(BoundedKrylovSolve, MinresStatus),
     Stop(MinresFailure<E>),
 }
 
-/// Publish `L y` for a split-preconditioner failure. `iterations == 0` means `y`
-/// is still zero, so the right factor is not called.
-fn failure_with_split_x<PR, E>(
-    err: MinresError<E>,
+/// What a solve reports beside its iterate, on success and on refusal.
+#[derive(Default)]
+struct Trace {
+    certified: bool,
+    rhs_norm: f64,
+    residual_history: Vec<f64>,
+}
+
+impl Trace {
+    fn start<E>(&mut self, rhs_norm: f64, iteration_bound: usize) -> Result<(), MinresError<E>> {
+        self.rhs_norm = rhs_norm;
+        self.residual_history
+            .try_reserve_exact(iteration_bound.saturating_add(1))
+            .map_err(|_| MinresError::CapacityOverflow { iteration_bound })?;
+        self.residual_history.push(1.0);
+        Ok(())
+    }
+
+    /// `x = 0`, whose residual is the right-hand side.
+    fn start_is_enough<E>(
+        &mut self,
+        n: usize,
+        iteration_bound: usize,
+    ) -> Result<BoundedKrylovSolve, MinresError<E>> {
+        self.certified = true;
+        Ok(BoundedKrylovSolve {
+            x: try_zeros(n, iteration_bound)?,
+            iterations: 0,
+            iteration_bound,
+            relative_residual: 1.0,
+        })
+    }
+
+    fn moved(&mut self, relative_residual: f64) {
+        self.certified = false;
+        self.residual_history.push(relative_residual);
+    }
+
+    /// The residual that decides, `recompute` only where the caller asked for it.
+    fn accepted<E>(
+        &mut self,
+        acceptance: MinresAcceptance,
+        recurrence: f64,
+        recompute: impl FnOnce() -> Result<f64, MinresError<E>>,
+    ) -> Result<f64, MinresError<E>> {
+        match acceptance {
+            MinresAcceptance::Recomputed => {
+                let residual = recompute()?;
+                self.certified = true;
+                Ok(residual)
+            }
+            MinresAcceptance::Recurrence => Ok(recurrence),
+        }
+    }
+
+    fn finish<E>(
+        self,
+        solved: Result<(BoundedKrylovSolve, MinresStatus), MinresFailure<E>>,
+        n: usize,
+        iteration_bound: usize,
+    ) -> Result<MinresRun, MinresFailure<E>> {
+        match solved {
+            Ok((solve, status)) => Ok(MinresRun {
+                x: solve.x,
+                status,
+                iterations: solve.iterations,
+                relative_residual: solve.relative_residual,
+                certified: self.certified,
+                rhs_norm: self.rhs_norm,
+                residual_history: self.residual_history,
+            }),
+            Err(failure) => Err(failure
+                .fill_initial_state(n, iteration_bound)
+                .with_trace(self)),
+        }
+    }
+}
+
+/// The physical iterate, which is `x` itself or `L x`.
+fn physical_iterate<PR, E>(
     apply_right: &mut PR,
-    y: &[f64],
-    iterations: usize,
-    iteration_bound: usize,
-    relative_residual: f64,
+    x: &[f64],
+    physical_x: bool,
     n: usize,
-) -> MinresFailure<E>
+) -> Result<Vec<f64>, MinresError<E>>
 where
     PR: FnMut(&[f64]) -> Vec<f64>,
 {
-    let physical = if iterations == 0 {
-        y.to_vec()
-    } else {
-        checked_vec::<E>(apply_right(y), n, MinresVector::RightPreconditioner).unwrap_or_default()
-    };
-    err.with_iterate(physical, iterations, iteration_bound, relative_residual)
+    if physical_x {
+        return Ok(x.to_vec());
+    }
+    checked_vec(apply_right(x), n, MinresVector::RightPreconditioner)
+}
+
+/// The iterate that a failure publishes. Before the first step it is zero,
+/// and the right factor is not called.
+fn physical_or_empty<PR, E>(
+    apply_right: &mut PR,
+    x: &[f64],
+    physical_x: bool,
+    iterations: usize,
+    n: usize,
+) -> Vec<f64>
+where
+    PR: FnMut(&[f64]) -> Vec<f64>,
+{
+    physical_iterate::<_, E>(apply_right, x, physical_x || iterations == 0, n).unwrap_or_default()
 }
 
 /// Preconditioned MINRES for a symmetric (possibly indefinite) operator $J$,
@@ -317,60 +573,87 @@ where
     PL: FnMut(&[f64]) -> Vec<f64>,
     PR: FnMut(&[f64]) -> Vec<f64>,
 {
-    minres_solve_bounded_impl(
-        matvec,
-        rhs,
-        rel_tol,
-        apply_left,
-        apply_right,
+    let options = MinresOptions::new(rel_tol, iteration_bound);
+    let run = minres_solve_with(matvec, rhs, apply_left, apply_right, options)?;
+    Ok(BoundedKrylovSolve {
+        x: run.x,
+        iterations: run.iterations,
         iteration_bound,
-    )
-    .map_err(|failure| failure.fill_initial_state(rhs.len(), iteration_bound))
+        relative_residual: run.relative_residual,
+    })
 }
 
-fn minres_solve_bounded_impl<F, PL, PR, E>(
-    mut matvec: F,
+/// [`minres_solve_bounded`] with a trust radius, a choice of the residual
+/// that accepts, and the residual history.
+///
+/// `apply_left` and `apply_right` are the split factors $L^T$ and $L$, and
+/// the trust ball is on the physical $x = L y$, not on $y$. The first iterate
+/// outside the ball ends the solve at the point where its step crosses the
+/// sphere, with [`MinresStatus::TrustBoundary`]. For an indefinite operator
+/// $\|x_k\|$ can fall again later, so that point is where the path of
+/// iterates first leaves the ball and not the smallest residual on it.
+///
+/// # Errors
+///
+/// [`MinresFailure`] with the last finite iterate, its residual history, and
+/// the reason in [`MinresFailure::error`]. A stop on the trust sphere is not
+/// a failure.
+pub fn minres_solve_with<F, PL, PR, E>(
+    matvec: F,
     rhs: &[f64],
-    rel_tol: f64,
-    mut apply_left: PL,
-    mut apply_right: PR,
-    iteration_bound: usize,
-) -> Result<BoundedKrylovSolve, MinresFailure<E>>
+    apply_left: PL,
+    apply_right: PR,
+    options: MinresOptions,
+) -> Result<MinresRun, MinresFailure<E>>
 where
     F: FnMut(&[f64]) -> Result<Vec<f64>, E>,
     PL: FnMut(&[f64]) -> Vec<f64>,
     PR: FnMut(&[f64]) -> Vec<f64>,
 {
+    let mut trace = Trace::default();
+    let solved = minres_split_impl(matvec, rhs, apply_left, apply_right, options, &mut trace);
+    trace.finish(solved, rhs.len(), options.iteration_bound)
+}
+
+fn minres_split_impl<F, PL, PR, E>(
+    mut matvec: F,
+    rhs: &[f64],
+    mut apply_left: PL,
+    mut apply_right: PR,
+    options: MinresOptions,
+    trace: &mut Trace,
+) -> Result<(BoundedKrylovSolve, MinresStatus), MinresFailure<E>>
+where
+    F: FnMut(&[f64]) -> Result<Vec<f64>, E>,
+    PL: FnMut(&[f64]) -> Vec<f64>,
+    PR: FnMut(&[f64]) -> Vec<f64>,
+{
+    let MinresOptions {
+        rel_tol,
+        abs_tol,
+        iteration_bound,
+        radius,
+        acceptance,
+    } = options;
     let n = rhs.len();
     if n == 0 {
         return Err(MinresError::EmptySystem.with_iterate(Vec::new(), 0, iteration_bound, 0.0));
     }
-    if !(rel_tol > 0.0 && rel_tol.is_finite()) {
-        return Err(MinresError::InvalidTolerance { rel_tol }.with_iterate(
-            vec![0.0; n],
-            0,
-            iteration_bound,
-            1.0,
-        ));
-    }
-    if iteration_bound == 0 {
-        return Err(MinresError::ZeroIterationBound.with_iterate(
-            vec![0.0; n],
-            0,
-            iteration_bound,
-            1.0,
-        ));
+    if let Some(error) = options.refusal() {
+        return Err(error.with_iterate(vec![0.0; n], 0, iteration_bound, 1.0));
     }
     check_finite(rhs, MinresVector::RightHandSide)?;
 
     let rhs_norm = ScaledNorm::from_slice(rhs)?;
     if rhs_norm.is_zero() {
-        return Ok(BoundedKrylovSolve {
+        trace.certified = true;
+        let solve = BoundedKrylovSolve {
             x: try_zeros(n, iteration_bound)?,
             iterations: 0,
             iteration_bound,
             relative_residual: 0.0,
-        });
+        };
+        return Ok((solve, MinresStatus::ZeroRightHandSide));
     }
     let rhs_scaled = checked_vec(apply_left(rhs), n, MinresVector::LeftPreconditioner)?;
     let b_scaled_norm = ScaledNorm::from_slice(&rhs_scaled)?;
@@ -384,6 +667,18 @@ where
     }
 
     let bnorm = b_scaled_norm.value()?;
+    trace.start(bnorm, iteration_bound)?;
+    if bnorm <= abs_tol {
+        return Ok((
+            trace.start_is_enough(n, iteration_bound)?,
+            MinresStatus::Converged,
+        ));
+    }
+    let rel_tol = rel_tol.max(abs_tol / bnorm);
+    // The trust radius is on the physical unknowns. With one, the direction
+    // recurrence runs on `L v`, which the product needs anyway, and `x` is
+    // physical. Without one, `x` holds `y` and `L` is applied to the result.
+    let physical_x = radius.is_some();
     let mut x = try_zeros(n, iteration_bound)?;
     let mut beta = bnorm;
     let mut v_prev = try_zeros(n, iteration_bound)?;
@@ -481,33 +776,38 @@ where
                 .max(old_dbar.abs())
                 .max(old_eps.abs());
             if relative_breakdown(gamma, breakdown_scale) {
-                let (candidate, true_rel_res) = certify(
-                    &mut matvec,
-                    &mut apply_left,
-                    &mut apply_right,
-                    &x,
-                    &rhs_scaled,
-                    b_scaled_norm,
-                    n,
-                )?;
-                if true_rel_res <= rel_tol {
-                    return Ok(Some(LoopExit::Solved(BoundedKrylovSolve {
-                        x: candidate,
-                        iterations: iter,
-                        iteration_bound,
-                        relative_residual: true_rel_res,
-                    })));
+                let candidate = physical_iterate(&mut apply_right, &x, physical_x, n)?;
+                let accepted_rel = trace.accepted(acceptance, done_rel, || {
+                    certify(
+                        &mut matvec,
+                        &mut apply_left,
+                        &candidate,
+                        &rhs_scaled,
+                        b_scaled_norm,
+                        n,
+                    )
+                })?;
+                if accepted_rel <= rel_tol {
+                    return Ok(Some(LoopExit::Solved(
+                        BoundedKrylovSolve {
+                            x: candidate,
+                            iterations: iter,
+                            iteration_bound,
+                            relative_residual: accepted_rel,
+                        },
+                        MinresStatus::Converged,
+                    )));
                 }
                 return Ok(Some(LoopExit::Stop(
                     MinresError::Breakdown {
                         iterations: iter,
-                        relative_residual: true_rel_res,
+                        relative_residual: accepted_rel,
                     }
                     .with_iterate(
                         candidate,
                         iter,
                         iteration_bound,
-                        true_rel_res,
+                        accepted_rel,
                     ),
                 )));
             }
@@ -519,19 +819,41 @@ where
             if !(cs.is_finite() && sn.is_finite() && phi.is_finite() && phibar.is_finite()) {
                 return Err(MinresError::NonFiniteArithmetic);
             }
-            let mut w = try_zeros(n, iteration_bound)?;
-            for i in 0..n {
-                let wi = (v[i] - old_eps * w_prev2[i] - delta * w_prev[i]) / gamma;
-                let xi = x[i] + phi * wi;
-                if !(wi.is_finite() && xi.is_finite()) {
-                    return Err(MinresError::NonFiniteArithmetic);
-                }
+            let source = if physical_x { &physical } else { &v };
+            let (w, trial) = next_iterate(
+                source,
+                [&w_prev, &w_prev2],
+                [delta, old_eps, gamma],
+                phi,
+                &x,
+                iteration_bound,
+            )?;
+            if let Some(radius) = radius
+                && let Some(cut) = cut_at_sphere(&x, &trial, radius)?
+            {
+                let rel_res = crate::portable::hypot(phibar, (1.0 - cut.fraction) * phi) / bnorm;
+                let accepted_rel = trace.accepted(acceptance, rel_res, || {
+                    certify(
+                        &mut matvec,
+                        &mut apply_left,
+                        &cut.x,
+                        &rhs_scaled,
+                        b_scaled_norm,
+                        n,
+                    )
+                })?;
+                trace.residual_history.push(rel_res);
+                return Ok(Some(LoopExit::Solved(
+                    BoundedKrylovSolve {
+                        x: cut.x,
+                        iterations: iter,
+                        iteration_bound,
+                        relative_residual: accepted_rel,
+                    },
+                    MinresStatus::TrustBoundary,
+                )));
             }
-            for i in 0..n {
-                let wi = (v[i] - old_eps * w_prev2[i] - delta * w_prev[i]) / gamma;
-                w[i] = wi;
-                x[i] += phi * wi;
-            }
+            x = trial;
             done_iters = iter;
 
             let rel_res = phibar.abs() / bnorm;
@@ -539,44 +861,50 @@ where
                 return Err(MinresError::NonFiniteArithmetic);
             }
             done_rel = rel_res;
+            trace.moved(rel_res);
             let invariant_subspace = relative_breakdown(beta_next, breakdown_scale);
             if rel_res <= rel_tol || invariant_subspace {
-                let (candidate, true_rel_res) = certify(
-                    &mut matvec,
-                    &mut apply_left,
-                    &mut apply_right,
-                    &x,
-                    &rhs_scaled,
-                    b_scaled_norm,
-                    n,
-                )?;
-                if true_rel_res <= rel_tol {
-                    return Ok(Some(LoopExit::Solved(BoundedKrylovSolve {
-                        x: candidate,
-                        iterations: iter,
-                        iteration_bound,
-                        relative_residual: true_rel_res,
-                    })));
+                let candidate = physical_iterate(&mut apply_right, &x, physical_x, n)?;
+                let accepted_rel = trace.accepted(acceptance, done_rel, || {
+                    certify(
+                        &mut matvec,
+                        &mut apply_left,
+                        &candidate,
+                        &rhs_scaled,
+                        b_scaled_norm,
+                        n,
+                    )
+                })?;
+                if accepted_rel <= rel_tol {
+                    return Ok(Some(LoopExit::Solved(
+                        BoundedKrylovSolve {
+                            x: candidate,
+                            iterations: iter,
+                            iteration_bound,
+                            relative_residual: accepted_rel,
+                        },
+                        MinresStatus::Converged,
+                    )));
                 }
                 if invariant_subspace {
                     return Ok(Some(LoopExit::Stop(
                         MinresError::InvariantSubspace {
                             iterations: iter,
-                            relative_residual: true_rel_res,
+                            relative_residual: accepted_rel,
                         }
                         .with_iterate(
                             candidate,
                             iter,
                             iteration_bound,
-                            true_rel_res,
+                            accepted_rel,
                         ),
                     )));
                 }
-                done_rel = true_rel_res;
+                done_rel = accepted_rel;
             }
 
             w_prev2.clone_from(&w_prev);
-            w_prev.clone_from(&w);
+            w_prev = w;
             v_prev.clone_from(&v);
             normalize_slice(&lanczos, beta_next_scaled, beta_next, &mut v)?;
             beta = beta_next;
@@ -584,58 +912,52 @@ where
         Ok(None)
     })();
     match loop_exit {
-        Ok(Some(LoopExit::Solved(solved))) => return Ok(solved),
+        Ok(Some(LoopExit::Solved(solved, status))) => return Ok((solved, status)),
         Ok(Some(LoopExit::Stop(failure))) => return Err(failure),
         Ok(None) => {}
         Err(err) => {
-            return Err(failure_with_split_x(
-                err,
-                &mut apply_right,
-                &x,
-                done_iters,
-                iteration_bound,
-                done_rel,
-                n,
-            ));
+            let physical =
+                physical_or_empty::<_, E>(&mut apply_right, &x, physical_x, done_iters, n);
+            return Err(err.with_iterate(physical, done_iters, iteration_bound, done_rel));
         }
     }
 
-    let (candidate, true_rel_res) = match certify(
-        &mut matvec,
-        &mut apply_left,
-        &mut apply_right,
-        &x,
-        &rhs_scaled,
-        b_scaled_norm,
-        n,
-    ) {
+    let certified = physical_iterate(&mut apply_right, &x, physical_x, n).and_then(|candidate| {
+        let accepted_rel = trace.accepted(acceptance, done_rel, || {
+            certify(
+                &mut matvec,
+                &mut apply_left,
+                &candidate,
+                &rhs_scaled,
+                b_scaled_norm,
+                n,
+            )
+        })?;
+        Ok((candidate, accepted_rel))
+    });
+    let (candidate, accepted_rel) = match certified {
         Ok(pair) => pair,
         Err(err) => {
-            return Err(failure_with_split_x(
-                err,
-                &mut apply_right,
-                &x,
-                done_iters,
-                iteration_bound,
-                done_rel,
-                n,
-            ));
+            let physical =
+                physical_or_empty::<_, E>(&mut apply_right, &x, physical_x, done_iters, n);
+            return Err(err.with_iterate(physical, done_iters, iteration_bound, done_rel));
         }
     };
-    if true_rel_res <= rel_tol {
-        return Ok(BoundedKrylovSolve {
+    if accepted_rel <= rel_tol {
+        let solve = BoundedKrylovSolve {
             x: candidate,
             iterations: iteration_bound,
             iteration_bound,
-            relative_residual: true_rel_res,
-        });
+            relative_residual: accepted_rel,
+        };
+        return Ok((solve, MinresStatus::Converged));
     }
     Err(
         MinresError::IterationCapExceeded { iteration_bound }.with_iterate(
             candidate,
             iteration_bound,
             iteration_bound,
-            true_rel_res,
+            accepted_rel,
         ),
     )
 }
@@ -660,51 +982,74 @@ where
     F: FnMut(&[f64]) -> Result<Vec<f64>, E>,
     P: Preconditioner + ?Sized,
 {
-    minres_solve_precond_impl(matvec, rhs, rel_tol, precond, iteration_bound)
-        .map_err(|failure| failure.fill_initial_state(rhs.len(), iteration_bound))
+    let options = MinresOptions::new(rel_tol, iteration_bound);
+    let run = minres_solve_precond_with(matvec, rhs, precond, options)?;
+    Ok(BoundedKrylovSolve {
+        x: run.x,
+        iterations: run.iterations,
+        iteration_bound,
+        relative_residual: run.relative_residual,
+    })
 }
 
-fn minres_solve_precond_impl<F, P, E>(
-    mut matvec: F,
+/// [`minres_solve_precond`] with a trust radius, a choice of the residual
+/// that accepts, and the residual history, as in [`minres_solve_with`].
+///
+/// # Errors
+///
+/// As for [`minres_solve_with`].
+pub fn minres_solve_precond_with<F, P, E>(
+    matvec: F,
     rhs: &[f64],
-    rel_tol: f64,
     precond: &P,
-    iteration_bound: usize,
-) -> Result<BoundedKrylovSolve, MinresFailure<E>>
+    options: MinresOptions,
+) -> Result<MinresRun, MinresFailure<E>>
 where
     F: FnMut(&[f64]) -> Result<Vec<f64>, E>,
     P: Preconditioner + ?Sized,
 {
+    let mut trace = Trace::default();
+    let solved = minres_precond_impl(matvec, rhs, precond, options, &mut trace);
+    trace.finish(solved, rhs.len(), options.iteration_bound)
+}
+
+fn minres_precond_impl<F, P, E>(
+    mut matvec: F,
+    rhs: &[f64],
+    precond: &P,
+    options: MinresOptions,
+    trace: &mut Trace,
+) -> Result<(BoundedKrylovSolve, MinresStatus), MinresFailure<E>>
+where
+    F: FnMut(&[f64]) -> Result<Vec<f64>, E>,
+    P: Preconditioner + ?Sized,
+{
+    let MinresOptions {
+        rel_tol,
+        abs_tol,
+        iteration_bound,
+        radius,
+        acceptance,
+    } = options;
     let n = rhs.len();
     if n == 0 {
         return Err(MinresError::EmptySystem.with_iterate(Vec::new(), 0, iteration_bound, 0.0));
     }
-    if !(rel_tol > 0.0 && rel_tol.is_finite()) {
-        return Err(MinresError::InvalidTolerance { rel_tol }.with_iterate(
-            vec![0.0; n],
-            0,
-            iteration_bound,
-            1.0,
-        ));
-    }
-    if iteration_bound == 0 {
-        return Err(MinresError::ZeroIterationBound.with_iterate(
-            vec![0.0; n],
-            0,
-            iteration_bound,
-            1.0,
-        ));
+    if let Some(error) = options.refusal() {
+        return Err(error.with_iterate(vec![0.0; n], 0, iteration_bound, 1.0));
     }
     check_finite(rhs, MinresVector::RightHandSide)?;
 
     let b_raw_norm = ScaledNorm::from_slice(rhs)?;
     if b_raw_norm.is_zero() {
-        return Ok(BoundedKrylovSolve {
+        trace.certified = true;
+        let solve = BoundedKrylovSolve {
             x: try_zeros(n, iteration_bound)?,
             iterations: 0,
             iteration_bound,
             relative_residual: 0.0,
-        });
+        };
+        return Ok((solve, MinresStatus::ZeroRightHandSide));
     }
     let z0 = checked_vec(
         array_to_vec(precond.solve(ArrayView1::from(rhs)), iteration_bound)?,
@@ -721,6 +1066,14 @@ where
         ));
     }
     let bnorm = b_pnorm.value()?;
+    trace.start(bnorm, iteration_bound)?;
+    if bnorm <= abs_tol {
+        return Ok((
+            trace.start_is_enough(n, iteration_bound)?,
+            MinresStatus::Converged,
+        ));
+    }
+    let rel_tol = rel_tol.max(abs_tol / bnorm);
 
     let mut r = try_zeros(n, iteration_bound)?;
     let mut z = try_zeros(n, iteration_bound)?;
@@ -728,7 +1081,6 @@ where
     normalize_slice(&z0, b_pnorm, bnorm, &mut z)?;
     let mut r_prev = try_zeros(n, iteration_bound)?;
     let mut x = try_zeros(n, iteration_bound)?;
-    let mut w = try_zeros(n, iteration_bound)?;
     let mut w_prev = try_zeros(n, iteration_bound)?;
     let mut w_prev2 = try_zeros(n, iteration_bound)?;
     let mut basis_r: Vec<Vec<f64>> = Vec::new();
@@ -812,7 +1164,7 @@ where
             if !(delta.is_finite() && gbar.is_finite() && eps_rot.is_finite() && dbar.is_finite()) {
                 return Err(MinresError::NonFiniteArithmetic);
             }
-            let gamma = gbar.hypot(beta_next);
+            let gamma = rgsafemath_core::hypot_certified(gbar, beta_next);
             if !gamma.is_finite() {
                 return Err(MinresError::NonFiniteArithmetic);
             }
@@ -823,26 +1175,30 @@ where
                 .max(old_dbar.abs())
                 .max(old_eps.abs());
             if relative_breakdown(gamma, breakdown_scale) {
-                let true_rel_res =
-                    certify_precond(&mut matvec, precond, &x, rhs, b_pnorm, n, iteration_bound)?;
-                if true_rel_res <= rel_tol {
-                    return Ok(Some(LoopExit::Solved(BoundedKrylovSolve {
-                        x: std::mem::take(&mut x),
-                        iterations: iter,
-                        iteration_bound,
-                        relative_residual: true_rel_res,
-                    })));
+                let accepted_rel = trace.accepted(acceptance, done_rel, || {
+                    certify_precond(&mut matvec, precond, &x, rhs, b_pnorm, n, iteration_bound)
+                })?;
+                if accepted_rel <= rel_tol {
+                    return Ok(Some(LoopExit::Solved(
+                        BoundedKrylovSolve {
+                            x: std::mem::take(&mut x),
+                            iterations: iter,
+                            iteration_bound,
+                            relative_residual: accepted_rel,
+                        },
+                        MinresStatus::Converged,
+                    )));
                 }
                 return Ok(Some(LoopExit::Stop(
                     MinresError::Breakdown {
                         iterations: iter,
-                        relative_residual: true_rel_res,
+                        relative_residual: accepted_rel,
                     }
                     .with_iterate(
                         std::mem::take(&mut x),
                         iter,
                         iteration_bound,
-                        true_rel_res,
+                        accepted_rel,
                     ),
                 )));
             }
@@ -855,18 +1211,34 @@ where
                 return Err(MinresError::NonFiniteArithmetic);
             }
 
-            for i in 0..n {
-                let w_val = (z[i] - old_eps * w_prev2[i] - delta * w_prev[i]) / gamma;
-                let x_val = x[i] + phi * w_val;
-                if !(w_val.is_finite() && x_val.is_finite()) {
-                    return Err(MinresError::NonFiniteArithmetic);
-                }
+            let (w, trial) = next_iterate(
+                &z,
+                [&w_prev, &w_prev2],
+                [delta, old_eps, gamma],
+                phi,
+                &x,
+                iteration_bound,
+            )?;
+            if let Some(radius) = radius
+                && let Some(cut) = cut_at_sphere(&x, &trial, radius)?
+            {
+                let rel_res = crate::portable::hypot(phibar, (1.0 - cut.fraction) * phi) / bnorm;
+                let accepted_rel = trace.accepted(acceptance, rel_res, || {
+                    let at = &cut.x;
+                    certify_precond(&mut matvec, precond, at, rhs, b_pnorm, n, iteration_bound)
+                })?;
+                trace.residual_history.push(rel_res);
+                return Ok(Some(LoopExit::Solved(
+                    BoundedKrylovSolve {
+                        x: cut.x,
+                        iterations: iter,
+                        iteration_bound,
+                        relative_residual: accepted_rel,
+                    },
+                    MinresStatus::TrustBoundary,
+                )));
             }
-            for i in 0..n {
-                let w_val = (z[i] - old_eps * w_prev2[i] - delta * w_prev[i]) / gamma;
-                w[i] = w_val;
-                x[i] += phi * w_val;
-            }
+            x = trial;
             done_iters = iter;
 
             let rel_res = phibar.abs() / bnorm;
@@ -874,37 +1246,42 @@ where
                 return Err(MinresError::NonFiniteArithmetic);
             }
             done_rel = rel_res;
+            trace.moved(rel_res);
             let invariant_subspace = relative_breakdown(beta_next, breakdown_scale);
             if rel_res <= rel_tol || invariant_subspace {
-                let true_rel_res =
-                    certify_precond(&mut matvec, precond, &x, rhs, b_pnorm, n, iteration_bound)?;
-                if true_rel_res <= rel_tol {
-                    return Ok(Some(LoopExit::Solved(BoundedKrylovSolve {
-                        x: std::mem::take(&mut x),
-                        iterations: iter,
-                        iteration_bound,
-                        relative_residual: true_rel_res,
-                    })));
+                let accepted_rel = trace.accepted(acceptance, done_rel, || {
+                    certify_precond(&mut matvec, precond, &x, rhs, b_pnorm, n, iteration_bound)
+                })?;
+                if accepted_rel <= rel_tol {
+                    return Ok(Some(LoopExit::Solved(
+                        BoundedKrylovSolve {
+                            x: std::mem::take(&mut x),
+                            iterations: iter,
+                            iteration_bound,
+                            relative_residual: accepted_rel,
+                        },
+                        MinresStatus::Converged,
+                    )));
                 }
                 if invariant_subspace {
                     return Ok(Some(LoopExit::Stop(
                         MinresError::InvariantSubspace {
                             iterations: iter,
-                            relative_residual: true_rel_res,
+                            relative_residual: accepted_rel,
                         }
                         .with_iterate(
                             std::mem::take(&mut x),
                             iter,
                             iteration_bound,
-                            true_rel_res,
+                            accepted_rel,
                         ),
                     )));
                 }
-                done_rel = true_rel_res;
+                done_rel = accepted_rel;
             }
 
             w_prev2.clone_from(&w_prev);
-            w_prev.clone_from(&w);
+            w_prev = w;
             r_prev.clone_from(&r);
             normalize_slice(&lanczos_r, beta_next_scaled, beta_next, &mut r)?;
             normalize_slice(&lanczos_z, beta_next_scaled, beta_next, &mut z)?;
@@ -913,7 +1290,7 @@ where
         Ok(None)
     })();
     match loop_exit {
-        Ok(Some(LoopExit::Solved(solved))) => return Ok(solved),
+        Ok(Some(LoopExit::Solved(solved, status))) => return Ok((solved, status)),
         Ok(Some(LoopExit::Stop(failure))) => return Err(failure),
         Ok(None) => {}
         Err(err) => {
@@ -926,34 +1303,88 @@ where
         }
     }
 
-    let true_rel_res =
-        match certify_precond(&mut matvec, precond, &x, rhs, b_pnorm, n, iteration_bound) {
-            Ok(rel) => rel,
-            Err(err) => {
-                return Err(err.with_iterate(
-                    std::mem::take(&mut x),
-                    done_iters,
-                    iteration_bound,
-                    done_rel,
-                ));
-            }
-        };
-    if true_rel_res <= rel_tol {
-        return Ok(BoundedKrylovSolve {
+    let accepted_rel = match trace.accepted(acceptance, done_rel, || {
+        certify_precond(&mut matvec, precond, &x, rhs, b_pnorm, n, iteration_bound)
+    }) {
+        Ok(rel) => rel,
+        Err(err) => return Err(err.with_iterate(x, done_iters, iteration_bound, done_rel)),
+    };
+    if accepted_rel <= rel_tol {
+        let solve = BoundedKrylovSolve {
             x,
             iterations: iteration_bound,
             iteration_bound,
-            relative_residual: true_rel_res,
-        });
+            relative_residual: accepted_rel,
+        };
+        return Ok((solve, MinresStatus::Converged));
     }
     Err(
         MinresError::IterationCapExceeded { iteration_bound }.with_iterate(
             x,
             iteration_bound,
             iteration_bound,
-            true_rel_res,
+            accepted_rel,
         ),
     )
+}
+
+/// The next direction `(source - delta w_1 - eps w_2) / gamma` and the
+/// iterate `x + phi w`. `x` itself stays, so a refusal can still return it.
+fn next_iterate<E>(
+    source: &[f64],
+    [w_prev, w_prev2]: [&[f64]; 2],
+    [delta, eps, gamma]: [f64; 3],
+    phi: f64,
+    x: &[f64],
+    iteration_bound: usize,
+) -> Result<(Vec<f64>, Vec<f64>), MinresError<E>> {
+    let mut w = try_zeros(x.len(), iteration_bound)?;
+    let mut trial = try_zeros(x.len(), iteration_bound)?;
+    for i in 0..x.len() {
+        let w_i = (source[i] - eps * w_prev2[i] - delta * w_prev[i]) / gamma;
+        let x_i = x[i] + phi * w_i;
+        if !(w_i.is_finite() && x_i.is_finite()) {
+            return Err(MinresError::NonFiniteArithmetic);
+        }
+        w[i] = w_i;
+        trial[i] = x_i;
+    }
+    Ok((w, trial))
+}
+
+/// A step that the trust sphere cut.
+struct Cut {
+    x: Vec<f64>,
+    /// Part of the full step that was taken, in `[0, 1]`.
+    fraction: f64,
+}
+
+/// The point of the segment from `x`, inside the ball, to `trial` on the
+/// sphere, or `None` when `trial` is in the closed ball. Lengths are in units
+/// of the radius and the direction has length one, so neither a tiny radius
+/// nor a huge step overflows.
+fn cut_at_sphere<E>(x: &[f64], trial: &[f64], radius: f64) -> Result<Option<Cut>, MinresError<E>> {
+    if ScaledNorm::from_slice(trial)?.value()? <= radius {
+        return Ok(None);
+    }
+    let step_norm = ScaledNorm::from_diff(trial, x)?.value()?;
+    let direction: Vec<f64> = trial
+        .iter()
+        .zip(x)
+        .map(|(to, from)| (to - from) / step_norm)
+        .collect();
+    let inside: Vec<f64> = x.iter().map(|x_i| x_i / radius).collect();
+    let gap = (1.0 - dot(&inside, &inside)).max(0.0);
+    let length = radius * sphere_crossing(gap, dot(&inside, &direction), 1.0);
+    let point = x
+        .iter()
+        .zip(&direction)
+        .map(|(x_i, d_i)| x_i + length * d_i)
+        .collect();
+    Ok(Some(Cut {
+        x: point,
+        fraction: (length / step_norm).min(1.0),
+    }))
 }
 
 fn array_to_vec<E>(arr: Array1<f64>, iteration_bound: usize) -> Result<Vec<f64>, MinresError<E>> {
@@ -1168,27 +1599,23 @@ fn normalize_slice<E>(
     Ok(())
 }
 
-fn certify<F, PL, PR, E>(
+fn certify<F, PL, E>(
     matvec: &mut F,
     apply_left: &mut PL,
-    apply_right: &mut PR,
-    x: &[f64],
+    candidate: &[f64],
     rhs_scaled: &[f64],
     b_scaled_norm: ScaledNorm,
     n: usize,
-) -> Result<(Vec<f64>, f64), MinresError<E>>
+) -> Result<f64, MinresError<E>>
 where
     F: FnMut(&[f64]) -> Result<Vec<f64>, E>,
     PL: FnMut(&[f64]) -> Vec<f64>,
-    PR: FnMut(&[f64]) -> Vec<f64>,
 {
-    let candidate = checked_vec(apply_right(x), n, MinresVector::RightPreconditioner)?;
-    let check_raw = matvec(&candidate).map_err(MinresError::Operator)?;
+    let check_raw = matvec(candidate).map_err(MinresError::Operator)?;
     let check_raw = checked_vec(check_raw, n, MinresVector::OperatorProduct)?;
     let check_scaled = checked_vec(apply_left(&check_raw), n, MinresVector::LeftPreconditioner)?;
     let res_norm = ScaledNorm::from_diff(rhs_scaled, &check_scaled)?;
-    let true_rel_res = res_norm.ratio(b_scaled_norm)?;
-    Ok((candidate, true_rel_res))
+    res_norm.ratio(b_scaled_norm)
 }
 
 fn certify_precond<F, P, E>(
@@ -2120,5 +2547,352 @@ mod tests {
         )
         .expect_err("overflowing iterate update must return NonFiniteArithmetic");
         assert_eq!(err_update, MinresError::NonFiniteArithmetic);
+    }
+
+    /// A symmetric indefinite operator with a coupled, non-diagonal split
+    /// preconditioner, and the full inverse that it factors.
+    struct Coupled {
+        size: usize,
+    }
+
+    impl Coupled {
+        fn operator(&self, v: &[f64]) -> Vec<f64> {
+            let last = self.size - 1;
+            (0..self.size)
+                .map(|i| {
+                    let own = if i % 3 == 0 { -1.5 } else { 2.0 } + i as f64;
+                    let left = if i > 0 { 0.7 * v[i - 1] } else { 0.0 };
+                    let right = if i < last { 0.7 * v[i + 1] } else { 0.0 };
+                    own * v[i] + left + right
+                })
+                .collect()
+        }
+
+        fn factor(&self, z: &[f64]) -> Vec<f64> {
+            (0..self.size)
+                .map(|i| z[i] / (1.0 + i as f64) + if i > 0 { 0.2 * z[i - 1] } else { 0.0 })
+                .collect()
+        }
+
+        fn factor_transposed(&self, r: &[f64]) -> Vec<f64> {
+            (0..self.size)
+                .map(|i| {
+                    let next = if i + 1 < self.size {
+                        0.2 * r[i + 1]
+                    } else {
+                        0.0
+                    };
+                    r[i] / (1.0 + i as f64) + next
+                })
+                .collect()
+        }
+
+        fn rhs(&self) -> Vec<f64> {
+            (0..self.size).map(|i| 1.0 - 0.4 * i as f64).collect()
+        }
+
+        fn split(&self, options: MinresOptions) -> Result<MinresRun, MinresFailure<Infallible>> {
+            minres_solve_with(
+                |v| Ok(self.operator(v)),
+                &self.rhs(),
+                |r| self.factor_transposed(r),
+                |z| self.factor(z),
+                options,
+            )
+        }
+
+        fn whole(&self, options: MinresOptions) -> Result<MinresRun, MinresFailure<Infallible>> {
+            minres_solve_precond_with(|v| Ok(self.operator(v)), &self.rhs(), self, options)
+        }
+
+        /// The iterate after `steps` steps without a trust radius.
+        fn free_iterate(&self, steps: usize) -> Vec<f64> {
+            if steps == 0 {
+                return vec![0.0; self.size];
+            }
+            self.split(MinresOptions::new(1.0e-300, steps))
+                .expect_err("the tolerance cannot be met")
+                .last_iterate
+                .x
+        }
+
+        fn relative_residual(&self, x: &[f64]) -> f64 {
+            let rhs = self.rhs();
+            let rest: Vec<f64> = rhs
+                .iter()
+                .zip(self.operator(x))
+                .map(|(b, a)| b - a)
+                .collect();
+            norm(&self.factor_transposed(&rest)) / norm(&self.factor_transposed(&rhs))
+        }
+    }
+
+    impl Preconditioner for Coupled {
+        fn solve(&self, r: ArrayView1<f64>) -> Array1<f64> {
+            Array1::from_vec(self.factor(&self.factor_transposed(&r.to_vec())))
+        }
+    }
+
+    fn norm(v: &[f64]) -> f64 {
+        dot(v, v).sqrt()
+    }
+
+    #[test]
+    fn the_trust_sphere_cuts_the_first_step_that_leaves_the_ball() {
+        let system = Coupled { size: 7 };
+        let free: Vec<Vec<f64>> = (0..7).map(|steps| system.free_iterate(steps)).collect();
+        let longest = free.iter().map(|x| norm(x)).fold(0.0, f64::max);
+        let mut cut_at = Vec::new();
+        for share in [0.05, 0.2, 0.4, 0.6, 0.8, 0.95] {
+            let radius = share * longest;
+            let first_out = free.iter().position(|x| norm(x) > radius).expect("outside");
+            cut_at.push(first_out);
+            let options = MinresOptions::new(1.0e-10, 7).with_radius(radius);
+            for run in [system.split(options), system.whole(options)] {
+                let run = run.expect("a stop on the sphere is not a failure");
+                assert_eq!(run.status, MinresStatus::TrustBoundary);
+                assert_eq!(run.iterations, first_out);
+                assert!((norm(&run.x) / radius - 1.0).abs() < 1.0e-14);
+                // On the segment between the two free iterates around the sphere.
+                let (from, to) = (&free[first_out - 1], &free[first_out]);
+                let step: Vec<f64> = to.iter().zip(from).map(|(t, f)| t - f).collect();
+                let done: Vec<f64> = run.x.iter().zip(from).map(|(x, f)| x - f).collect();
+                let part = dot(&done, &step) / dot(&step, &step);
+                assert!((0.0..=1.0).contains(&part), "{part}");
+                for (d, s) in done.iter().zip(&step) {
+                    assert!((d - part * s).abs() < 1.0e-12 * longest);
+                }
+                assert!(run.certified);
+                assert!((run.relative_residual - system.relative_residual(&run.x)).abs() < 1e-14);
+            }
+        }
+        cut_at.dedup();
+        assert!(cut_at.len() > 2, "one step only: {cut_at:?}");
+    }
+
+    #[test]
+    fn a_ball_that_holds_every_iterate_changes_nothing() {
+        let system = Coupled { size: 7 };
+        let free = MinresOptions::new(1.0e-10, 7);
+        let wide = free.with_radius(1.0e6);
+        assert_eq!(system.whole(wide), system.whole(free));
+        let (wide, free) = (system.split(wide).unwrap(), system.split(free).unwrap());
+        assert_eq!(wide.status, MinresStatus::Converged);
+        assert_eq!(wide.residual_history, free.residual_history);
+        for (w, f) in wide.x.iter().zip(&free.x) {
+            assert!((w - f).abs() < 1.0e-13);
+        }
+    }
+
+    #[test]
+    fn an_iterate_on_the_sphere_is_inside_the_closed_ball() {
+        let on_sphere = |radius: f64| {
+            minres_solve_with(
+                |v| Ok::<_, Infallible>(v.to_vec()),
+                &[3.0],
+                |r| r.to_vec(),
+                |z| z.to_vec(),
+                MinresOptions::new(1.0e-12, 1).with_radius(radius),
+            )
+            .expect("solve")
+        };
+        assert_eq!(on_sphere(3.0).status, MinresStatus::Converged);
+        let below = on_sphere(3.0_f64.next_down());
+        assert_eq!(below.status, MinresStatus::TrustBoundary);
+    }
+
+    #[test]
+    fn the_history_holds_the_residual_of_every_iterate() {
+        let system = Coupled { size: 7 };
+        let free = MinresOptions::new(1.0e-10, 7);
+        for options in [free, free.with_radius(0.6 * norm(&system.free_iterate(7)))] {
+            for run in [system.split(options), system.whole(options)] {
+                let run = run.expect("solve");
+                let history = &run.residual_history;
+                assert_eq!(history.len(), run.iterations + 1);
+                assert_eq!(history[0], 1.0);
+                assert!(
+                    history.windows(2).all(|pair| pair[1] <= pair[0]),
+                    "{history:?}"
+                );
+                for (steps, value) in history[..run.iterations].iter().enumerate() {
+                    let exact = system.relative_residual(&system.free_iterate(steps));
+                    assert!((value - exact).abs() < 1.0e-13, "{steps}: {value} {exact}");
+                }
+                let last = history[run.iterations];
+                assert!((last - system.relative_residual(&run.x)).abs() < 1.0e-13);
+                let rhs_norm = norm(&system.factor_transposed(&system.rhs()));
+                assert!((run.rhs_norm - rhs_norm).abs() < 1.0e-14 * rhs_norm);
+            }
+        }
+    }
+
+    #[test]
+    fn acceptance_on_the_recurrence_spends_no_product_beyond_the_iterations() {
+        let system = Coupled { size: 7 };
+        let free = MinresOptions::new(1.0e-10, 7);
+        let cut = free.with_radius(0.6 * norm(&system.free_iterate(7)));
+        let short = MinresOptions::new(1.0e-10, 3);
+        for options in [free, cut, short] {
+            for (acceptance, extra) in [
+                (MinresAcceptance::Recurrence, 0),
+                (MinresAcceptance::Recomputed, 1),
+            ] {
+                let options = options.with_acceptance(acceptance);
+                for split in [true, false] {
+                    let products = Cell::new(0);
+                    let operator = |v: &[f64]| {
+                        products.set(products.get() + 1);
+                        Ok::<_, Infallible>(system.operator(v))
+                    };
+                    let rhs = system.rhs();
+                    let solved = if split {
+                        let left = |r: &[f64]| system.factor_transposed(r);
+                        minres_solve_with(operator, &rhs, left, |z| system.factor(z), options)
+                    } else {
+                        minres_solve_precond_with(operator, &rhs, &system, options)
+                    };
+                    let (iterations, certified, x, residual) = match solved {
+                        Ok(run) => (run.iterations, run.certified, run.x, run.relative_residual),
+                        Err(failure) => {
+                            assert!(matches!(
+                                failure.error,
+                                MinresError::IterationCapExceeded { iteration_bound: 3 }
+                            ));
+                            let last = failure.last_iterate;
+                            assert_eq!(failure.residual_history.len(), last.iterations + 1);
+                            (
+                                last.iterations,
+                                failure.certified,
+                                last.x,
+                                last.relative_residual,
+                            )
+                        }
+                    };
+                    assert_eq!(products.get(), iterations + extra);
+                    assert_eq!(certified, extra == 1);
+                    assert!((residual - system.relative_residual(&x)).abs() < 1.0e-13);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_radius_far_from_one_neither_overflows_nor_vanishes() {
+        for (rhs, radius) in [(1.0, 1.0e-300), (1.0e300, 1.0e-300), (1.0e300, 1.0e299)] {
+            let run = minres_solve_with(
+                |v| Ok::<_, Infallible>(vec![v[0], 2.0 * v[1]]),
+                &[rhs, rhs],
+                |r| r.to_vec(),
+                |z| z.to_vec(),
+                MinresOptions::new(1.0e-12, 2).with_radius(radius),
+            )
+            .expect("solve");
+            assert_eq!(run.status, MinresStatus::TrustBoundary);
+            let length = (run.x[0] / radius).hypot(run.x[1] / radius);
+            assert!((length - 1.0).abs() < 1.0e-14, "{length}");
+            assert!((0.0..=1.0).contains(&run.relative_residual));
+        }
+    }
+
+    #[test]
+    fn an_absolute_tolerance_stops_at_the_first_residual_inside_it() {
+        let system = Coupled { size: 7 };
+        let rhs_norm = norm(&system.factor_transposed(&system.rhs()));
+        let history = system
+            .split(MinresOptions::new(1.0e-10, 7))
+            .expect("solve")
+            .residual_history;
+        let options = MinresOptions::new(1.0e-10, 7).with_abs_tol(1.01 * history[4] * rhs_norm);
+        for run in [system.split(options), system.whole(options)] {
+            let run = run.expect("solve");
+            assert_eq!((run.status, run.iterations), (MinresStatus::Converged, 4));
+        }
+        let options = options.with_abs_tol(1.01 * rhs_norm);
+        for run in [system.split(options), system.whole(options)] {
+            let run = run.expect("solve");
+            assert_eq!((run.status, run.iterations), (MinresStatus::Converged, 0));
+            assert_eq!((run.x, run.residual_history), (vec![0.0; 7], vec![1.0]));
+        }
+    }
+
+    #[test]
+    fn an_absolute_tolerance_that_is_no_bound_is_refused() {
+        let system = Coupled { size: 3 };
+        for abs_tol in [-1.0, f64::NAN, f64::INFINITY] {
+            let options = MinresOptions::new(1.0e-10, 3).with_abs_tol(abs_tol);
+            for solved in [system.split(options), system.whole(options)] {
+                assert!(matches!(
+                    solved.expect_err("no bound").error,
+                    MinresError::InvalidAbsoluteTolerance { .. }
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn a_radius_that_is_no_length_is_refused() {
+        let system = Coupled { size: 3 };
+        for radius in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let options = MinresOptions::new(1.0e-10, 3).with_radius(radius);
+            for solved in [system.split(options), system.whole(options)] {
+                let failure = solved.expect_err("no length");
+                assert!(matches!(failure.error, MinresError::InvalidRadius { .. }));
+                assert_eq!(failure.last_iterate.x, vec![0.0; 3]);
+                assert!(failure.residual_history.is_empty());
+            }
+        }
+    }
+
+    /// The product that recomputes the residual of the cut point fails, so
+    /// the iterate before the cut comes back, with its own history.
+    #[test]
+    fn a_product_that_fails_on_the_sphere_returns_the_iterate_before_it() {
+        let system = Coupled { size: 7 };
+        let radius = 0.6 * norm(&system.free_iterate(7));
+        let options = MinresOptions::new(1.0e-10, 7).with_radius(radius);
+        let cut_at = system.split(options).expect("boundary").iterations;
+        assert!(cut_at > 1);
+        for split in [true, false] {
+            let mut products = 0;
+            let operator = |v: &[f64]| {
+                products += 1;
+                if products > cut_at {
+                    return Err("no further product");
+                }
+                Ok(system.operator(v))
+            };
+            let rhs = system.rhs();
+            let failure = if split {
+                let left = |r: &[f64]| system.factor_transposed(r);
+                minres_solve_with(operator, &rhs, left, |z| system.factor(z), options)
+            } else {
+                minres_solve_precond_with(operator, &rhs, &system, options)
+            }
+            .expect_err("the last product fails");
+            assert_eq!(failure.error, MinresError::Operator("no further product"));
+            assert_eq!(failure.last_iterate.iterations, cut_at - 1);
+            assert_eq!(failure.residual_history.len(), cut_at);
+            assert!(!failure.certified);
+            let before = system.free_iterate(cut_at - 1);
+            for (got, want) in failure.last_iterate.x.iter().zip(&before) {
+                assert!((got - want).abs() < 1.0e-13);
+            }
+        }
+    }
+
+    #[test]
+    fn a_zero_right_hand_side_is_named() {
+        let run = minres_solve_with(
+            |_v| -> Result<Vec<f64>, Infallible> { panic!("no product for a zero system") },
+            &[0.0, 0.0],
+            |r| r.to_vec(),
+            |z| z.to_vec(),
+            MinresOptions::new(1.0e-12, 2).with_radius(1.0),
+        )
+        .expect("zero");
+        assert_eq!(run.status, MinresStatus::ZeroRightHandSide);
+        assert!(run.certified && run.residual_history.is_empty());
+        assert_eq!((run.rhs_norm, run.relative_residual), (0.0, 0.0));
     }
 }

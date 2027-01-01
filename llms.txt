@@ -24,6 +24,7 @@ reStructuredText tree is for Sphinx and must not be edited directly.
 - [Riemannian conjugate gradients](https://rgmin.rgoswami.me/tutorials/rcg.html)
 - [Relax a platinum crystal with L-BFGS and FIRE](https://rgmin.rgoswami.me/tutorials/relax-morse.html)
 - [Cautious Riemannian L-BFGS](https://rgmin.rgoswami.me/tutorials/rlbfgs.html)
+- [Saddle](https://rgmin.rgoswami.me/tutorials/saddle.html)
 - [Scaled conjugate gradient](https://rgmin.rgoswami.me/tutorials/scg.html)
 
 ## How to guides

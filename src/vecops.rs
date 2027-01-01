@@ -21,9 +21,8 @@
 //! call site moves it by at most a rounding of the final word. A
 //! non-finite input or an overflow makes the error word NaN; the
 //! reduction then returns the plain IEEE result instead.
-//! The `simd` feature compiles that loop with `multiversion` 0.9 for
-//! `x86_64+avx512f+fma` (rustc >= 1.89), `x86_64+avx2+fma`,
-//! `aarch64+sve`, and `aarch64+neon`, plus the default clone.
+//! The `simd` feature builds one kernel per instruction set. Automatic
+//! dispatch and explicit selection both call those same functions.
 //! `RGMIN_SIMD` is `scalar`, `avx2`, `avx512`, `neon`, or `sve`.
 //! An unknown name is ignored. A name this CPU cannot run selects
 //! the portable `mul_add` path. That path is the bit reference: every
@@ -90,7 +89,7 @@ impl Path {
 
 #[derive(Clone, Copy)]
 enum Choice {
-    Auto,
+    Auto(Path),
     Forced(Path),
 }
 
@@ -109,25 +108,25 @@ fn parse(name: &str) -> Option<Path> {
     }
 }
 
-/// `RGMIN_SIMD`, read once. `None` means no override.
-fn env_path() -> Option<Path> {
-    static CACHED: OnceLock<Option<Path>> = OnceLock::new();
-    *CACHED.get_or_init(|| {
-        let raw = std::env::var("RGMIN_SIMD").ok()?;
-        let path = parse(raw.trim())?;
-        Some(if path.usable() { path } else { Path::Scalar })
-    })
-}
-
-/// Override on this thread, else the cached environment, else multiversion.
+/// Validate the environment override or detect the fastest usable kernel
+/// once. The caller passes the choice to every worker.
 fn choice() -> Choice {
+    static CACHED: OnceLock<Choice> = OnceLock::new();
     if let Some(path) = FORCE.with(|slot| slot.get()) {
-        return Choice::Forced(if path.usable() { path } else { Path::Scalar });
-    }
-    if let Some(path) = env_path() {
         return Choice::Forced(path);
     }
-    Choice::Auto
+    *CACHED.get_or_init(|| {
+        if let Ok(raw) = std::env::var("RGMIN_SIMD")
+            && let Some(path) = parse(raw.trim())
+        {
+            return Choice::Forced(if path.usable() { path } else { Path::Scalar });
+        }
+        let path = [Path::Avx512, Path::Avx2, Path::Sve, Path::Neon]
+            .into_iter()
+            .find(|path| path.usable())
+            .unwrap_or(Path::Scalar);
+        Choice::Auto(path)
+    })
 }
 
 fn avx2_ready() -> bool {
@@ -171,25 +170,6 @@ fn sve_ready() -> bool {
     }
 }
 
-/// The AVX2 clone enables FMA. A CPU with AVX2 and no FMA stays on
-/// the portable `mul_add` path, which has the same bits.
-#[cfg(feature = "simd")]
-fn scalar_gate() -> bool {
-    #[cfg(target_arch = "x86_64")]
-    {
-        if avx512_ready() {
-            return false;
-        }
-        let avx2 = std::is_x86_feature_detected!("avx2");
-        let fma = std::is_x86_feature_detected!("fma");
-        avx2 && !fma
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        false
-    }
-}
-
 /// Force one clone on this thread. Unknown names do nothing.
 ///
 /// Returns whether that clone can run here. A known name this CPU
@@ -220,7 +200,7 @@ pub fn simd_clone_usable(name: &str) -> bool {
 #[doc(hidden)]
 pub fn active_simd_path() -> &'static str {
     match choice() {
-        Choice::Auto => "auto",
+        Choice::Auto(_) => "auto",
         Choice::Forced(path) => path.name(),
     }
 }
@@ -446,34 +426,41 @@ macro_rules! div_body {
 
 macro_rules! define_kernels {
     (
-        fn $mv:ident($($arg:ident: $ty:ty),*) -> $ret:ty,
+        fn $dispatch:ident($($arg:ident: $ty:ty),*) -> $ret:ty,
         avx2 $avx2:ident,
         avx512 $avx512:ident,
         neon $neon:ident,
         sve $sve:ident,
         $body:ident
     ) => {
-        #[cfg(all(feature = "simd", rgmin_avx512))]
-        #[inline(never)]
-        #[multiversion::multiversion(targets(
-            "x86_64+avx512f+fma",
-            "x86_64+avx2+fma",
-            "aarch64+sve",
-            "aarch64+neon"
-        ))]
-        fn $mv($($arg: $ty),*) -> $ret {
-            $body!($($arg),*)
-        }
+        #[inline]
+        fn $dispatch(picked: Choice, $($arg: $ty),*) -> $ret {
+            #[inline(never)]
+            fn portable($($arg: $ty),*) -> $ret {
+                $body!($($arg),*)
+            }
 
-        #[cfg(all(feature = "simd", not(rgmin_avx512)))]
-        #[inline(never)]
-        #[multiversion::multiversion(targets(
-            "x86_64+avx2+fma",
-            "aarch64+sve",
-            "aarch64+neon"
-        ))]
-        fn $mv($($arg: $ty),*) -> $ret {
-            $body!($($arg),*)
+            // SAFETY: both choice() and force_simd_path() check that the
+            // selected kernel is compiled and that its CPU features exist.
+            let (Choice::Auto(path) | Choice::Forced(path)) = picked;
+            #[cfg(all(feature = "simd", target_arch = "x86_64", rgmin_avx512))]
+            if path == Path::Avx512 {
+                return unsafe { $avx512($($arg),*) };
+            }
+            #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+            if path == Path::Avx2 {
+                return unsafe { $avx2($($arg),*) };
+            }
+            #[cfg(all(feature = "simd", target_arch = "aarch64"))]
+            if path == Path::Sve {
+                return unsafe { $sve($($arg),*) };
+            }
+            #[cfg(all(feature = "simd", target_arch = "aarch64"))]
+            if path == Path::Neon {
+                return unsafe { $neon($($arg),*) };
+            }
+            debug_assert_eq!(path, Path::Scalar);
+            portable($($arg),*)
         }
 
         #[cfg(all(feature = "simd", target_arch = "x86_64"))]
@@ -507,7 +494,7 @@ macro_rules! define_kernels {
 }
 
 define_kernels!(
-    fn dot_mv(xs: &[f64], ys: &[f64]) -> Sum2,
+    fn dot_one(xs: &[f64], ys: &[f64]) -> Sum2,
     avx2 dot_avx2_version,
     avx512 dot_avx512_version,
     neon dot_neon_version,
@@ -515,7 +502,7 @@ define_kernels!(
     dot_w8
 );
 define_kernels!(
-    fn diff_sq_mv(xs: &[f64], ys: &[f64]) -> Sum2,
+    fn diff_sq_one(xs: &[f64], ys: &[f64]) -> Sum2,
     avx2 diff_sq_avx2_version,
     avx512 diff_sq_avx512_version,
     neon diff_sq_neon_version,
@@ -523,7 +510,7 @@ define_kernels!(
     diff_sq_w8
 );
 define_kernels!(
-    fn sum_mv(xs: &[f64]) -> Sum2,
+    fn sum_one(xs: &[f64]) -> Sum2,
     avx2 sum_avx2_version,
     avx512 sum_avx512_version,
     neon sum_neon_version,
@@ -531,7 +518,7 @@ define_kernels!(
     sum_w8
 );
 define_kernels!(
-    fn axpy_mv(a: f64, xs: &[f64], ys: &mut [f64]) -> (),
+    fn axpy_one(a: f64, xs: &[f64], ys: &mut [f64]) -> (),
     avx2 axpy_avx2_version,
     avx512 axpy_avx512_version,
     neon axpy_neon_version,
@@ -539,7 +526,7 @@ define_kernels!(
     axpy_body
 );
 define_kernels!(
-    fn scale_mv(a: f64, ys: &mut [f64]) -> (),
+    fn scale_one(a: f64, ys: &mut [f64]) -> (),
     avx2 scale_avx2_version,
     avx512 scale_avx512_version,
     neon scale_neon_version,
@@ -547,7 +534,7 @@ define_kernels!(
     scale_body
 );
 define_kernels!(
-    fn mul_mv(xs: &[f64], ys: &mut [f64]) -> (),
+    fn mul_one(xs: &[f64], ys: &mut [f64]) -> (),
     avx2 mul_avx2_version,
     avx512 mul_avx512_version,
     neon mul_neon_version,
@@ -555,99 +542,13 @@ define_kernels!(
     mul_body
 );
 define_kernels!(
-    fn div_mv(xs: &[f64], ys: &mut [f64], floor: f64) -> (),
+    fn div_one(xs: &[f64], ys: &mut [f64], floor: f64) -> (),
     avx2 div_avx2_version,
     avx512 div_avx512_version,
     neon div_neon_version,
     sve div_sve_version,
     div_body
 );
-
-// The portable bodies, each compiled once. Every scalar arm of the dispatch
-// calls these. Expanding the body in each arm repeated it up to four times in
-// one caller, and rustc 1.100.1 then crashed in LLVM's SLP vectorizer.
-#[inline(never)]
-fn dot_scalar(xs: &[f64], ys: &[f64]) -> Sum2 {
-    dot_w8!(xs, ys)
-}
-
-#[inline(never)]
-fn diff_sq_scalar(xs: &[f64], ys: &[f64]) -> Sum2 {
-    diff_sq_w8!(xs, ys)
-}
-
-#[inline(never)]
-fn sum_scalar(xs: &[f64]) -> Sum2 {
-    sum_w8!(xs)
-}
-
-macro_rules! dispatch_dot {
-    ($choice:expr, $xs:expr, $ys:expr) => {{
-        match $choice {
-            Choice::Forced(Path::Scalar) => dot_scalar($xs, $ys),
-            #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-            Choice::Forced(Path::Avx2) => unsafe { dot_avx2_version($xs, $ys) },
-            #[cfg(not(all(feature = "simd", target_arch = "x86_64")))]
-            Choice::Forced(Path::Avx2) => dot_scalar($xs, $ys),
-            #[cfg(all(feature = "simd", target_arch = "x86_64", rgmin_avx512))]
-            Choice::Forced(Path::Avx512) => unsafe { dot_avx512_version($xs, $ys) },
-            #[cfg(not(all(feature = "simd", target_arch = "x86_64", rgmin_avx512)))]
-            Choice::Forced(Path::Avx512) => dot_scalar($xs, $ys),
-            #[cfg(all(feature = "simd", target_arch = "aarch64"))]
-            Choice::Forced(Path::Neon) => unsafe { dot_neon_version($xs, $ys) },
-            #[cfg(not(all(feature = "simd", target_arch = "aarch64")))]
-            Choice::Forced(Path::Neon) => dot_scalar($xs, $ys),
-            #[cfg(all(feature = "simd", target_arch = "aarch64"))]
-            Choice::Forced(Path::Sve) => unsafe { dot_sve_version($xs, $ys) },
-            #[cfg(not(all(feature = "simd", target_arch = "aarch64")))]
-            Choice::Forced(Path::Sve) => dot_scalar($xs, $ys),
-            #[cfg(feature = "simd")]
-            Choice::Auto => {
-                if scalar_gate() {
-                    dot_scalar($xs, $ys)
-                } else {
-                    dot_mv($xs, $ys)
-                }
-            }
-            #[cfg(not(feature = "simd"))]
-            Choice::Auto => dot_scalar($xs, $ys),
-        }
-    }};
-}
-
-macro_rules! dispatch_diff_sq {
-    ($choice:expr, $xs:expr, $ys:expr) => {{
-        match $choice {
-            Choice::Forced(Path::Scalar) => diff_sq_scalar($xs, $ys),
-            #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-            Choice::Forced(Path::Avx2) => unsafe { diff_sq_avx2_version($xs, $ys) },
-            #[cfg(not(all(feature = "simd", target_arch = "x86_64")))]
-            Choice::Forced(Path::Avx2) => diff_sq_scalar($xs, $ys),
-            #[cfg(all(feature = "simd", target_arch = "x86_64", rgmin_avx512))]
-            Choice::Forced(Path::Avx512) => unsafe { diff_sq_avx512_version($xs, $ys) },
-            #[cfg(not(all(feature = "simd", target_arch = "x86_64", rgmin_avx512)))]
-            Choice::Forced(Path::Avx512) => diff_sq_scalar($xs, $ys),
-            #[cfg(all(feature = "simd", target_arch = "aarch64"))]
-            Choice::Forced(Path::Neon) => unsafe { diff_sq_neon_version($xs, $ys) },
-            #[cfg(not(all(feature = "simd", target_arch = "aarch64")))]
-            Choice::Forced(Path::Neon) => diff_sq_scalar($xs, $ys),
-            #[cfg(all(feature = "simd", target_arch = "aarch64"))]
-            Choice::Forced(Path::Sve) => unsafe { diff_sq_sve_version($xs, $ys) },
-            #[cfg(not(all(feature = "simd", target_arch = "aarch64")))]
-            Choice::Forced(Path::Sve) => diff_sq_scalar($xs, $ys),
-            #[cfg(feature = "simd")]
-            Choice::Auto => {
-                if scalar_gate() {
-                    diff_sq_scalar($xs, $ys)
-                } else {
-                    diff_sq_mv($xs, $ys)
-                }
-            }
-            #[cfg(not(feature = "simd"))]
-            Choice::Auto => diff_sq_scalar($xs, $ys),
-        }
-    }};
-}
 
 /// The compensated value, or the plain IEEE reduction when a
 /// non-finite term or an overflow left the error word NaN.
@@ -724,10 +625,10 @@ fn dot_contiguous(xs: &[f64], ys: &[f64]) -> f64 {
         return settle(acc, || dot_plain(xs, ys));
     }
     #[cfg(feature = "par")]
-    if matches!(picked, Choice::Auto) && xs.len() >= PAR_MIN_LEN {
+    if matches!(picked, Choice::Auto(_)) && xs.len() >= PAR_MIN_LEN {
         return settle(dot_parallel(picked, xs, ys), || dot_plain(xs, ys));
     }
-    settle(dispatch_dot!(picked, xs, ys), || dot_plain(xs, ys))
+    settle(dot_one(picked, xs, ys), || dot_plain(xs, ys))
 }
 
 fn diff_sq_contiguous(xs: &[f64], ys: &[f64]) -> f64 {
@@ -748,44 +649,10 @@ fn diff_sq_contiguous(xs: &[f64], ys: &[f64]) -> f64 {
         return settle(acc, || diff_sq_plain(xs, ys));
     }
     #[cfg(feature = "par")]
-    if matches!(picked, Choice::Auto) && xs.len() >= PAR_MIN_LEN {
+    if matches!(picked, Choice::Auto(_)) && xs.len() >= PAR_MIN_LEN {
         return settle(diff_sq_parallel(picked, xs, ys), || diff_sq_plain(xs, ys));
     }
-    settle(dispatch_diff_sq!(picked, xs, ys), || diff_sq_plain(xs, ys))
-}
-
-macro_rules! dispatch_sum {
-    ($choice:expr, $xs:expr) => {{
-        match $choice {
-            Choice::Forced(Path::Scalar) => sum_scalar($xs),
-            #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-            Choice::Forced(Path::Avx2) => unsafe { sum_avx2_version($xs) },
-            #[cfg(not(all(feature = "simd", target_arch = "x86_64")))]
-            Choice::Forced(Path::Avx2) => sum_scalar($xs),
-            #[cfg(all(feature = "simd", target_arch = "x86_64", rgmin_avx512))]
-            Choice::Forced(Path::Avx512) => unsafe { sum_avx512_version($xs) },
-            #[cfg(not(all(feature = "simd", target_arch = "x86_64", rgmin_avx512)))]
-            Choice::Forced(Path::Avx512) => sum_scalar($xs),
-            #[cfg(all(feature = "simd", target_arch = "aarch64"))]
-            Choice::Forced(Path::Neon) => unsafe { sum_neon_version($xs) },
-            #[cfg(not(all(feature = "simd", target_arch = "aarch64")))]
-            Choice::Forced(Path::Neon) => sum_scalar($xs),
-            #[cfg(all(feature = "simd", target_arch = "aarch64"))]
-            Choice::Forced(Path::Sve) => unsafe { sum_sve_version($xs) },
-            #[cfg(not(all(feature = "simd", target_arch = "aarch64")))]
-            Choice::Forced(Path::Sve) => sum_scalar($xs),
-            #[cfg(feature = "simd")]
-            Choice::Auto => {
-                if scalar_gate() {
-                    sum_scalar($xs)
-                } else {
-                    sum_mv($xs)
-                }
-            }
-            #[cfg(not(feature = "simd"))]
-            Choice::Auto => sum_scalar($xs),
-        }
-    }};
+    settle(diff_sq_one(picked, xs, ys), || diff_sq_plain(xs, ys))
 }
 
 fn sum_contiguous(xs: &[f64]) -> f64 {
@@ -799,10 +666,10 @@ fn sum_contiguous(xs: &[f64]) -> f64 {
     }
     let picked = choice();
     #[cfg(feature = "par")]
-    if matches!(picked, Choice::Auto) && xs.len() >= PAR_MIN_LEN {
+    if matches!(picked, Choice::Auto(_)) && xs.len() >= PAR_MIN_LEN {
         return settle(sum_parallel(picked, xs), || sum_plain(xs));
     }
-    settle(dispatch_sum!(picked, xs), || sum_plain(xs))
+    settle(sum_one(picked, xs), || sum_plain(xs))
 }
 
 #[cfg(feature = "par")]
@@ -820,7 +687,7 @@ fn dot_parallel(picked: Choice, xs: &[f64], ys: &[f64]) -> Sum2 {
     let parts: Vec<Sum2> = xs
         .par_chunks(PAR_CHUNK)
         .zip(ys.par_chunks(PAR_CHUNK))
-        .map(move |(cx, cy)| dispatch_dot!(picked, cx, cy))
+        .map(move |(cx, cy)| dot_one(picked, cx, cy))
         .collect();
     merge_in_index_order(parts)
 }
@@ -831,7 +698,7 @@ fn diff_sq_parallel(picked: Choice, xs: &[f64], ys: &[f64]) -> Sum2 {
     let parts: Vec<Sum2> = xs
         .par_chunks(PAR_CHUNK)
         .zip(ys.par_chunks(PAR_CHUNK))
-        .map(move |(cx, cy)| dispatch_diff_sq!(picked, cx, cy))
+        .map(move |(cx, cy)| diff_sq_one(picked, cx, cy))
         .collect();
     merge_in_index_order(parts)
 }
@@ -841,7 +708,7 @@ fn sum_parallel(picked: Choice, xs: &[f64]) -> Sum2 {
     use rayon::prelude::*;
     let parts: Vec<Sum2> = xs
         .par_chunks(PAR_CHUNK)
-        .map(move |cx| dispatch_sum!(picked, cx))
+        .map(move |cx| sum_one(picked, cx))
         .collect();
     merge_in_index_order(parts)
 }
@@ -866,134 +733,6 @@ fn par_chunks_mut(ys: &mut [f64], f: impl Fn(&mut [f64]) + Sync + Send) {
         return;
     }
     ys.par_chunks_mut(PAR_CHUNK).for_each(f);
-}
-
-fn axpy_one(picked: Choice, a: f64, xs: &[f64], ys: &mut [f64]) {
-    match picked {
-        Choice::Forced(Path::Scalar) => axpy_body!(a, xs, ys),
-        #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-        Choice::Forced(Path::Avx2) => unsafe { axpy_avx2_version(a, xs, ys) },
-        #[cfg(not(all(feature = "simd", target_arch = "x86_64")))]
-        Choice::Forced(Path::Avx2) => axpy_body!(a, xs, ys),
-        #[cfg(all(feature = "simd", target_arch = "x86_64", rgmin_avx512))]
-        Choice::Forced(Path::Avx512) => unsafe { axpy_avx512_version(a, xs, ys) },
-        #[cfg(not(all(feature = "simd", target_arch = "x86_64", rgmin_avx512)))]
-        Choice::Forced(Path::Avx512) => axpy_body!(a, xs, ys),
-        #[cfg(all(feature = "simd", target_arch = "aarch64"))]
-        Choice::Forced(Path::Neon) => unsafe { axpy_neon_version(a, xs, ys) },
-        #[cfg(not(all(feature = "simd", target_arch = "aarch64")))]
-        Choice::Forced(Path::Neon) => axpy_body!(a, xs, ys),
-        #[cfg(all(feature = "simd", target_arch = "aarch64"))]
-        Choice::Forced(Path::Sve) => unsafe { axpy_sve_version(a, xs, ys) },
-        #[cfg(not(all(feature = "simd", target_arch = "aarch64")))]
-        Choice::Forced(Path::Sve) => axpy_body!(a, xs, ys),
-        #[cfg(feature = "simd")]
-        Choice::Auto => {
-            if scalar_gate() {
-                axpy_body!(a, xs, ys);
-            } else {
-                axpy_mv(a, xs, ys);
-            }
-        }
-        #[cfg(not(feature = "simd"))]
-        Choice::Auto => axpy_body!(a, xs, ys),
-    }
-}
-
-fn scale_one(picked: Choice, a: f64, ys: &mut [f64]) {
-    match picked {
-        Choice::Forced(Path::Scalar) => scale_body!(a, ys),
-        #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-        Choice::Forced(Path::Avx2) => unsafe { scale_avx2_version(a, ys) },
-        #[cfg(not(all(feature = "simd", target_arch = "x86_64")))]
-        Choice::Forced(Path::Avx2) => scale_body!(a, ys),
-        #[cfg(all(feature = "simd", target_arch = "x86_64", rgmin_avx512))]
-        Choice::Forced(Path::Avx512) => unsafe { scale_avx512_version(a, ys) },
-        #[cfg(not(all(feature = "simd", target_arch = "x86_64", rgmin_avx512)))]
-        Choice::Forced(Path::Avx512) => scale_body!(a, ys),
-        #[cfg(all(feature = "simd", target_arch = "aarch64"))]
-        Choice::Forced(Path::Neon) => unsafe { scale_neon_version(a, ys) },
-        #[cfg(not(all(feature = "simd", target_arch = "aarch64")))]
-        Choice::Forced(Path::Neon) => scale_body!(a, ys),
-        #[cfg(all(feature = "simd", target_arch = "aarch64"))]
-        Choice::Forced(Path::Sve) => unsafe { scale_sve_version(a, ys) },
-        #[cfg(not(all(feature = "simd", target_arch = "aarch64")))]
-        Choice::Forced(Path::Sve) => scale_body!(a, ys),
-        #[cfg(feature = "simd")]
-        Choice::Auto => {
-            if scalar_gate() {
-                scale_body!(a, ys);
-            } else {
-                scale_mv(a, ys);
-            }
-        }
-        #[cfg(not(feature = "simd"))]
-        Choice::Auto => scale_body!(a, ys),
-    }
-}
-
-fn mul_one(picked: Choice, xs: &[f64], ys: &mut [f64]) {
-    match picked {
-        Choice::Forced(Path::Scalar) => mul_body!(xs, ys),
-        #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-        Choice::Forced(Path::Avx2) => unsafe { mul_avx2_version(xs, ys) },
-        #[cfg(not(all(feature = "simd", target_arch = "x86_64")))]
-        Choice::Forced(Path::Avx2) => mul_body!(xs, ys),
-        #[cfg(all(feature = "simd", target_arch = "x86_64", rgmin_avx512))]
-        Choice::Forced(Path::Avx512) => unsafe { mul_avx512_version(xs, ys) },
-        #[cfg(not(all(feature = "simd", target_arch = "x86_64", rgmin_avx512)))]
-        Choice::Forced(Path::Avx512) => mul_body!(xs, ys),
-        #[cfg(all(feature = "simd", target_arch = "aarch64"))]
-        Choice::Forced(Path::Neon) => unsafe { mul_neon_version(xs, ys) },
-        #[cfg(not(all(feature = "simd", target_arch = "aarch64")))]
-        Choice::Forced(Path::Neon) => mul_body!(xs, ys),
-        #[cfg(all(feature = "simd", target_arch = "aarch64"))]
-        Choice::Forced(Path::Sve) => unsafe { mul_sve_version(xs, ys) },
-        #[cfg(not(all(feature = "simd", target_arch = "aarch64")))]
-        Choice::Forced(Path::Sve) => mul_body!(xs, ys),
-        #[cfg(feature = "simd")]
-        Choice::Auto => {
-            if scalar_gate() {
-                mul_body!(xs, ys);
-            } else {
-                mul_mv(xs, ys);
-            }
-        }
-        #[cfg(not(feature = "simd"))]
-        Choice::Auto => mul_body!(xs, ys),
-    }
-}
-
-fn div_one(picked: Choice, xs: &[f64], ys: &mut [f64], floor: f64) {
-    match picked {
-        Choice::Forced(Path::Scalar) => div_body!(xs, ys, floor),
-        #[cfg(all(feature = "simd", target_arch = "x86_64"))]
-        Choice::Forced(Path::Avx2) => unsafe { div_avx2_version(xs, ys, floor) },
-        #[cfg(not(all(feature = "simd", target_arch = "x86_64")))]
-        Choice::Forced(Path::Avx2) => div_body!(xs, ys, floor),
-        #[cfg(all(feature = "simd", target_arch = "x86_64", rgmin_avx512))]
-        Choice::Forced(Path::Avx512) => unsafe { div_avx512_version(xs, ys, floor) },
-        #[cfg(not(all(feature = "simd", target_arch = "x86_64", rgmin_avx512)))]
-        Choice::Forced(Path::Avx512) => div_body!(xs, ys, floor),
-        #[cfg(all(feature = "simd", target_arch = "aarch64"))]
-        Choice::Forced(Path::Neon) => unsafe { div_neon_version(xs, ys, floor) },
-        #[cfg(not(all(feature = "simd", target_arch = "aarch64")))]
-        Choice::Forced(Path::Neon) => div_body!(xs, ys, floor),
-        #[cfg(all(feature = "simd", target_arch = "aarch64"))]
-        Choice::Forced(Path::Sve) => unsafe { div_sve_version(xs, ys, floor) },
-        #[cfg(not(all(feature = "simd", target_arch = "aarch64")))]
-        Choice::Forced(Path::Sve) => div_body!(xs, ys, floor),
-        #[cfg(feature = "simd")]
-        Choice::Auto => {
-            if scalar_gate() {
-                div_body!(xs, ys, floor);
-            } else {
-                div_mv(xs, ys, floor);
-            }
-        }
-        #[cfg(not(feature = "simd"))]
-        Choice::Auto => div_body!(xs, ys, floor),
-    }
 }
 
 /// A compensated running sum for scalar loops.
@@ -1175,15 +914,20 @@ fn row_major(a: ArrayView2<'_, f64>) -> std::borrow::Cow<'_, [f64]> {
     }
 }
 
+/// The numbers of `v` in their order, borrowed where they are contiguous.
+pub(crate) fn contiguous_slice(v: ArrayView1<'_, f64>) -> std::borrow::Cow<'_, [f64]> {
+    match v.to_slice() {
+        Some(s) => std::borrow::Cow::Borrowed(s),
+        None => std::borrow::Cow::Owned(v.iter().copied().collect()),
+    }
+}
+
 /// `A x`, each entry one [`dot`] of a row with `x`.
 pub fn gemv(a: ArrayView2<f64>, x: ArrayView1<f64>) -> Array1<f64> {
     let (m, k) = a.dim();
     assert_eq!(k, x.len());
     let rows = row_major(a);
-    let xs: std::borrow::Cow<'_, [f64]> = match x.to_slice() {
-        Some(s) => std::borrow::Cow::Borrowed(s),
-        None => std::borrow::Cow::Owned(x.iter().copied().collect()),
-    };
+    let xs = contiguous_slice(x);
     Array1::from_shape_fn(m, |i| dot_contiguous(&rows[i * k..(i + 1) * k], &xs))
 }
 

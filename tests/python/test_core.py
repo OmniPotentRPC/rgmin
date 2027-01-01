@@ -295,6 +295,25 @@ def test_step_hess_quadratic() -> None:
     assert np.allclose(x, 0.0)
 
 
+def test_unresolved_curvature_is_the_doubt_of_the_last_step() -> None:
+    def fg(x: np.ndarray) -> tuple[float, np.ndarray]:
+        # A constant force on one side only, below ``gtol``.
+        side = -5e-4 if x[0] > 0.0 else 0.0
+        return 0.5 * float(x[1] ** 2), np.array([side, x[1]])
+
+    def hessian(x: np.ndarray) -> np.ndarray:
+        return np.diag([-1e-2, 1.0])
+
+    solver = rgmin.Solver(2, rgmin.SolverConfig("newton", maxiter=5, gtol=1e-3))
+    assert solver.unresolved_curvature is None
+    assert solver.step_hess(fg, hessian, np.zeros(2)).converged
+    doubt = solver.unresolved_curvature
+    assert doubt is not None
+    claimed, measured, error = doubt
+    assert claimed == pytest.approx(-1e-2)
+    assert abs(measured) <= error
+
+
 def test_free_threaded_import_disables_the_gil() -> None:
     import subprocess
     import sys

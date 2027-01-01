@@ -247,19 +247,19 @@ impl ManifoldFactor {
                         let half = pt.func(f64::sqrt);
                         let ihalf = pt.func(|l| 1.0 / l.sqrt());
                         let m = sym(p, &mul3(p, &ihalf, &vs, &ihalf));
-                        let em = sym_func(p, &m, f64::exp);
+                        let em = sym_func(p, &m, rgsafemath_core::exp_certified);
                         mul3(p, &half, &em, &half)
                     }
                     SpdMetric::LogEuclidean => {
                         let gamma = log_divided(&pt.lam);
                         let d = pt.conj_by(&vs, &gamma, |a, g| a * g);
                         let l: Vec<f64> = pt
-                            .func(f64::ln)
+                            .func(rgsafemath_core::ln_certified)
                             .iter()
                             .zip(&d)
                             .map(|(a, b)| a + b)
                             .collect();
-                        sym_func(p, &sym(p, &l), f64::exp)
+                        sym_func(p, &sym(p, &l), rgsafemath_core::exp_certified)
                     }
                 };
                 out.copy_from_slice(&sym(p, &y));
@@ -284,14 +284,14 @@ impl ManifoldFactor {
                         let half = px.func(f64::sqrt);
                         let ihalf = px.func(|l| 1.0 / l.sqrt());
                         let m = SpdPoint::new(p, &sym(p, &mul3(p, &ihalf, y, &ihalf)), "y")?;
-                        mul3(p, &half, &m.func(f64::ln), &half)
+                        mul3(p, &half, &m.func(rgsafemath_core::ln_certified), &half)
                     }
                     SpdMetric::LogEuclidean => {
                         let py = SpdPoint::new(p, y, "y")?;
                         let w: Vec<f64> = py
-                            .func(f64::ln)
+                            .func(rgsafemath_core::ln_certified)
                             .iter()
-                            .zip(px.func(f64::ln))
+                            .zip(px.func(rgsafemath_core::ln_certified))
                             .map(|(a, b)| a - b)
                             .collect();
                         px.dlog_inv_by(&sym(p, &w), &log_divided(&px.lam))
@@ -792,7 +792,7 @@ fn log_divided(lam: &[f64]) -> Vec<f64> {
             g[i + p * j] = if d == 0.0 {
                 1.0 / lam[j]
             } else {
-                (d / lam[j]).ln_1p() / d
+                rgsafemath_core::ln1p_certified(d / lam[j]) / d
             };
         }
     }

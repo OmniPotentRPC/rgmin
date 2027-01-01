@@ -16,13 +16,14 @@
 //! `cargo +1.91.1 run --locked --release --example graded_cutoff` piped to
 //! `python3 examples/graded_reference.py` keeps the Jacobi error of the
 //! smallest eigenvalue at `1.5224245e-16` or smaller through order 60.
-//! Householder tridiagonalization from the same run is `2.8474693e-8`
-//! relative at order 3 and has lost that eigenvalue by order 6. The
-//! reference precision is at least 256 bits and is the `prec` column of
-//! that run. [`symmetric_tridiagonalized`] is the faster solve from order 6
-//! on: without the bounds it takes half the time of Jacobi at order 30 and a
-//! quarter at order 160. It serves where an error relative to the largest
-//! eigenvalue is small enough.
+//! The reference precision is at least 256 bits and is the `prec` column of
+//! that run.
+//!
+//! [`symmetric_tridiagonalized`] is the faster solve: without the bounds it
+//! takes about a fiftieth of the time of Jacobi at order 128. Its error is a rounding of the largest eigenvalue. A smaller eigenvalue
+//! keeps its relative accuracy where the rows are graded smoothly, as in that
+//! family, and loses it where they fall into groups of very different size, as
+//! those of variables in different units do.
 
 use rgsafemath_core::{
     Sum2, blue_norm2, dot2_seq, gamma, gemm_exact_residual, ldexp_f64, safe_givens,
@@ -31,7 +32,6 @@ use rgsafemath_core::{
 use thiserror::Error;
 
 use crate::portable::hypot;
-use crate::vecops::{Acc, sum_iter};
 
 /// Failure of a small symmetric eigensolve or of the secular trust step.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -347,6 +347,12 @@ fn diagonalize_block<M: Entries>(
 
 /// Eigenvalues and eigenvectors by Householder tridiagonalization and implicit QL.
 ///
+/// The error of an eigenvalue is a rounding of the largest one in magnitude.
+/// [`symmetric_eigh`] takes longer and also keeps the digits of the small
+/// eigenvalues where the rows fall into groups of very different size. Parts of the matrix that no entry couples
+/// are solved one by one, so an eigenvector is exactly zero outside its part.
+/// The digits are the same on every processor.
+///
 /// # Errors
 ///
 /// [`SmallEigenError::NotFinite`], [`SmallEigenError::Shape`], and
@@ -367,33 +373,84 @@ pub(crate) fn tridiagonalized_spectrum(
 }
 
 fn tridiagonalized_pairs(sym: &[f64], n: usize) -> Result<(Vec<f64>, Vec<f64>), SmallEigenError> {
-    if n <= 1 {
-        return Ok((sym.to_vec(), identity(n)));
-    }
-    let (diag, off, q) = householder_tridiagonal(sym, n);
-    let tri = implicit_ql(&diag, &off[1..n], TridiagVectors::All)?;
-    let tri_vectors = tri.vectors.ok_or(SmallEigenError::NotConverged)?;
+    let mut diag = Vec::with_capacity(n);
     let mut vectors = vec![0.0; n * n];
-    for row in 0..n {
-        for col in 0..n {
-            let mut sum = Acc::new();
-            for k in 0..n {
-                sum.add_prod(q[row * n + k], tri_vectors[k * n + col]);
-            }
-            vectors[row * n + col] = sum.value();
+    for part in uncoupled_parts(sym, n) {
+        let (values, rows) = part_pairs(sym, n, &part)?;
+        for (row, &i) in rows.chunks_exact(part.len()).zip(&part) {
+            vectors[i * n + diag.len()..][..part.len()].copy_from_slice(row);
         }
+        diag.extend(values);
     }
-    if vectors.iter().any(|value| !value.is_finite()) {
+    if !slice_finite(&vectors) {
         return Err(SmallEigenError::NotFinite);
     }
-    Ok((tri.values, vectors))
+    Ok(sort_dense(&diag, &vectors, n))
+}
+
+/// The sets of rows of `sym` that no entry couples, each ordered by the size of
+/// its diagonal entries.
+///
+/// An entry of at most `eps sqrt(|a_ii a_jj|)` counts as zero. Without it no
+/// eigenvalue moves by more than `n eps` times the largest entry, and an
+/// eigenvalue of a positive definite matrix moves by a rounding error of that
+/// eigenvalue, however small it is (Demmel and Veselić 1992).
+fn uncoupled_parts(sym: &[f64], n: usize) -> Vec<Vec<usize>> {
+    let size: Vec<f64> = (0..n).map(|i| sym[i * n + i].abs()).collect();
+    let root: Vec<f64> = size.iter().map(|size| size.sqrt()).collect();
+    let mut rest: Vec<usize> = (0..n).collect();
+    let mut parts = Vec::new();
+    while !rest.is_empty() {
+        let mut part = vec![rest.remove(0)];
+        let mut next = 0;
+        while next < part.len() {
+            let i = part[next];
+            next += 1;
+            rest.retain(|&j| {
+                let coupled = sym[i * n + j].abs() > f64::EPSILON * root[i] * root[j];
+                if coupled {
+                    part.push(j);
+                }
+                !coupled
+            });
+        }
+        part.sort_by(|&i, &j| size[i].total_cmp(&size[j]).then(i.cmp(&j)));
+        parts.push(part);
+    }
+    parts
+}
+
+/// Ascending eigenvalues of the rows and columns `part` of `sym`, and their
+/// eigenvectors as the columns of a row-major matrix.
+///
+/// Householder reflections reduce the matrix to tridiagonal form from the last
+/// row up (Martin, Reinsch, and Wilkinson, Numer. Math. 11, 181 (1968),
+/// <https://doi.org/10.1007/BF02161841>). The reduction and the QL iteration
+/// lose the small eigenvalues of a graded matrix unless its large entries stand
+/// last, which is the order of `part`. Rows in two groups of very different size
+/// lose them in either order.
+fn part_pairs(
+    sym: &[f64],
+    n: usize,
+    part: &[usize],
+) -> Result<(Vec<f64>, Vec<f64>), SmallEigenError> {
+    let m = part.len();
+    let mut work = Vec::with_capacity(m * m);
+    for &i in part {
+        work.extend(part.iter().map(|&j| sym[i * n + j]));
+    }
+    let (off, weight) = reduce(&mut work, m);
+    let diag: Vec<f64> = (0..m).map(|i| work[i * m + i]).collect();
+    let tri = tridiagonal_eig(&diag, &off, TridiagVectors::All)?;
+    let mut rows = tri.vectors.ok_or(SmallEigenError::NotConverged)?;
+    reflect_back(&work, &weight, &mut rows, m);
+    Ok((tri.values, rows))
 }
 
 /// Eigenvalues and eigenvectors of a symmetric matrix.
 ///
-/// Every order uses cyclic Jacobi. The graded comparison named in the
-/// module documentation finds no order through 60 where tridiagonalization
-/// is the more accurate choice for the smallest eigenvalue.
+/// Every order uses cyclic Jacobi, which keeps the relative accuracy of a small
+/// eigenvalue. [`symmetric_tridiagonalized`] is faster and does not.
 ///
 /// # Errors
 ///
@@ -575,7 +632,15 @@ fn set_identity(vectors: &mut [f64], n: usize) {
 /// Sweeps of [`jacobi_symmetric`]. Cyclic Jacobi converges quadratically once
 /// the couplings are small, so the number of sweeps grows only slowly with the
 /// order.
-const SWEEP_BUDGET: usize = 64;
+const SWEEP_BUDGET: usize = 2 * UNORDERED_SWEEPS;
+
+/// Sweeps before the diagonal is put in order.
+///
+/// Quadratic convergence needs the diagonal entries that approach one repeated
+/// eigenvalue in successive rows (van Kempen, Numer. Math. 9, 19, 1966).
+/// Otherwise a sweep gains only a constant factor. The order changes the
+/// rounding, so a matrix that converges without it never gets there.
+const UNORDERED_SWEEPS: usize = 64;
 
 fn relative_tolerance(n: usize) -> f64 {
     let factor = gamma(n.saturating_mul(n).max(1));
@@ -610,7 +675,10 @@ fn run_jacobi_sweeps<M: Entries>(
     max_sweeps: usize,
     tolerance: f64,
 ) -> Result<(), SmallEigenError> {
-    for _ in 0..max_sweeps {
+    for sweep in 0..max_sweeps {
+        if sweep >= UNORDERED_SWEEPS {
+            order_diagonal(work, vectors, n);
+        }
         for p in 0..n {
             for q in (p + 1)..n {
                 rotate_pair(work, vectors, n, p, q);
@@ -621,6 +689,36 @@ fn run_jacobi_sweeps<M: Entries>(
         }
     }
     Err(SmallEigenError::SweepLimit { sweeps: max_sweeps })
+}
+
+/// Permutes `a` and the columns of `vectors` until the diagonal ascends.
+fn order_diagonal<M: Entries>(a: &mut M, vectors: &mut M, n: usize) {
+    for target in 0..n {
+        let mut least = target;
+        for candidate in (target + 1)..n {
+            if a.entry(candidate, candidate) < a.entry(least, least) {
+                least = candidate;
+            }
+        }
+        if least == target {
+            continue;
+        }
+        for i in 0..n {
+            let (left, right) = (a.entry(i, target), a.entry(i, least));
+            a.put(i, target, right);
+            a.put(i, least, left);
+        }
+        for i in 0..n {
+            let (upper, lower) = (a.entry(target, i), a.entry(least, i));
+            a.put(target, i, lower);
+            a.put(least, i, upper);
+        }
+        for row in 0..n {
+            let (left, right) = (vectors.entry(row, target), vectors.entry(row, least));
+            vectors.put(row, target, right);
+            vectors.put(row, least, left);
+        }
+    }
 }
 
 fn rotate_pair<M: Entries>(a: &mut M, vectors: &mut M, n: usize, p: usize, q: usize) {
@@ -932,90 +1030,87 @@ fn pack_tridiagonal(d: &[f64], table: &[f64], which: TridiagVectors, m: usize) -
     }
 }
 
-fn householder_tridiagonal(a: &[f64], m: usize) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
-    let mut q = a.to_vec();
-    let mut diag = vec![0.0; m];
-    let mut off = vec![0.0; m];
-    for i in (1..m).rev() {
-        let l = i - 1;
-        let mut h = 0.0;
-        if l > 0 {
-            let scale = sum_iter((0..=l).map(|k| q[i * m + k].abs()));
-            if scale == 0.0 {
-                off[i] = q[i * m + l];
-            } else {
-                h = reflect_row(&mut q, &mut off, m, i, l, scale);
-            }
+/// Reduce the row-major symmetric `a` to tridiagonal form.
+///
+/// The diagonal of the form stays on the diagonal of `a`. Returned are the
+/// couplings of rows `i` and `i + 1` and the weight `h = u.u / 2` of the
+/// reflection `1 - u u^T / h` of each row, whose `u` is left in the row before
+/// the diagonal. A weight of zero means that the row needed no reflection.
+fn reduce(a: &mut [f64], n: usize) -> (Vec<f64>, Vec<f64>) {
+    let mut off = vec![0.0; n - 1];
+    let mut weight = vec![0.0; n];
+    let mut p = vec![0.0; n];
+    for i in (1..n).rev() {
+        let (above, rest) = a.split_at_mut(i * n);
+        let u = &mut rest[..i];
+        let scale = u[..i - 1].iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        if scale == 0.0 {
+            off[i - 1] = u[i - 1];
+            continue;
+        }
+        let scale = scale.max(u[i - 1].abs());
+        for x in u.iter_mut() {
+            *x /= scale;
+        }
+        let square = ordered_dot(u, u);
+        let last = u[i - 1];
+        let g = if last >= 0.0 {
+            -square.sqrt()
         } else {
-            off[i] = q[i * m + l];
-        }
-        diag[i] = h;
-    }
-    diag[0] = 0.0;
-    off[0] = 0.0;
-    accumulate_householder(&mut q, &mut diag, m);
-    (diag, off, q)
-}
+            square.sqrt()
+        };
+        off[i - 1] = scale * g;
+        let h = square - last * g;
+        u[i - 1] = last - g;
+        weight[i] = h;
 
-fn reflect_row(q: &mut [f64], off: &mut [f64], m: usize, i: usize, l: usize, scale: f64) -> f64 {
-    let mut h_acc = Acc::new();
-    for k in 0..=l {
-        let v = q[i * m + k] / scale;
-        q[i * m + k] = v;
-        h_acc.add_prod(v, v);
-    }
-    let mut h = h_acc.value();
-    let f = q[i * m + l];
-    let g = if f >= 0.0 { -h.sqrt() } else { h.sqrt() };
-    off[i] = scale * g;
-    h -= f * g;
-    q[i * m + l] = f - g;
-    let mut f_acc = Acc::new();
-    for j in 0..=l {
-        q[j * m + i] = q[i * m + j] / h;
-        let mut g_acc = Acc::new();
-        for k in 0..=j {
-            g_acc.add_prod(q[j * m + k], q[i * m + k]);
-        }
-        for k in (j + 1)..=l {
-            g_acc.add_prod(q[k * m + j], q[i * m + k]);
-        }
-        off[j] = g_acc.value() / h;
-        f_acc.add_prod(off[j], q[i * m + j]);
-    }
-    let hh = f_acc.value() / (h + h);
-    for j in 0..=l {
-        let f_j = q[i * m + j];
-        let g_j = off[j] - hh * f_j;
-        off[j] = g_j;
-        for k in 0..=j {
-            q[j * m + k] -= f_j * off[k] + g_j * q[i * m + k];
-        }
-    }
-    h
-}
-
-fn accumulate_householder(q: &mut [f64], diag: &mut [f64], m: usize) {
-    for i in 0..m {
-        if diag[i] != 0.0 {
-            for j in 0..i {
-                let mut g = Acc::new();
-                for k in 0..i {
-                    g.add_prod(q[i * m + k], q[k * m + j]);
-                }
-                let g = g.value();
-                for k in 0..i {
-                    q[k * m + j] -= g * q[k * m + i];
-                }
+        let p = &mut p[..i];
+        p.fill(0.0);
+        for (row, &x) in above.chunks_exact(n).zip(u.iter()) {
+            for (sum, &entry) in p.iter_mut().zip(row) {
+                *sum += x * entry;
             }
         }
-        diag[i] = q[i * m + i];
-        q[i * m + i] = 1.0;
-        for j in 0..i {
-            q[j * m + i] = 0.0;
-            q[i * m + j] = 0.0;
+        let half = ordered_dot(p, u) / (h + h);
+        for (x, &y) in p.iter_mut().zip(u.iter()) {
+            *x = (*x - half * y) / h;
+        }
+        for (row, (&uj, &pj)) in above.chunks_exact_mut(n).zip(u.iter().zip(p.iter())) {
+            for (entry, (&uk, &pk)) in row.iter_mut().zip(u.iter().zip(p.iter())) {
+                *entry -= uj * pk + pj * uk;
+            }
         }
     }
+    (off, weight)
+}
+
+/// Apply the reflections of [`reduce`] to the row-major `vectors`, one
+/// eigenvector per column, in the reverse of the order in which they were made.
+fn reflect_back(a: &[f64], weight: &[f64], vectors: &mut [f64], n: usize) {
+    let mut sums = vec![0.0; n];
+    for i in 1..n {
+        if weight[i] == 0.0 {
+            continue;
+        }
+        let u = &a[i * n..i * n + i];
+        sums.fill(0.0);
+        for (row, &x) in vectors.chunks_exact(n).zip(u) {
+            for (sum, &entry) in sums.iter_mut().zip(row) {
+                *sum += x * entry;
+            }
+        }
+        for (row, &x) in vectors.chunks_exact_mut(n).zip(u) {
+            let x = x / weight[i];
+            for (entry, &sum) in row.iter_mut().zip(&sums) {
+                *entry -= x * sum;
+            }
+        }
+    }
+}
+
+/// Dot product summed in the order of the entries.
+fn ordered_dot(x: &[f64], y: &[f64]) -> f64 {
+    x.iter().zip(y).fold(0.0, |sum, (a, b)| sum + a * b)
 }
 
 fn secular_step(
@@ -1647,6 +1742,31 @@ mod tests {
         let off = [1.0, 0.5, -0.625, 1.125, 0.25, -0.875];
         let eig = tridiagonal_eig(&diag, &off, TridiagVectors::First).unwrap();
         let first = eig.first.unwrap();
+
+        // The first components are quadrature weights after squaring.
+        // Check all 2n moments by direct multiplication of the tridiagonal
+        // matrix. Division by four puts its row norm below one.
+        let mut column = [0.0; 7];
+        column[0] = 1.0;
+        for degree in 0..14 {
+            let moment: f64 = eig
+                .values
+                .iter()
+                .zip(&first)
+                .map(|(&lambda, &q)| q * q * (lambda / 4.0).powi(degree))
+                .sum();
+            assert!(
+                (moment - column[0]).abs() <= slack(64, 1.0),
+                "moment {degree}: {moment} against {}",
+                column[0]
+            );
+            let mut next = std::array::from_fn(|i| diag[i] * column[i]);
+            for (i, &edge) in off.iter().enumerate() {
+                next[i] += edge * column[i + 1];
+                next[i + 1] += edge * column[i];
+            }
+            column = next.map(|value| value / 4.0);
+        }
         let bits: Vec<u64> = eig
             .values
             .iter()
@@ -1654,20 +1774,20 @@ mod tests {
             .map(|x| x.to_bits())
             .collect();
         let record = [
-            0xbffe_2c22_d8d5_c35e,
-            0xbff2_9550_65ae_a922,
-            0x3faf_04c3_f180_bf9b,
-            0x3fe3_b180_5287_4d78,
-            0x3ffc_fc42_3dc5_29af,
-            0x3ffe_14ed_b2d1_f16a,
+            0xbffe_2c22_d8d5_c35d,
+            0xbff2_9550_65ae_a91a,
+            0x3faf_04c3_f180_bf36,
+            0x3fe3_b180_5287_4d6e,
+            0x3ffc_fc42_3dc5_29ad,
+            0x3ffe_14ed_b2d1_f168,
             0x4002_efae_828e_d258,
-            0x3f8c_8c81_c969_ddfc,
-            0xbfd2_eafc_dfeb_8a70,
-            0xbf88_2ff4_e049_d6c5,
-            0x3fb4_457e_bdcd_3c69,
-            0x3fc1_3ed1_fc1e_fae0,
-            0xbfd1_86cf_f22c_a050,
-            0xbfec_d9dd_66f4_a1ec,
+            0x3f8c_8c81_c969_dddf,
+            0xbfd2_eafc_dfeb_8a6a,
+            0xbf88_2ff4_e049_d6de,
+            0x3fb4_457e_bdcd_3c6c,
+            0x3fc1_3ed1_fc1e_fafe,
+            0xbfd1_86cf_f22c_a048,
+            0xbfec_d9dd_66f4_a1e9,
         ];
         assert_eq!(bits, record);
     }

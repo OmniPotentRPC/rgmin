@@ -11,12 +11,16 @@
 # ABI minor 82 adds rgmin_solver_set_fire_config.
 # ABI minor 83 adds RGMIN_MDMIN.
 # ABI minor 84 adds rgmin_ccd_layout and rgmin_ccd_point.
+# ABI minor 85 adds rgmin_solver_unresolved_curvature.
+# ABI minor 86 adds rgmin_legendre_rule.
+# ABI minor 87 adds rgmin_solver_set_precon_lattice and rgmin_precon_hessian.
 rgmin_abi_compatible
 rgmin_abi_stamp
 rgmin_backward_error_floor
 rgmin_bfgs_hessian_update
 rgmin_ccd_layout
 rgmin_ccd_point
+rgmin_legendre_rule
 rgmin_constraints_constrain
 rgmin_constraints_create
 rgmin_constraints_create_at
@@ -91,6 +95,7 @@ rgmin_minimize_rlbfgs_sized
 rgmin_minimize_scg
 rgmin_minimize_scg_with_options
 rgmin_minimize_scg_with_options_sized
+rgmin_precon_hessian
 rgmin_precon_init
 rgmin_rcg_options_default
 rgmin_rigid_align
@@ -187,6 +192,7 @@ rgmin_solver_set_periodic
 rgmin_solver_set_positive
 rgmin_solver_set_power
 rgmin_solver_set_precon
+rgmin_solver_set_precon_lattice
 rgmin_solver_set_project_rigid
 rgmin_solver_set_qn_step
 rgmin_solver_set_quickmin_cell
@@ -206,6 +212,7 @@ rgmin_solver_step_hess
 rgmin_solver_step_hess_fg
 rgmin_solver_step_hvp
 rgmin_solver_steps
+rgmin_solver_unresolved_curvature
 rgmin_sr1_hessian_update
 rgmin_tensor_borrow_cpu_f64
 rgmin_tensor_free

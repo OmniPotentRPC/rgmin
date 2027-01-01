@@ -4,27 +4,26 @@
 //! [`Lindh`] is the model Hessian of Lindh et al. 1995. [`Ff`] is the
 //! bonded reduced Hessian of Makri, Ortner, and Kermode 2019. All three
 //! are sparse symmetric positive definite matrices, inverted by
-//! preconditioned conjugate gradients and held between rebuilds by
-//! [`needs_rebuild`]. [`select_precon`] documents which one applies.
+//! preconditioned conjugate gradients. [`select_precon`] documents which one
+//! applies, and [`crate::Solver::set_precon`] when a session assembles them and
+//! how it finds their energy scale.
 //!
-//! Because [`Exp`] has Kronecker form `P = A ⊗ I_3` over an `N × N`
-//! scalar symmetric M-matrix `A`, `A` is stored once in scalar CSR form
-//! and applied simultaneously to the three Cartesian components of each
-//! atom, cutting CSR storage and matrix-vector bandwidth by 3×. Its PCG
-//! inner preconditioner defaults to zero-fill incomplete Cholesky
-//! (Meijerink and van der Vorst 1977) on fixed diagonal atom blocks of
-//! `A`, with `A`-orthogonal Rayleigh-projected warm starts across
-//! consecutive solves and stopping tolerance relative to the force norm
-//! ([`DEFAULT_PRECON_RTOL`]). [`Lindh`] and [`Ff`] precondition PCG with
-//! exact `3 × 3` per-atom symmetric diagonal blocks.
+//! [`Exp`] has the form `P = A ⊗ I_3` with one row of the symmetric
+//! M-matrix `A` for each atom. `A` is stored once and acts on the three
+//! Cartesian components together. Its solves are preconditioned with a
+//! zero-fill incomplete Cholesky factor (Meijerink and van der Vorst 1977)
+//! of the diagonal blocks of 1024 atoms. [`Lindh`] and [`Ff`] are stored in
+//! 3 by 3 blocks, and the inverses of their diagonal blocks precondition
+//! them. A solve stops at a residual relative to its right-hand side
+//! ([`ExpParams::rtol`]) and starts from the last solution where that helps.
 //!
-//! Pair assembly is a cell list. Occupied bins are visited in
-//! lexicographic order and the pairs are sorted by atom index. A
-//! matrix-vector product writes each row from that row's own compensated
-//! sum. Every dot product in the solve takes one compensated inner
-//! product per fixed chunk of 1024 and adds the chunk values with
-//! `two_sum` along one deterministic chunk-aligned binary tree, with zero
-//! heap allocations.
+//! The pairs of the bonded metrics come from a cell list and are sorted by
+//! atom index and lattice shift. Each row of a product has its own sum, which
+//! runs in a fixed order. A dot product takes one compensated sum for each
+//! chunk of 1024 numbers and adds the chunk values along one binary tree. A
+//! matrix and a solution therefore have the same bits on every host and for
+//! every number of threads. A metric works on one thread unless its `threads`
+//! asks for more or the caller runs inside of a Rayon pool.
 //!
 //! Packwood, Kermode, Mones, Bernstein, Woolley, Gould, Ortner, and
 //! Csányi, *A universal preconditioner for simulating condensed phase
@@ -40,30 +39,44 @@
 //! Math. Comp. 31, 148 (1977),
 //! <https://doi.org/10.1090/S0025-5718-1977-0438681-4>.
 //!
-//! The caller supplies positions and a neighbour list (linkcell, vesin,
-//! or any other producer). The matrix is the stabilized form of
-//! Packwood et al. equation (16): neighbour weight
-//! `c_ij = exp(-A (r_ij / r_nn - 1))`, off-diagonal blocks `-μ c_ij I_3`
-//! (C order, xyz per atom), and diagonal
-//! `μ (C_stab + sum_j c_ij) I_3`. `r_nn` is the maximum of the per-atom
-//! nearest-neighbour distances. `μ` is equation (14), the Rayleigh
-//! quotient of the sine probe (15) against this matrix at `μ = 1`.
+//! [`Exp`] takes positions and a neighbour list of the caller (linkcell,
+//! vesin, or any other producer). A pair without a distance is as long as its
+//! nearest image in the cell of [`ExpParams`]. The matrix is the stabilized
+//! form of Packwood et al. equation (16): neighbour weight
+//! `c_ij = exp(-A (r_ij / r_nn - 1))`, added up over the listed images of a
+//! pair, off-diagonal blocks `-μ c_ij I_3` (C order, xyz per atom), and
+//! diagonal `μ (C_stab + sum_j c_ij) I_3`. `r_nn` is the maximum of the
+//! per-atom nearest-neighbour distances. A probe of `μ` is equation (14), the
+//! Rayleigh quotient of the sine displacement (15) against this matrix at
+//! `μ = 1`.
 //!
 //! `P` is symmetric positive definite for `μ > 0` and `C_stab > 0`.
 
+mod blocks;
+#[cfg(any(test, feature = "descriptor"))]
+mod csr;
 #[cfg(feature = "descriptor")]
 mod descriptor;
+mod exec;
 mod ff;
-mod geom;
-mod lindh;
+pub(crate) mod geom;
+mod held;
+pub(crate) mod lindh;
+mod scalar;
 mod select;
+mod solve;
 
 #[cfg(feature = "descriptor")]
 pub(crate) use descriptor::DescriptorState;
 #[cfg(feature = "descriptor")]
 pub use descriptor::{DescriptorParams, DescriptorPrecon};
+pub(crate) use exec::Exec;
 pub(crate) use ff::FfState;
-pub use ff::{AngleTerm, BondTerm, DihedralTerm, Ff, FfParams, FfTerms, MorseTerm, bonded_terms};
+pub use ff::{
+    AngleTerm, BondTerm, DihedralTerm, Ff, FfParams, FfTerms, MorseTerm, bonded_terms,
+    bonded_terms_in_cell,
+};
+pub(crate) use held::{Follow, Held};
 pub(crate) use lindh::LindhState;
 pub use lindh::{Ghost, Lindh, LindhParams};
 pub use select::{GeometryKind, N_LINDH, OptimizerFamily, PreconChoice, select_precon};
@@ -80,7 +93,7 @@ pub enum PreconSpec<'a> {
         positions: ArrayView1<'a, f64>,
         /// Caller neighbour list. Indices lie in `0..N`.
         neighbours: &'a Neighbours,
-        /// `μ` `None` estimates the scale on the next step.
+        /// `μ` `None` leaves the energy scale to the session.
         params: &'a ExpParams,
     },
     /// Lindh model Hessian.
@@ -91,7 +104,7 @@ pub enum PreconSpec<'a> {
         z: &'a [i32],
         /// Frozen atoms. Their indices are not free-atom indices.
         ghosts: &'a [Ghost],
-        /// `μ` `None` estimates the scale on the next step.
+        /// `μ` `None` leaves the energy scale to the session.
         params: &'a LindhParams,
     },
     /// Bonded metric. Unit constants are a geometric metric. The
@@ -101,7 +114,7 @@ pub enum PreconSpec<'a> {
         positions: ArrayView1<'a, f64>,
         /// Harmonic bonds and angles, Morse bonds, harmonic torsions.
         terms: FfTerms<'a>,
-        /// `μ` `None` estimates the scale on the next step.
+        /// `μ` `None` leaves the energy scale to the session.
         params: &'a FfParams,
     },
     /// Scale-normalized Riemannian descriptor pullback metric
@@ -140,44 +153,42 @@ pub enum PreconSpec<'a> {
     },
 }
 
-use crate::vecops::Dot2;
-use std::mem::size_of_val;
+use crate::vecops::{Dot2, contiguous_slice};
+use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
 use ndarray::{Array1, Array2, ArrayView1};
 
 use crate::error::{Error, Result};
+use crate::frozen::FrozenMask;
+use blocks::Blocks;
+#[cfg(any(test, feature = "descriptor"))]
+use csr::Csr;
+use exec::Crew;
+use geom::Lattice;
+use held::{Rebuild, Scale};
+use scalar::{AnchorRow, BondRow, ScalarCsr};
+use solve::{Restricted, Spd, Workspace};
 
-/// Default relative residual tolerance `||r||_2 / ||b||_2` for preconditioner
-/// PCG solves (Packwood et al. 2016; Makri, Ortner, and Kermode 2019).
+/// Default residual of a linear solve with a metric, `||r||_2 / ||b||_2`.
 pub const DEFAULT_PRECON_RTOL: f64 = 1.0e-8;
 
-/// Relaxed relative residual accepted when PCG reaches its iteration cap.
-const FALLBACK_PRECON_RTOL: f64 = 1.0e-6;
-
-/// Largest `||r_0||_2 / ||b||_2` ratio at which a Rayleigh-projected warm
-/// start is retained over a cold zero start.
-const WARM_START_MAX_RATIO: f64 = 0.95;
+/// The default in a session that finds the energy scale itself.
+const MODEL_RTOL: f64 = 1.0e-3;
 
 /// Sine-probe amplitude in units of `r_nn` (Packwood et al. 2016, Eq. 15).
 const SINE_PROBE_SCALE: f64 = 1.0e-2;
 
-/// Fixed diagonal atom-block size for [`ExpPcKind::BlockIc0`].
-const IC_BLOCK_ATOMS: usize = 1024;
+/// Pairs whose distances or weights are worth another thread.
+const PAIR_PIECE: usize = 2_048;
 
-/// Smallest atom count that runs multi-threaded when the caller explicitly sets `threads >= 2`.
-const EXPLICIT_PAR_MIN_ATOMS: usize = 32;
-
-/// Atom chunk width for parallel matrix-vector and block-Jacobi rows (`64` atoms = `192` floats).
-const MATVEC_ATOM_CHUNK: usize = 64;
-
-/// Pair chunk width for parallel bond-distance and exponential-weight evaluation.
-const PAIR_PAR_CHUNK: usize = 512;
+/// Relative difference up to which the distances of the two directions of a pair
+/// belong to one image. It leaves room for distances in single precision.
+const SAME_IMAGE: f64 = 1.0e-5;
 
 #[cfg(test)]
 const TEST_HOLD_R_NN: f64 = 1_000_000_000.0;
-// 4096 * eps = 2^-40, the power-of-two multiple of machine epsilon nearest
-// the previous absolute residual cutoff used by these in-module PCG solves.
+/// 4096 * eps = 2^-40, the residual of the solves whose bits are pinned here.
 #[cfg(test)]
 const TEST_PCG_SOLVE_RTOL: f64 = 4096.0 * f64::EPSILON;
 
@@ -186,17 +197,28 @@ const TEST_PCG_SOLVE_RTOL: f64 = 4096.0 * f64::EPSILON;
 ///
 /// Pairs are atom indices into a length-`3 N` coordinate vector in C
 /// order. A list that stores both `(i, j)` and `(j, i)` is stored once.
-/// An empty `r` means Cartesian distances from the positions passed to
-/// [`Exp::assemble`]. `anchor` is a bond from a free atom to an atom
-/// with no coordinate in the vector: it contributes to that atom's
-/// diagonal only.
+///
+/// With distances in `r` every entry is one image of a pair. A pair that
+/// reaches several images in a small cell has an entry for each of them, and
+/// their weights add up. The order of the indices tells the two directions of a
+/// bond apart, so a list of one direction names the atoms of a pair in the same
+/// order for all of its images. An entry `(i, i)` is an atom and its own image.
+/// They move together and have no bond, but their distance counts for `r_nn`.
+///
+/// With an empty `r` a pair counts once, and [`Exp`] measures it at the point of
+/// each assembly: to the nearest image in the cell of [`ExpParams`], or in a
+/// straight line without a cell. A cell so small that a pair has several images
+/// below the cutoff needs the distances of all of them.
+///
+/// `anchor` is a bond from a free atom to an atom with no coordinate in the
+/// vector. It contributes to that atom's diagonal only.
 #[derive(Clone, Debug, Default)]
 pub struct Neighbours {
     /// First atom of each pair.
     pub i: Vec<usize>,
     /// Second atom of each pair.
     pub j: Vec<usize>,
-    /// Pair distances. Empty selects Cartesian distances.
+    /// Distance of each entry. Empty measures the nearest images.
     pub r: Vec<f64>,
     /// `(atom, distance)` bonds to atoms outside the coordinate vector.
     pub anchor: Vec<(usize, f64)>,
@@ -223,8 +245,8 @@ pub enum ExpPcKind {
 ///
 /// Defaults are the paper's generic choice: `A = 3`, `C_stab = 0.1`,
 /// `μ` and `r_nn` computed from the geometry, no extra cutoff beyond
-/// the supplied list, [`DEFAULT_PRECON_RTOL`] relative PCG tolerance,
-/// warm starts enabled, and [`ExpPcKind::BlockIc0`] preconditioning.
+/// the supplied list, warm starts enabled, and [`ExpPcKind::BlockIc0`]
+/// preconditioning.
 #[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct ExpParams {
@@ -232,18 +254,28 @@ pub struct ExpParams {
     pub a: f64,
     /// Diagonal stabilization `C_stab`. Must be positive.
     pub c_stab: f64,
-    /// Energy scale `μ`. `None` estimates it from the objective.
+    /// Energy scale `μ`. `None` leaves it to the session, see
+    /// [`crate::Solver::set_precon`].
     pub mu: Option<f64>,
-    /// Nearest-neighbour distance. `None` uses [`nearest_neighbour_distance`].
+    /// Nearest-neighbour distance. `None` takes it from the neighbour list, as
+    /// [`nearest_neighbour_distance`] does, with the images of the cell.
     pub r_nn: Option<f64>,
     /// Drop pairs with `r >= r_cut`. `None` keeps every supplied pair.
     pub r_cut: Option<f64>,
-    /// Reestimate `μ` whenever the matrix is rebuilt.
+    /// Assemble the matrix and probe `μ` at every step, with one more gradient
+    /// each time. A supplied [`Self::mu`] then serves only until a probe gives a
+    /// scale.
     pub recalc_mu: bool,
-    /// Lattice lengths `(Lx, Ly, Lz)` for the sine probe.
-    /// `None` uses the span of the supplied positions. A nonpositive
-    /// component falls back to that span.
+    /// Edges of an orthorhombic cell along x, y and z. A nonpositive length
+    /// leaves its axis open.
+    ///
+    /// The cell gives a pair without a distance its nearest image, and it is the
+    /// period of the sine probe. Along an open axis the probe takes the span of
+    /// the positions.
     pub lengths: Option<[f64; 3]>,
+    /// Lattice vectors in rows. A zero row leaves its axis open. Set this or
+    /// [`Self::lengths`], not both.
+    pub cell: Option<[[f64; 3]; 3]>,
     /// Replace a finite energy-scale estimate below 1 with 1.
     ///
     /// ASE 3.29.0 `Exp.estimate_mu` does this when `mu < 1.0`
@@ -251,15 +283,18 @@ pub struct ExpParams {
     /// is off, so a positive estimate below 1 is kept. A caller-supplied
     /// [`Self::mu`] is not replaced.
     pub floor_mu: bool,
-    /// Relative residual tolerance `||r||_2 / ||b||_2` of the PCG solve.
-    pub rtol: f64,
+    /// Residual `||r||_2 / ||b||_2` at which a solve ends. `None` is 1e-3 in a
+    /// session that finds the energy scale itself, where a closer solve with the
+    /// model saves no step. For a session with a supplied [`Self::mu`] and for a
+    /// matrix on its own it is [`DEFAULT_PRECON_RTOL`].
+    pub rtol: Option<f64>,
     /// Reuse the previous PCG solution via Rayleigh projection when helpful.
     pub warm_start: bool,
     /// Inner preconditioner for the PCG solve on `P = A ⊗ I_3`.
     pub pc: ExpPcKind,
-    /// Worker threads for preconditioner assembly and PCG. `None` is serial
-    /// (`1` thread) unless called inside a multi-thread Rayon pool; `Some(1)`
-    /// forces serial execution.
+    /// Threads for the assembly and the solves, the calling one included.
+    /// `None` is serial, except inside of a Rayon pool, whose threads it takes.
+    /// `Some(1)` is always serial.
     pub threads: Option<usize>,
 }
 
@@ -271,8 +306,9 @@ with_setters!(ExpParams {
     with_r_cut => r_cut: opt f64,
     with_recalc_mu => recalc_mu: val bool,
     with_lengths => lengths: opt [f64; 3],
+    with_cell => cell: opt [[f64; 3]; 3],
     with_floor_mu => floor_mu: val bool,
-    with_rtol => rtol: val f64,
+    with_rtol => rtol: opt f64,
     with_warm_start => warm_start: val bool,
     with_pc => pc: val ExpPcKind,
     with_threads => threads: opt usize,
@@ -288,8 +324,9 @@ impl Default for ExpParams {
             r_cut: None,
             recalc_mu: false,
             lengths: None,
+            cell: None,
             floor_mu: false,
-            rtol: DEFAULT_PRECON_RTOL,
+            rtol: None,
             warm_start: true,
             pc: ExpPcKind::BlockIc0,
             threads: None,
@@ -297,236 +334,221 @@ impl Default for ExpParams {
     }
 }
 
-#[derive(Clone, Debug, Default)]
-pub(super) struct Exec {
-    threads: Option<usize>,
-    #[cfg(feature = "par")]
-    pool: Option<Arc<rayon::ThreadPool>>,
-}
-
-impl Exec {
-    pub(super) fn new(threads: Option<usize>) -> Result<Self> {
-        if matches!(threads, Some(0)) {
-            return Err(Error::Precon {
-                what: "thread count is zero",
-            });
-        }
-        #[cfg(feature = "par")]
-        let pool = match threads {
-            Some(t) if t >= 2 => {
-                if rayon::current_thread_index().is_some() && rayon::current_num_threads() == t {
-                    None
-                } else {
-                    rayon::ThreadPoolBuilder::new()
-                        .num_threads(t)
-                        .build()
-                        .ok()
-                        .map(Arc::new)
-                }
-            }
-            _ => None,
-        };
-        Ok(Self {
-            threads,
-            #[cfg(feature = "par")]
-            pool,
-        })
+impl ExpParams {
+    fn settings(&self) -> Result<Settings> {
+        Settings::new(self.rtol, self.warm_start, self.threads)
     }
 
-    #[inline]
-    pub(super) fn install<R>(&self, f: impl FnOnce() -> R + Send) -> R
-    where
-        R: Send,
-    {
-        #[cfg(feature = "par")]
-        if let Some(pool) = &self.pool {
-            return pool.install(f);
-        }
-        f()
-    }
-
-    /// Worker count for a kernel over `atoms` atoms with ambient gate `gate`.
-    /// Returns `1` whenever execution stays serial.
-    #[inline]
-    pub(super) fn workers(&self, atoms: usize, gate: usize) -> usize {
-        match self.threads {
-            Some(t) if t <= 1 => 1,
-            Some(t) => {
-                if atoms >= EXPLICIT_PAR_MIN_ATOMS {
-                    t
-                } else {
-                    1
-                }
-            }
-            None => {
-                if gate == usize::MAX || atoms < gate {
-                    return 1;
-                }
-                #[cfg(feature = "par")]
-                {
-                    if rayon::current_thread_index().is_some() {
-                        let t = rayon::current_num_threads();
-                        if t >= 2 {
-                            return t;
-                        }
-                    }
-                }
-                1
-            }
-        }
-    }
-
-    /// Worker count for an outer multi-image batch, independent of atom gate.
-    #[inline]
-    fn batch_workers(&self) -> usize {
-        match self.threads {
-            Some(t) if t <= 1 => 1,
-            Some(t) => t,
-            None => {
-                #[cfg(feature = "par")]
-                {
-                    if rayon::current_thread_index().is_some() {
-                        let t = rayon::current_num_threads();
-                        if t >= 2 {
-                            return t;
-                        }
-                    }
-                }
-                1
-            }
-        }
+    fn lattice(&self) -> Result<Lattice> {
+        Lattice::of(self.cell, self.lengths)
     }
 }
 
+/// How a metric solves, and the threads it works on.
 #[derive(Clone, Debug)]
-struct Ic0Subblock {
-    atoms: usize,
-    row_ptr: Vec<usize>,
-    col_idx: Vec<u16>,
-    val: Vec<f32>,
-    inv_d: Vec<f64>,
-}
-
-#[derive(Clone, Debug)]
-struct BlockIc0 {
-    blocks: Vec<Ic0Subblock>,
-}
-
-/// Scalar `N × N` CSR graph representing `P = A ⊗ I_3` on `3 N` coordinates.
-#[derive(Clone, Debug)]
-struct ScalarCsr {
-    n_atoms: usize,
-    row_ptr: Vec<usize>,
-    col_idx: Vec<u32>,
-    val: Vec<f64>,
-    diag: Vec<f64>,
-    ic0: Option<BlockIc0>,
-    apply_gate: usize,
-    solve_gate: usize,
-}
-
-#[derive(Clone, Debug)]
-struct Csr {
-    n: usize,
-    row_ptr: Vec<usize>,
-    col_idx: Vec<usize>,
-    val: Vec<f64>,
-    diag: Vec<f64>,
-    /// Optional per-atom symmetric `3 × 3` inverse `[m00, m01, m02, m11, m12, m22]`.
-    inv_block3: Option<Vec<[f64; 6]>>,
-    /// Atom count at which `apply` may use the `par` pool.
-    apply_gate: usize,
-    /// Atom count at which the solve's products may use the `par` pool.
-    solve_gate: usize,
-}
-
-#[derive(Clone, Debug)]
-enum SparseOp {
-    Iso3(ScalarCsr),
-    General(Csr),
-}
-
-#[derive(Default, Debug)]
-struct PcgWork {
-    x: Vec<f64>,
-    r: Vec<f64>,
-    z: Vec<f64>,
-    p: Vec<f64>,
-    ap: Vec<f64>,
-    last_x: Vec<f64>,
-    has_last: bool,
-}
-
-/// Sparse SPD metric. `apply` is `P v`. `solve` is `P x = rhs`.
-#[derive(Clone, Debug)]
-pub(crate) struct Metric {
-    op: Arc<SparseOp>,
-    work: Arc<Mutex<PcgWork>>,
-    rtol: f64,
+pub(crate) struct Settings {
+    /// `None` is [`DEFAULT_PRECON_RTOL`].
+    rtol: Option<f64>,
     warm_start: bool,
     exec: Exec,
 }
 
+impl Settings {
+    fn new(rtol: Option<f64>, warm_start: bool, threads: Option<usize>) -> Result<Self> {
+        if rtol.is_some_and(|rtol| !(rtol.is_finite() && rtol > 0.0)) {
+            return Err(Error::Precon {
+                what: "rtol is not positive",
+            });
+        }
+        Ok(Self {
+            rtol,
+            warm_start,
+            exec: Exec::new(threads)?,
+        })
+    }
+
+    /// The default solve on the threads of `exec`.
+    pub(crate) fn on(exec: Exec) -> Self {
+        Self {
+            rtol: None,
+            warm_start: true,
+            exec,
+        }
+    }
+
+    /// The solve in a session that finds the energy scale itself.
+    fn of_a_model(self) -> Self {
+        Self {
+            rtol: self.rtol.or(Some(MODEL_RTOL)),
+            ..self
+        }
+    }
+}
+
+/// The stored form of a metric.
+#[derive(Clone, Debug)]
+enum Matrix {
+    /// One row for each atom, which holds for its three components.
+    Scalar(ScalarCsr),
+    /// One row of 3 by 3 blocks for each atom.
+    Blocks(Blocks),
+    /// One row for each coordinate.
+    #[cfg(any(test, feature = "descriptor"))]
+    Rows(Csr),
+}
+
+impl Matrix {
+    fn spd(&self) -> &dyn Spd {
+        match self {
+            Self::Scalar(matrix) => matrix,
+            Self::Blocks(matrix) => matrix,
+            #[cfg(any(test, feature = "descriptor"))]
+            Self::Rows(matrix) => matrix,
+        }
+    }
+
+    /// Atoms from which a product and a solve are worth more than one thread.
+    fn gates(&self) -> (usize, usize) {
+        match self {
+            Self::Scalar(_) => (N_PAR_EXP_APPLY, N_PAR_EXP_SOLVE),
+            _ => (N_PAR_LINDH_APPLY, N_PAR_LINDH_SOLVE),
+        }
+    }
+}
+
+/// Sparse SPD metric `P`, a multiple of a stored matrix. `apply` is `P v`.
+/// `solve` is `P x = rhs`.
+#[derive(Debug)]
+pub(crate) struct Metric {
+    matrix: Arc<Matrix>,
+    /// `P` is this multiple of `matrix`.
+    scale: f64,
+    settings: Settings,
+    /// Vectors of the solves with `matrix`.
+    work: Arc<Mutex<Workspace>>,
+    /// Coordinates that do not move. `P` has zero rows and columns there.
+    still: Arc<[usize]>,
+}
+
+/// A clone shares the matrix and has vectors of its own, so its solves neither
+/// wait for the ones of another clone nor start from them.
+impl Clone for Metric {
+    fn clone(&self) -> Self {
+        Self {
+            work: Arc::default(),
+            ..self.shared()
+        }
+    }
+}
+
 impl Metric {
-    fn from_scalar_csr(csr: ScalarCsr, rtol: f64, warm_start: bool, exec: Exec) -> Self {
+    fn new(matrix: Matrix, settings: Settings) -> Self {
         Self {
-            op: Arc::new(SparseOp::Iso3(csr)),
-            work: Arc::new(Mutex::new(PcgWork::default())),
-            rtol,
-            warm_start,
-            exec,
+            matrix: Arc::new(matrix),
+            scale: 1.0,
+            settings,
+            work: Arc::default(),
+            still: Arc::default(),
         }
     }
 
-    fn from_general_csr(csr: Csr, rtol: f64, warm_start: bool, exec: Exec) -> Self {
+    pub(crate) fn of_blocks(blocks: Blocks, settings: Settings) -> Self {
+        Self::new(Matrix::Blocks(blocks), settings)
+    }
+
+    /// The same metric for another part of one solver. Both work with one set of
+    /// vectors, so a solve of one starts from the last solution of the other.
+    pub(crate) fn shared(&self) -> Self {
         Self {
-            op: Arc::new(SparseOp::General(csr)),
-            work: Arc::new(Mutex::new(PcgWork::default())),
-            rtol,
-            warm_start,
-            exec,
+            matrix: Arc::clone(&self.matrix),
+            scale: self.scale,
+            settings: self.settings.clone(),
+            work: Arc::clone(&self.work),
+            still: Arc::clone(&self.still),
         }
     }
 
-    pub(crate) fn set_exec(&mut self, exec: Exec) {
-        self.exec = exec;
+    pub(crate) fn set_exec(&mut self, exec: &Exec) {
+        self.settings.exec = exec.clone();
     }
 
-    #[cfg(feature = "descriptor")]
-    fn general_csr(&self) -> Option<&Csr> {
-        match self.op.as_ref() {
-            SparseOp::General(csr) => Some(csr),
-            SparseOp::Iso3(_) => None,
+    /// Leaves out the coordinates that `mask` marks. `P` has zero rows and
+    /// columns there, so a solution is zero on them. The other coordinates are
+    /// held by them as by a wall.
+    fn freeze(&mut self, mask: &[u8]) {
+        let mask = FrozenMask::new(Some(mask), self.dim());
+        let still: Arc<[usize]> = mask.map_or_else(Arc::default, |mask| mask.slots().collect());
+        if self.still != still {
+            self.still = still;
+            // The last solution belongs to another matrix.
+            self.work = Arc::default();
         }
+    }
+
+    /// The stored matrix between the coordinates that move.
+    fn spd(&self) -> Restricted<'_> {
+        Restricted {
+            matrix: self.matrix.spd(),
+            still: &self.still,
+        }
+    }
+
+    /// `v` with zeros in the coordinates that do not move.
+    fn moving<'v>(&self, v: impl Into<Cow<'v, [f64]>>) -> Cow<'v, [f64]> {
+        let mut v = v.into();
+        if !self.still.is_empty() && v.len() == self.dim() {
+            self.spd().clear(0, v.to_mut());
+        }
+        v
     }
 
     pub(crate) fn dim(&self) -> usize {
-        self.op.dim()
+        self.matrix.spd().order()
     }
 
-    pub(crate) fn stored_nonzeros(&self) -> usize {
-        self.op.stored_nonzeros()
+    fn stored_nonzeros(&self) -> usize {
+        self.spd().stored_nonzeros()
     }
 
-    pub(crate) fn csr_bytes(&self) -> usize {
-        self.op.csr_bytes()
+    fn csr_bytes(&self) -> usize {
+        self.spd().csr_bytes()
     }
 
+    pub(crate) fn to_dense(&self) -> Array2<f64> {
+        self.spd().to_dense() * self.scale
+    }
+
+    /// Threads that a product or a solve keeps busy. One below `gate` atoms.
+    fn hands(&self, gate: usize) -> usize {
+        if self.dim() / 3 < gate {
+            1
+        } else {
+            solve::hands(&self.spd())
+        }
+    }
+
+    /// Runs `work` on the threads of the metric from `gate` atoms on.
+    fn run<R>(&self, gate: usize, work: impl FnOnce(Crew) -> R) -> R {
+        self.settings.exec.run(self.hands(gate), work)
+    }
+
+    /// `y = P x`. Both have the order of the matrix.
+    pub(crate) fn product(&self, x: &[f64], y: &mut [f64]) {
+        let (gate, _) = self.matrix.gates();
+        let x = self.moving(x);
+        self.run(gate, |crew| solve::product(&self.spd(), &x, y, crew));
+        if self.scale != 1.0 {
+            for v in y {
+                *v *= self.scale;
+            }
+        }
+    }
+
+    /// `P v`. Zeros when `v` has another length.
     pub(crate) fn apply(&self, v: ArrayView1<f64>) -> Array1<f64> {
-        let n = self.dim();
-        let mut y = vec![0.0; n];
-        if v.len() == n {
-            let owned;
-            let slice = match v.as_slice() {
-                Some(s) => s,
-                None => {
-                    owned = v.to_vec();
-                    &owned
-                }
-            };
-            self.exec.install(|| {
-                self.op.matvec(slice, &mut y, &self.exec);
-            });
+        let mut y = vec![0.0; self.dim()];
+        if v.len() == y.len() {
+            self.product(&contiguous_slice(v), &mut y);
         }
         Array1::from_vec(y)
     }
@@ -536,118 +558,97 @@ impl Metric {
     }
 
     pub(crate) fn solve_counted(&self, rhs: ArrayView1<f64>) -> Option<(Array1<f64>, usize)> {
-        if rhs.len() != self.dim() {
-            return None;
-        }
-        let owned;
-        let rhs_slice = match rhs.as_slice() {
-            Some(s) => s,
-            None => {
-                owned = rhs.to_vec();
-                &owned
-            }
-        };
-        let exec = &self.exec;
-        let res = exec.install(|| match self.work.try_lock() {
-            Ok(mut guard) => solve_pcg_op(
-                &self.op,
-                rhs_slice,
-                self.rtol,
-                self.warm_start,
-                self.warm_start,
-                exec,
-                &mut guard,
-            ),
-            Err(_) => {
-                let mut local = PcgWork::default();
-                solve_pcg_op(
-                    &self.op, rhs_slice, self.rtol, false, false, exec, &mut local,
-                )
-            }
-        });
-        res.map(|(x, iters)| (Array1::from_vec(x), iters))
+        self.solve_on(&self.settings.exec, rhs)
     }
 
-    pub(crate) fn solve_iterations(&self, rhs: ArrayView1<f64>) -> Option<usize> {
-        if rhs.len() != self.dim() {
-            return None;
-        }
-        let owned;
-        let rhs_slice = match rhs.as_slice() {
-            Some(s) => s,
-            None => {
-                owned = rhs.to_vec();
-                &owned
-            }
-        };
-        let exec = &self.exec;
-        exec.install(|| {
-            let mut local = PcgWork::default();
-            solve_pcg_op(
-                &self.op, rhs_slice, self.rtol, false, false, exec, &mut local,
-            )
-            .map(|(_, n)| n)
+    /// One solve on the threads of `exec` with the vectors of the metric. While
+    /// another thread solves with them, it takes new ones and starts from zero.
+    fn solve_on(&self, exec: &Exec, rhs: ArrayView1<f64>) -> Option<(Array1<f64>, usize)> {
+        let (_, gate) = self.matrix.gates();
+        exec.run(self.hands(gate), |crew| match self.work.try_lock() {
+            Ok(mut work) => self.solve_in(rhs, self.settings.warm_start, &mut work, crew),
+            Err(_) => self.solve_in(rhs, false, &mut Workspace::default(), crew),
         })
     }
 
-    pub(crate) fn to_dense(&self) -> Array2<f64> {
-        self.op.to_dense()
+    fn solve_in(
+        &self,
+        rhs: ArrayView1<f64>,
+        warm: bool,
+        work: &mut Workspace,
+        crew: Crew,
+    ) -> Option<(Array1<f64>, usize)> {
+        let rhs = self.moving(contiguous_slice(rhs));
+        let rtol = self.settings.rtol.unwrap_or(DEFAULT_PRECON_RTOL);
+        let (x, steps) = solve::solve_pcg(&self.spd(), &rhs, rtol, warm, work, crew)?;
+        Some((Array1::from_vec(self.descaled(x)?), steps))
     }
 
-    /// `μ P`. Lindh and FF assemble the model at scale 1 and apply the
-    /// estimated energy scale here, the same place Exp folds `μ` into
-    /// the matrix.
-    pub(crate) fn scaled(&self, mu: f64) -> Self {
-        let op = match &*self.op {
-            SparseOp::Iso3(csr) => {
-                let mut next = csr.clone();
-                for v in &mut next.val {
-                    *v *= mu;
-                }
-                for d in &mut next.diag {
-                    *d *= mu;
-                }
-                if let Some(ic0) = &mut next.ic0 {
-                    let root = mu.sqrt();
-                    let root_f32 = root as f32;
-                    for block in &mut ic0.blocks {
-                        for lv in &mut block.val {
-                            *lv *= root_f32;
-                        }
-                        for inv in &mut block.inv_d {
-                            *inv /= root;
-                        }
-                    }
-                }
-                SparseOp::Iso3(next)
+    /// Steps of a solve from zero. The last solution stays.
+    pub(crate) fn solve_iterations(&self, rhs: ArrayView1<f64>) -> Option<usize> {
+        let (_, gate) = self.matrix.gates();
+        let solved = self.run(gate, |crew| {
+            self.solve_in(rhs, false, &mut Workspace::default(), crew)
+        });
+        solved.map(|(_, steps)| steps)
+    }
+
+    /// An approximate `P^-1 b`, see [`solve::solve_loosely`].
+    pub(crate) fn solve_loosely(&self, b: &[f64], rtol: f64, limit: usize) -> Option<Vec<f64>> {
+        let (_, gate) = self.matrix.gates();
+        let b = self.moving(b);
+        let solved = self.run(gate, |crew| {
+            solve::solve_loosely(&self.spd(), &b, rtol, limit, crew)
+        });
+        self.descaled(solved?)
+    }
+
+    /// The solution with this metric for the solution `x` with the stored
+    /// matrix. `None` when a number overflows.
+    fn descaled(&self, mut x: Vec<f64>) -> Option<Vec<f64>> {
+        if self.scale != 1.0 {
+            for v in &mut x {
+                *v /= self.scale;
             }
-            SparseOp::General(csr) => {
-                let mut next = csr.clone();
-                for v in &mut next.val {
-                    *v *= mu;
-                }
-                for d in &mut next.diag {
-                    *d *= mu;
-                }
-                if let Some(blocks) = &mut next.inv_block3 {
-                    let inv_mu = 1.0 / mu;
-                    for b in blocks {
-                        for entry in b {
-                            *entry *= inv_mu;
-                        }
-                    }
-                }
-                SparseOp::General(next)
-            }
-        };
+        }
+        x.iter().all(|v| v.is_finite()).then_some(x)
+    }
+
+    /// This metric times `mu`. The last solution of its vectors stays usable,
+    /// because it belongs to the stored matrix.
+    pub(crate) fn scaled(mut self, mu: f64) -> Self {
+        self.scale *= mu;
+        self
+    }
+
+    /// The stored matrix as a metric.
+    fn unit(&self) -> Self {
         Self {
-            op: Arc::new(op),
-            work: Arc::new(Mutex::new(PcgWork::default())),
-            rtol: self.rtol,
-            warm_start: self.warm_start,
-            exec: self.exec.clone(),
+            scale: 1.0,
+            ..self.shared()
         }
     }
+}
+
+fn positive(diagonal: &[f64]) -> bool {
+    diagonal.iter().all(|d| d.is_finite() && *d > 0.0)
+}
+
+fn usable_mu(mu: Option<f64>) -> Result<Option<f64>> {
+    if let Some(mu) = mu
+        && !(mu.is_finite() && mu > 0.0)
+    {
+        return Err(Error::Precon {
+            what: "mu is not positive",
+        });
+    }
+    Ok(mu)
+}
+
+/// Largest finite entry of the nearest-neighbour distances of the atoms.
+fn largest_finite(nearest: &[f64]) -> Option<f64> {
+    let finite = nearest.iter().copied().filter(|d| d.is_finite());
+    finite.reduce(f64::max)
 }
 
 /// Assembled exponential preconditioner `P`.
@@ -658,19 +659,18 @@ pub struct Exp {
     metric: Metric,
 }
 
-/// Session copy of the neighbour list and the current factor.
+/// Session copy of the neighbour list and the metric built with it.
 #[derive(Clone, Debug)]
 pub(crate) struct ExpState {
     neighbours: Neighbours,
     params: ExpParams,
-    mu: Option<f64>,
+    lattice: Lattice,
     r_nn: f64,
-    matrix: Option<Exp>,
     /// `r_nn` is filled from the first real geometry.
     r_nn_pending: bool,
-    /// Positions of the last assembly. The matrix is held while the
-    /// largest atomic move stays within `r_nn / 2`.
-    built_at: Option<Array1<f64>>,
+    held: Held,
+    /// Positions that the list belongs to, see [`Self::hold`].
+    listed_at: Option<Array1<f64>>,
 }
 
 impl Exp {
@@ -684,57 +684,27 @@ impl Exp {
         mu: f64,
         r_nn: f64,
     ) -> Result<Self> {
-        if !(mu.is_finite() && mu > 0.0) {
-            return Err(Error::Precon {
-                what: "mu is not positive",
-            });
-        }
-        if !(r_nn.is_finite() && r_nn > 0.0) {
-            return Err(Error::Precon {
-                what: "r_nn is not positive",
-            });
-        }
-        if !(params.c_stab.is_finite() && params.c_stab > 0.0) {
-            return Err(Error::Precon {
-                what: "c_stab is not positive",
-            });
-        }
-        if !params.a.is_finite() {
-            return Err(Error::Precon {
-                what: "A is not finite",
-            });
-        }
-        if !(params.rtol.is_finite() && params.rtol > 0.0) {
-            return Err(Error::Precon {
-                what: "rtol is not positive",
-            });
-        }
-        let exec = Exec::new(params.threads)?;
-        let natoms = atom_count(positions)?;
-        if u32::try_from(natoms).is_err() {
-            return Err(Error::Precon {
-                what: "atom count exceeds u32 index range",
-            });
-        }
-        let csr = exec.install(|| -> Result<ScalarCsr> {
-            let (pairs, anchors) = bonds(natoms, positions, neighbours, params.r_cut, &exec)?;
-            Ok(build_scalar_csr(
-                natoms,
-                &pairs,
-                &anchors,
-                mu,
-                params.a,
-                r_nn,
-                params.c_stab,
-                params.pc,
-                &exec,
-            ))
-        })?;
-        Ok(Self {
-            mu,
-            r_nn,
-            metric: Metric::from_scalar_csr(csr, params.rtol, params.warm_start, exec),
-        })
+        let (settings, lattice) = (params.settings()?, params.lattice()?);
+        Self::assemble_on(positions, neighbours, params, &lattice, mu, r_nn, settings)
+    }
+
+    fn assemble_on(
+        positions: ArrayView1<f64>,
+        neighbours: &Neighbours,
+        params: &ExpParams,
+        lattice: &Lattice,
+        mu: f64,
+        r_nn: f64,
+        settings: Settings,
+    ) -> Result<Self> {
+        let exec = &settings.exec;
+        let graph = assemble_graph(positions, neighbours, params, lattice, mu, r_nn, exec)?;
+        Ok(Self::of_graph(graph, mu, r_nn, settings))
+    }
+
+    fn of_graph(graph: ScalarCsr, mu: f64, r_nn: f64, settings: Settings) -> Self {
+        let metric = Metric::new(Matrix::Scalar(graph), settings);
+        Self { mu, r_nn, metric }
     }
 
     /// Assemble one [`Exp`] metric per image in deterministic slice order.
@@ -748,26 +718,23 @@ impl Exp {
         mu: f64,
         r_nn: f64,
     ) -> Result<Vec<Self>> {
-        let outer = Exec::new(params.threads)?;
-        let workers = outer.batch_workers();
-        if workers <= 1 || images.len() < 2 {
-            let mut out = Vec::with_capacity(images.len());
-            for &(pos, neigh) in images {
-                out.push(Self::assemble(pos, neigh, params, mu, r_nn)?);
-            }
-            return Ok(out);
-        }
-        let mut inner = params.clone();
-        inner.threads = Some(1);
-        let built = ordered_map_batch(&outer, images.len(), workers, |idx| {
-            let (pos, neigh) = images[idx];
-            Self::assemble(pos, neigh, &inner, mu, r_nn)
-        });
-        let mut out = Vec::with_capacity(built.len());
-        for item in built {
-            out.push(item?);
-        }
-        Ok(out)
+        let (settings, lattice) = (params.settings()?, params.lattice()?);
+        let own = settings.exec.share(images.len());
+        let graph = |k: usize| {
+            let (positions, neighbours) = images[k];
+            assemble_graph(positions, neighbours, params, &lattice, mu, r_nn, &own)
+        };
+        let atoms: usize = images.iter().map(|(x, _)| x.len() / 3).sum();
+        let hands = if atoms < N_PAR_ASSEMBLE {
+            1
+        } else {
+            images.len()
+        };
+        let graphs = settings
+            .exec
+            .run(hands, |crew| crew.map(images.len(), graph));
+        let metric = |graph| Self::of_graph(graph, mu, r_nn, settings.clone());
+        graphs.into_iter().map(|graph| graph.map(metric)).collect()
     }
 
     /// Solve `P_m x_m = rhs_m` across a slice of per-image metrics in
@@ -785,70 +752,35 @@ impl Exp {
                 what: "batch metric and rhs counts differ",
             });
         }
-        let outer = Exec::new(threads)?;
-        let workers = outer.batch_workers();
-        if workers <= 1 || metrics.len() < 2 {
-            let mut out = Vec::with_capacity(metrics.len());
-            for (m, &b) in metrics.iter().zip(rhs.iter()) {
-                match m.solve(b) {
-                    Some(x) => out.push(x),
-                    None => return Ok(None),
-                }
-            }
-            return Ok(Some(out));
-        }
-        let solved = ordered_map_batch(&outer, metrics.len(), workers, |idx| {
-            metrics[idx].solve(rhs[idx])
-        });
-        let mut out = Vec::with_capacity(solved.len());
-        for item in solved {
-            match item {
-                Some(x) => out.push(x),
-                None => return Ok(None),
-            }
-        }
-        Ok(Some(out))
-    }
-
-    pub(crate) fn metric(&self) -> &Metric {
-        &self.metric
-    }
-
-    pub(crate) fn set_exec(&mut self, exec: Exec) {
-        self.metric.set_exec(exec);
+        let exec = Exec::new(threads)?;
+        let own = exec.share(metrics.len());
+        let solve = |k: usize| metrics[k].metric.solve_on(&own, rhs[k]);
+        let atoms: usize = metrics.iter().map(|m| m.dim() / 3).sum();
+        let hands = if atoms < N_PAR_EXP_SOLVE {
+            1
+        } else {
+            metrics.len()
+        };
+        let solved = exec.run(hands, |crew| crew.map(metrics.len(), solve));
+        let solutions = solved.into_iter().map(|found| found.map(|(x, _)| x));
+        Ok(solutions.collect())
     }
 
     /// Diagonal SPD matrix. Jacobi PCG inverts it in one iteration.
     #[cfg(test)]
     pub(crate) fn diagonal(diag: &[f64]) -> Self {
         let n = diag.len();
-        let mut row_ptr = Vec::with_capacity(n + 1);
-        let mut col_idx = Vec::with_capacity(n);
-        let mut val = Vec::with_capacity(n);
-        row_ptr.push(0);
-        for (i, &d) in diag.iter().enumerate() {
-            col_idx.push(i);
-            val.push(d);
-            row_ptr.push(i + 1);
-        }
+        let rows = Csr {
+            n,
+            row_ptr: (0..=n).collect(),
+            col_idx: (0..n).collect(),
+            val: diag.to_vec(),
+            diag: diag.to_vec(),
+        };
         Self {
             mu: 1.0,
             r_nn: TEST_HOLD_R_NN,
-            metric: Metric::from_general_csr(
-                Csr {
-                    n,
-                    row_ptr,
-                    col_idx,
-                    val,
-                    diag: diag.to_vec(),
-                    inv_block3: None,
-                    apply_gate: N_PAR_EXP_APPLY,
-                    solve_gate: N_PAR_EXP_SOLVE,
-                },
-                DEFAULT_PRECON_RTOL,
-                true,
-                Exec::default(),
-            ),
+            metric: Metric::new(Matrix::Rows(rows), Settings::on(Exec::default())),
         }
     }
 
@@ -891,6 +823,10 @@ impl Exp {
     /// Solve `P x = rhs`. `None` when the iterate is not a descent-quality
     /// solution (the matrix is not SPD on the Krylov subspace, or the
     /// residual stalls).
+    ///
+    /// Of several threads that solve with one metric at the same time, only one
+    /// can start from the last solution, so the last digits depend on the
+    /// timing. A clone keeps a last solution of its own.
     #[must_use]
     pub fn solve(&self, rhs: ArrayView1<f64>) -> Option<Array1<f64>> {
         self.metric.solve(rhs)
@@ -922,34 +858,17 @@ impl ExpState {
         neighbours: &Neighbours,
         params: &ExpParams,
     ) -> Result<Self> {
-        let natoms = atom_count(positions)?;
-        let _ = natoms;
-        let _ = Exec::new(params.threads)?;
-        if neighbours.i.len() != neighbours.j.len() {
-            return Err(Error::Precon {
-                what: "neighbour index arrays differ in length",
-            });
-        }
-        if !neighbours.r.is_empty() && neighbours.r.len() != neighbours.i.len() {
-            return Err(Error::Precon {
-                what: "neighbour distances do not match the pair list",
-            });
-        }
-        let r_nn = resolve_r_nn(positions, neighbours, params)?;
-        let mut state = Self {
-            neighbours: neighbours.clone(),
-            params: params.clone(),
-            mu: None,
-            r_nn,
-            matrix: None,
-            r_nn_pending: false,
-            built_at: None,
-        };
-        if let Some(mu) = params.mu {
-            let matrix = Exp::assemble(positions, neighbours, params, mu, r_nn)?;
-            state.mu = Some(matrix.mu());
-            state.matrix = Some(matrix);
-            state.built_at = Some(positions.to_owned());
+        atom_count(positions)?;
+        check_lists(neighbours)?;
+        let lattice = params.lattice()?;
+        let r_nn = resolve_r_nn(positions, neighbours, params, &lattice)?;
+        let mut state = Self::listed(neighbours.clone(), params.clone(), r_nn)?;
+        if params.mu.is_some() {
+            let settings = state.held.settings.clone();
+            let unit =
+                Exp::assemble_on(positions, neighbours, params, &lattice, 1.0, r_nn, settings)?;
+            state.held.seed((unit.metric, r_nn), positions);
+            state.listed_at = Some(positions.to_owned());
         }
         Ok(state)
     }
@@ -959,87 +878,59 @@ impl ExpState {
     /// the step.
     #[cfg(feature = "capi")]
     pub(crate) fn deferred(neighbours: Neighbours, params: ExpParams) -> Result<Self> {
-        let _ = Exec::new(params.threads)?;
-        if neighbours.i.len() != neighbours.j.len() {
-            return Err(Error::Precon {
-                what: "neighbour index arrays differ in length",
-            });
-        }
-        if !neighbours.r.is_empty() && neighbours.r.len() != neighbours.i.len() {
-            return Err(Error::Precon {
-                what: "neighbour distances do not match the pair list",
-            });
-        }
-        if !(params.a.is_finite() && params.c_stab.is_finite() && params.c_stab > 0.0) {
+        check_lists(&neighbours)?;
+        if !(params.a.is_finite() && positive(&[params.c_stab])) {
             return Err(Error::Precon {
                 what: "A or c_stab is not usable",
             });
         }
-        if !(params.rtol.is_finite() && params.rtol > 0.0) {
-            return Err(Error::Precon {
-                what: "rtol is not positive",
-            });
-        }
-        if let Some(mu) = params.mu
-            && !(mu.is_finite() && mu > 0.0)
-        {
-            return Err(Error::Precon {
-                what: "mu is not positive",
-            });
-        }
-        let (r_nn, r_nn_pending) = match params.r_nn {
-            Some(r) => (r, false),
-            None => (1.0, true),
-        };
-        if !(r_nn.is_finite() && r_nn > 0.0) {
+        let r_nn = params.r_nn.unwrap_or(1.0);
+        if !positive(&[r_nn]) {
             return Err(Error::Precon {
                 what: "r_nn is not positive",
             });
         }
-        let mu = params.mu;
+        let r_nn_pending = params.r_nn.is_none();
         Ok(Self {
-            neighbours,
-            params,
-            mu,
-            r_nn,
-            matrix: None,
             r_nn_pending,
-            built_at: None,
+            ..Self::listed(neighbours, params, r_nn)?
         })
     }
 
-    pub(crate) fn set_threads(&mut self, threads: Option<usize>) -> Result<()> {
-        let exec = Exec::new(threads)?;
-        self.params.threads = threads;
-        if let Some(matrix) = &mut self.matrix {
-            matrix.set_exec(exec);
-        }
-        Ok(())
+    /// The list without a matrix.
+    fn listed(neighbours: Neighbours, params: ExpParams, r_nn: f64) -> Result<Self> {
+        let rebuild = match (params.recalc_mu, neighbours.r.is_empty()) {
+            (true, _) => Rebuild::Always,
+            (false, true) => Rebuild::Cheap,
+            // The weights come from the distances of the caller.
+            (false, false) => Rebuild::Constant,
+        };
+        let (settings, lattice) = (params.settings()?, params.lattice()?);
+        let mut scale = Scale::new(params.mu, params.recalc_mu)?;
+        scale.floor = params.floor_mu;
+        Ok(Self {
+            held: Held::new(settings, params.threads, rebuild, scale),
+            neighbours,
+            params,
+            lattice,
+            r_nn,
+            r_nn_pending: false,
+            listed_at: None,
+        })
     }
 
-    #[cfg(feature = "capi")]
+    #[cfg(all(test, feature = "capi"))]
     pub(crate) fn threads(&self) -> Option<usize> {
-        self.params.threads
-    }
-
-    pub(crate) fn mu(&self) -> Option<f64> {
-        self.mu
+        self.held.threads()
     }
 
     /// The next estimate uses the ASE cap when `on` is true.
     pub(crate) fn set_floor_mu(&mut self, on: bool) {
-        self.params.floor_mu = on;
+        self.held.scale.floor = on;
     }
 
-    pub(crate) fn matrix(&self) -> Option<&Exp> {
-        self.matrix.as_ref()
-    }
-
-    /// Rebuild `P` at `positions` when the hold has lapsed.
-    ///
-    /// Estimates `μ` when it is unset or [`ExpParams::recalc_mu`] is set.
-    /// `grad_here` is `∇E(positions)`. `Ok(true)` means the matrix was
-    /// replaced. `Ok(false)` means the previous matrix is still in use.
+    /// Brings `P` to `positions`, see [`Held::refresh`]. `grad_here` is
+    /// `∇E(positions)`.
     pub(crate) fn refresh<G>(
         &mut self,
         positions: ArrayView1<f64>,
@@ -1047,75 +938,57 @@ impl ExpState {
         grad: G,
     ) -> Result<bool>
     where
-        G: Fn(ArrayView1<f64>) -> Array1<f64>,
+        G: FnMut(ArrayView1<f64>) -> Array1<f64>,
     {
         if self.r_nn_pending
-            && let Some(r) = nearest_neighbour_distance(positions, &self.neighbours)
+            && let Some(r) = nearest_neighbour(positions, &self.neighbours, &self.lattice)
         {
             self.r_nn = r;
             self.r_nn_pending = false;
+            self.held.forget_place();
         }
-        if self.hold(positions) {
-            return Ok(false);
+        if !self.hold(positions) {
+            self.listed_at = Some(positions.to_owned());
         }
-        let need_mu = self.mu.is_none() || self.params.recalc_mu;
-        if need_mu {
-            match estimate_mu_with(
-                positions,
-                &self.neighbours,
-                &self.params,
-                self.r_nn,
-                Some(grad_here),
-                grad,
-            ) {
-                Ok(mu) => self.mu = Some(mu),
-                Err(_) => {
-                    if self.mu.is_none() {
-                        self.mu = Some(1.0);
-                    }
-                }
-            }
-        }
-        let mu = *self.mu.get_or_insert(1.0);
-        self.matrix = Some(Exp::assemble(
+        let (neighbours, params, lattice) = (&self.neighbours, &self.params, &self.lattice);
+        let (settings, r_nn) = (self.held.settings.clone(), self.r_nn);
+        self.held.refresh(
             positions,
-            &self.neighbours,
-            &self.params,
-            mu,
-            self.r_nn,
-        )?);
-        self.built_at = Some(positions.to_owned());
-        Ok(true)
+            grad_here,
+            |unit, r_nn| probe_ratio(unit, positions, r_nn, lattice, Some(grad_here), grad),
+            || {
+                let unit =
+                    Exp::assemble_on(positions, neighbours, params, lattice, 1.0, r_nn, settings)?;
+                Ok((unit.metric, r_nn))
+            },
+        )
     }
 
+    /// Whether the neighbour list still serves `positions`. It does until an
+    /// atom has moved `r_nn / 2` from where the caller made it, or from where
+    /// the metric went on with it after that.
     pub(crate) fn hold(&self, positions: ArrayView1<f64>) -> bool {
-        if self.r_nn_pending || self.matrix.is_none() || self.mu.is_none() || self.params.recalc_mu
-        {
-            return false;
-        }
-        self.built_at.as_ref().is_some_and(|prev| {
-            !needs_rebuild(max_atom_displacement(prev.view(), positions), self.r_nn)
-        })
+        let near = |at: &Array1<f64>| {
+            !needs_rebuild(max_atom_displacement(at.view(), positions), self.r_nn)
+        };
+        !self.r_nn_pending
+            && !self.params.recalc_mu
+            && self.held.metric().is_some()
+            && self.listed_at.as_ref().is_some_and(near)
     }
 
     /// A diagonal metric that refresh will not replace. For the
     /// preconditioned-CG unit test.
     #[cfg(test)]
     pub(crate) fn holding_diagonal(diag: &[f64], positions: ArrayView1<f64>) -> Self {
-        Self {
-            neighbours: Neighbours::default(),
-            params: ExpParams {
-                mu: Some(1.0),
-                r_nn: Some(TEST_HOLD_R_NN),
-                recalc_mu: false,
-                ..ExpParams::default()
-            },
-            mu: Some(1.0),
-            r_nn: TEST_HOLD_R_NN,
-            matrix: Some(Exp::diagonal(diag)),
-            r_nn_pending: false,
-            built_at: Some(positions.to_owned()),
-        }
+        let params = ExpParams::default().with_mu(1.0).with_r_nn(TEST_HOLD_R_NN);
+        let listed = Self::listed(Neighbours::default(), params, TEST_HOLD_R_NN);
+        let mut state = listed.expect("parameters");
+        state.held.rebuild = Rebuild::Constant;
+        let unit = Exp::diagonal(diag).metric;
+        state.held.seed((unit, TEST_HOLD_R_NN), positions);
+        state.listed_at = Some(positions.to_owned());
+        state
     }
 }
 
@@ -1140,11 +1013,12 @@ pub fn max_atom_displacement(previous: ArrayView1<f64>, current: ArrayView1<f64>
     best
 }
 
-/// Whether `P` should be reassembled.
+/// Whether a matrix that is kept over several steps should be reassembled.
 ///
 /// Packwood et al. 2016 rebuild the exponential metric when the largest
 /// atomic move since the last assembly exceeds half the nearest-neighbour
 /// distance. Lindh and FF use the same rule. `scale` is that distance.
+/// [`crate::Solver::set_precon`] tells which sessions keep a matrix.
 /// A nonpositive or nonfinite scale, or a nonfinite displacement, rebuilds.
 #[must_use]
 pub fn needs_rebuild(max_atom_displacement: f64, scale: f64) -> bool {
@@ -1164,26 +1038,54 @@ pub(crate) enum Slot {
 }
 
 impl Slot {
-    pub(crate) fn metric(&self) -> Option<&Metric> {
+    /// The metric as an error message names it.
+    pub(crate) fn name(&self) -> &'static str {
         match self {
-            Self::Exp(state) => state.matrix().map(Exp::metric),
-            Self::Lindh(state) => state.metric(),
-            Self::Ff(state) => state.metric(),
+            Self::Exp(_) => "the exponential preconditioner",
+            Self::Lindh(_) => "the Lindh preconditioner",
+            Self::Ff(_) => "the force-field preconditioner",
             #[cfg(feature = "descriptor")]
-            Self::Descriptor(state) => state.metric(),
+            Self::Descriptor(_) => "the descriptor preconditioner",
         }
     }
 
-    /// `Ok(true)` when the installed matrix was replaced.
+    pub(crate) fn held(&self) -> &Held {
+        match self {
+            Self::Exp(state) => &state.held,
+            Self::Lindh(state) => &state.held,
+            Self::Ff(state) => &state.held,
+            #[cfg(feature = "descriptor")]
+            Self::Descriptor(state) => &state.held,
+        }
+    }
+
+    pub(crate) fn held_mut(&mut self) -> &mut Held {
+        match self {
+            Self::Exp(state) => &mut state.held,
+            Self::Lindh(state) => &mut state.held,
+            Self::Ff(state) => &mut state.held,
+            #[cfg(feature = "descriptor")]
+            Self::Descriptor(state) => &mut state.held,
+        }
+    }
+
+    pub(crate) fn metric(&self) -> Option<&Metric> {
+        self.held().metric()
+    }
+
+    /// Brings the metric to `positions`, where the gradient is `grad_here`, as
+    /// closely as `follow` asks for. `Ok(true)` when the matrix was replaced.
     pub(crate) fn refresh<G>(
         &mut self,
         positions: ArrayView1<f64>,
         grad_here: &Array1<f64>,
+        follow: Follow,
         grad: G,
     ) -> Result<bool>
     where
-        G: Fn(ArrayView1<f64>) -> Array1<f64>,
+        G: FnMut(ArrayView1<f64>) -> Array1<f64>,
     {
+        self.held_mut().follow = follow;
         match self {
             Self::Exp(state) => state.refresh(positions, grad_here, grad),
             Self::Lindh(state) => state.refresh(positions, grad_here, grad),
@@ -1193,24 +1095,10 @@ impl Slot {
         }
     }
 
-    pub(crate) fn scale(&self) -> Option<f64> {
-        match self {
-            Self::Exp(state) => state.mu(),
-            Self::Lindh(state) => state.mu(),
-            Self::Ff(state) => state.mu(),
-            #[cfg(feature = "descriptor")]
-            Self::Descriptor(state) => state.mu(),
-        }
-    }
-
-    pub(crate) fn set_threads(&mut self, threads: Option<usize>) -> Result<()> {
-        match self {
-            Self::Exp(state) => state.set_threads(threads),
-            Self::Lindh(state) => state.set_threads(threads),
-            Self::Ff(state) => state.set_threads(threads),
-            #[cfg(feature = "descriptor")]
-            Self::Descriptor(state) => state.set_threads(threads),
-        }
+    /// Goes on with the last step of the metric that this one replaces.
+    pub(crate) fn continue_from(&mut self, old: &mut Self) {
+        let same_kind = std::mem::discriminant(self) == std::mem::discriminant(old);
+        self.held_mut().continue_from(old.held_mut(), same_kind);
     }
 }
 
@@ -1218,51 +1106,53 @@ impl Slot {
 /// that atom's nearest-neighbour distance.
 ///
 /// Distances come from `neighbours.r` when it is populated, otherwise
-/// from Cartesian positions. Anchor bonds count.
+/// from Cartesian positions without a cell. Anchor bonds count, and so does
+/// the distance of an atom from its own image.
 #[must_use]
 pub fn nearest_neighbour_distance(
     positions: ArrayView1<f64>,
     neighbours: &Neighbours,
 ) -> Option<f64> {
+    let open = Lattice::orthorhombic(None).ok()?;
+    nearest_neighbour(positions, neighbours, &open)
+}
+
+/// [`nearest_neighbour_distance`] with the images of `lattice` for a list
+/// without distances.
+fn nearest_neighbour(
+    positions: ArrayView1<f64>,
+    neighbours: &Neighbours,
+    lattice: &Lattice,
+) -> Option<f64> {
     let natoms = positions.len() / 3;
     if natoms == 0 || positions.len() != 3 * natoms {
         return None;
     }
-    let mut min_d = vec![f64::INFINITY; natoms];
-    let cartesian = neighbours.r.is_empty();
-    for k in 0..neighbours.i.len() {
-        let i = neighbours.i[k];
-        let j = neighbours.j[k];
-        if i >= natoms || j >= natoms || i == j {
+    let mut nearest = vec![f64::INFINITY; natoms];
+    let mut found = |atom: usize, r: f64| {
+        if r.is_finite() && r > 0.0 {
+            nearest[atom] = nearest[atom].min(r);
+        }
+    };
+    let measured = !neighbours.r.is_empty();
+    for (k, (&i, &j)) in neighbours.i.iter().zip(&neighbours.j).enumerate() {
+        if i.max(j) >= natoms || (i == j && !measured) {
             continue;
         }
-        let r = if cartesian {
-            cartesian_distance(positions, i, j)
-        } else {
-            match neighbours.r.get(k) {
-                Some(&val) => val,
-                None => f64::NAN,
-            }
+        let r = match neighbours.r.get(k) {
+            Some(r) => *r,
+            None if measured => f64::NAN,
+            None => distance(positions, lattice, i, j),
         };
-        if r.is_finite() && r > 0.0 {
-            min_d[i] = min_d[i].min(r);
-            min_d[j] = min_d[j].min(r);
-        }
+        found(i, r);
+        found(j, r);
     }
     for &(atom, r) in &neighbours.anchor {
-        if atom < natoms && r.is_finite() && r > 0.0 {
-            min_d[atom] = min_d[atom].min(r);
+        if atom < natoms {
+            found(atom, r);
         }
     }
-    let mut acc = 0.0_f64;
-    let mut any = false;
-    for d in min_d {
-        if d.is_finite() {
-            acc = acc.max(d);
-            any = true;
-        }
-    }
-    any.then_some(acc)
+    largest_finite(&nearest)
 }
 
 /// Sine probe `v` of equation (15).
@@ -1317,66 +1207,76 @@ pub fn estimate_mu<G>(
 where
     G: Fn(ArrayView1<f64>) -> Array1<f64>,
 {
-    let r_nn = resolve_r_nn(positions, neighbours, params)?;
-    estimate_mu_with(positions, neighbours, params, r_nn, None, grad)
+    let lattice = params.lattice()?;
+    let r_nn = resolve_r_nn(positions, neighbours, params, &lattice)?;
+    // The probe takes one product and no solve, so it needs no factor.
+    let plain = params.clone().with_pc(ExpPcKind::Jacobi);
+    let unit = Exp::assemble(positions, neighbours, &plain, 1.0, r_nn)?;
+    let ratio = probe_ratio(&unit.metric, positions, r_nn, &lattice, None, grad)?;
+    finish_mu(ratio, params.floor_mu)
 }
 
-fn estimate_mu_with<G>(
+/// `vᵀ (∇E(x+v) - ∇E(x)) / vᵀ P v` for the [`sine_probe`] `v` with the period of
+/// `lattice` and a metric `P` at scale 1. `v` is zero in the coordinates that
+/// `P` leaves out. `grad_here` is `∇E(x)` when the caller has it.
+fn probe_ratio<G>(
+    metric: &Metric,
     positions: ArrayView1<f64>,
-    neighbours: &Neighbours,
-    params: &ExpParams,
     r_nn: f64,
+    lattice: &Lattice,
     grad_here: Option<&Array1<f64>>,
-    grad: G,
+    mut grad: G,
 ) -> Result<f64>
 where
-    G: Fn(ArrayView1<f64>) -> Array1<f64>,
+    G: FnMut(ArrayView1<f64>) -> Array1<f64>,
 {
-    let p1 = Exp::assemble(positions, neighbours, params, 1.0, r_nn)?;
-    let v = sine_probe(positions, r_nn, params.lengths);
-    let g0 = match grad_here {
-        Some(g) if g.len() == positions.len() => g.clone(),
-        _ => grad(positions),
+    let check = |gradient: &Array1<f64>| {
+        if gradient.len() == positions.len() {
+            return Ok(());
+        }
+        Err(Error::Precon {
+            what: "gradient length does not match positions",
+        })
     };
-    if g0.len() != positions.len() {
-        return Err(Error::Precon {
-            what: "gradient length does not match positions",
-        });
+    let computed;
+    let here = match grad_here {
+        Some(here) => here,
+        None => {
+            computed = grad(positions);
+            &computed
+        }
+    };
+    check(here)?;
+    let v = sine_probe(positions, r_nn, Some(lattice.extents()));
+    let v = Array1::from_vec(metric.moving(v.to_vec()).into_owned());
+    let there = grad((&positions + &v).view());
+    check(&there)?;
+    let mut numerator = crate::vecops::Acc::new();
+    for ((there, here), v) in there.iter().zip(here).zip(&v) {
+        numerator.add_prod(there - here, *v);
     }
-    let mut shifted = positions.to_owned();
-    shifted += &v;
-    let g1 = grad(shifted.view());
-    if g1.len() != positions.len() {
-        return Err(Error::Precon {
-            what: "gradient length does not match positions",
-        });
-    }
-    let mut num = crate::vecops::Acc::new();
-    for i in 0..positions.len() {
-        num.add_prod(g1[i] - g0[i], v[i]);
-    }
-    let num = num.value();
-    let pv = p1.apply(v.view());
-    let den = v.dot2(&pv);
-    // Reject cancellation at machine precision relative to the dot-product terms.
-    let den_scale = v.iter().zip(&pv).map(|(a, b)| (a * b).abs()).sum::<f64>();
-    if !(den.is_finite()
-        && den_scale.is_finite()
-        && den.abs() > f64::EPSILON * den_scale
-        && num.is_finite())
+    let numerator = numerator.value();
+    let pv = metric.apply(v.view());
+    let denominator = v.dot2(&pv);
+    // A denominator of the size of its rounding error counts as zero.
+    let size: f64 = v.iter().zip(&pv).map(|(a, b)| (a * b).abs()).sum();
+    if !(numerator.is_finite()
+        && denominator.is_finite()
+        && size.is_finite()
+        && denominator.abs() > f64::EPSILON * size)
     {
         return Err(Error::Precon {
             what: "mu estimate denominator vanished",
         });
     }
-    finish_mu(num / den, params.floor_mu)
+    Ok(numerator / denominator)
 }
 
 /// A finite ratio below 1 becomes 1 when `floor` is set.
 ///
 /// The comparison is the one in ASE 3.29.0 `Exp.estimate_mu`: `mu < 1.0`.
 /// A ratio that is not finite, and a nonpositive ratio with the floor
-/// off, is the same error as before.
+/// off, is an error.
 fn finish_mu(mu: f64, floor: bool) -> Result<f64> {
     if floor && mu.is_finite() && mu < 1.0 {
         return Ok(1.0);
@@ -1389,66 +1289,11 @@ fn finish_mu(mu: f64, floor: bool) -> Result<f64> {
     Ok(mu)
 }
 
-/// `μ = vᵀ (∇E(x+v) - ∇E(x)) / vᵀ P v` for a model already at scale 1.
-///
-/// The probe is [`sine_probe`]. A nonpositive ratio is an error. The
-/// session then keeps the previous scale, or `1` if it has none.
-pub(crate) fn model_scale<G>(
-    metric: &Metric,
-    positions: ArrayView1<f64>,
-    r_nn: f64,
-    lengths: Option<[f64; 3]>,
-    grad_here: &Array1<f64>,
-    grad: G,
-) -> Result<f64>
-where
-    G: Fn(ArrayView1<f64>) -> Array1<f64>,
-{
-    if grad_here.len() != positions.len() {
-        return Err(Error::Precon {
-            what: "gradient length does not match positions",
-        });
-    }
-    let v = sine_probe(positions, r_nn, lengths);
-    let mut shifted = positions.to_owned();
-    shifted += &v;
-    let g1 = grad(shifted.view());
-    if g1.len() != positions.len() {
-        return Err(Error::Precon {
-            what: "gradient length does not match positions",
-        });
-    }
-    let mut num = crate::vecops::Acc::new();
-    for i in 0..positions.len() {
-        num.add_prod(g1[i] - grad_here[i], v[i]);
-    }
-    let num = num.value();
-    let pv = metric.apply(v.view());
-    let den = v.dot2(&pv);
-    // Reject cancellation at machine precision relative to the dot-product terms.
-    let den_scale = v.iter().zip(&pv).map(|(a, b)| (a * b).abs()).sum::<f64>();
-    if !(den.is_finite()
-        && den_scale.is_finite()
-        && den.abs() > f64::EPSILON * den_scale
-        && num.is_finite())
-    {
-        return Err(Error::Precon {
-            what: "mu estimate denominator vanished",
-        });
-    }
-    let mu = num / den;
-    if !(mu.is_finite() && mu > 0.0) {
-        return Err(Error::Precon {
-            what: "mu estimate is not positive",
-        });
-    }
-    Ok(mu)
-}
-
 fn resolve_r_nn(
     positions: ArrayView1<f64>,
     neighbours: &Neighbours,
     params: &ExpParams,
+    lattice: &Lattice,
 ) -> Result<f64> {
     if let Some(r) = params.r_nn {
         if !(r.is_finite() && r > 0.0) {
@@ -1458,10 +1303,7 @@ fn resolve_r_nn(
         }
         return Ok(r);
     }
-    if let Some(r) = nearest_neighbour_distance(positions, neighbours) {
-        return Ok(r);
-    }
-    Ok(1.0)
+    Ok(nearest_neighbour(positions, neighbours, lattice).unwrap_or(1.0))
 }
 
 fn atom_count(positions: ArrayView1<f64>) -> Result<usize> {
@@ -1487,25 +1329,18 @@ fn position_span(positions: ArrayView1<f64>) -> [f64; 3] {
     [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]
 }
 
-fn cartesian_distance(positions: ArrayView1<f64>, i: usize, j: usize) -> f64 {
-    let mut s = crate::vecops::Acc::new();
-    for a in 0..3 {
-        let d = positions[3 * i + a] - positions[3 * j + a];
-        s.add_prod(d, d);
+/// Distance of two atoms, the second one at its nearest image in `lattice`.
+fn distance(positions: ArrayView1<f64>, lattice: &Lattice, i: usize, j: usize) -> f64 {
+    let at = |atom: usize| [0, 1, 2].map(|axis| positions[3 * atom + axis]);
+    let mut square = crate::vecops::Acc::new();
+    for d in lattice.nearest(at(i), at(j)) {
+        square.add_prod(d, d);
     }
-    s.value().sqrt()
+    square.value().sqrt()
 }
 
-type BondRow = (usize, usize, f64);
-type AnchorRow = (usize, f64);
-
-fn bonds(
-    natoms: usize,
-    positions: ArrayView1<f64>,
-    neighbours: &Neighbours,
-    r_cut: Option<f64>,
-    exec: &Exec,
-) -> Result<(Vec<BondRow>, Vec<AnchorRow>)> {
+/// Whether the arrays of the list belong together.
+fn check_lists(neighbours: &Neighbours) -> Result<()> {
     if neighbours.i.len() != neighbours.j.len() {
         return Err(Error::Precon {
             what: "neighbour index arrays differ in length",
@@ -1516,80 +1351,109 @@ fn bonds(
             what: "neighbour distances do not match the pair list",
         });
     }
-    let cartesian = neighbours.r.is_empty();
-    let mut raw: Vec<(usize, usize, usize)> = Vec::with_capacity(neighbours.i.len());
-    let mut strictly_sorted = true;
-    let mut prev = (0usize, 0usize);
-    let mut have_prev = false;
-    for k in 0..neighbours.i.len() {
-        let i = neighbours.i[k];
-        let j = neighbours.j[k];
-        if i >= natoms || j >= natoms {
+    Ok(())
+}
+
+/// One entry of a neighbour list with `i < j`.
+#[derive(Clone, Copy)]
+struct Entry {
+    i: usize,
+    j: usize,
+    r: f64,
+    /// The list names the two atoms in the other order.
+    backward: bool,
+}
+
+impl Entry {
+    fn pair(&self) -> (usize, usize) {
+        (self.i, self.j)
+    }
+}
+
+/// Keeps one entry for every image of a pair. A list may give an image in both
+/// directions, with distances that differ in their last digits. The entries
+/// ascend by their pair and their distance.
+fn merge_directions(listed: &mut Vec<Entry>) {
+    // `listed[open..kept]` waits for the other direction.
+    let (mut kept, mut open) = (0, 0);
+    for next in 0..listed.len() {
+        let entry = listed[next];
+        let same_image = |other: &Entry| {
+            other.pair() == entry.pair() && entry.r - other.r <= SAME_IMAGE * entry.r
+        };
+        while open < kept && !same_image(&listed[open]) {
+            open += 1;
+        }
+        if open < kept && listed[open].backward != entry.backward {
+            open += 1;
+        } else {
+            listed[kept] = entry;
+            kept += 1;
+        }
+    }
+    listed.truncate(kept);
+}
+
+/// Calls `f` with every one of `bonds`.
+fn for_each_bond<T: Send>(exec: &Exec, bonds: &mut [T], f: impl Fn(&mut T) + Sync) {
+    exec.run(bonds.len().div_ceil(PAIR_PIECE), |crew| {
+        crew.each(bonds.chunks_mut(PAIR_PIECE), |_, bonds| {
+            bonds.iter_mut().for_each(&f);
+        });
+    });
+}
+
+/// The bonds between two atoms by pair and length, one for every image, and the
+/// bonds to atoms outside of the vector. A bond that reaches `r_cut`, or whose
+/// length is not positive and finite, is left out.
+fn bonds(
+    natoms: usize,
+    positions: ArrayView1<f64>,
+    neighbours: &Neighbours,
+    lattice: &Lattice,
+    r_cut: Option<f64>,
+    exec: &Exec,
+) -> Result<(Vec<BondRow>, Vec<AnchorRow>)> {
+    check_lists(neighbours)?;
+    let near = |r: f64| r.is_finite() && r > 0.0 && !r_cut.is_some_and(|cut| r >= cut);
+    let measured = !neighbours.r.is_empty();
+    let mut listed = Vec::with_capacity(neighbours.i.len());
+    for (k, (&i, &j)) in neighbours.i.iter().zip(&neighbours.j).enumerate() {
+        if i.max(j) >= natoms {
             return Err(Error::Precon {
                 what: "neighbour index is out of range",
             });
         }
-        if i == j {
-            continue;
+        let r = neighbours.r.get(k).copied();
+        // An atom and its own image move together and have no bond.
+        if i != j && r.is_none_or(near) {
+            listed.push(Entry {
+                i: i.min(j),
+                j: i.max(j),
+                r: r.unwrap_or(0.0),
+                backward: i > j,
+            });
         }
-        let (a, b) = if i < j { (i, j) } else { (j, i) };
-        if have_prev && (a, b) <= prev {
-            strictly_sorted = false;
-        }
-        prev = (a, b);
-        have_prev = true;
-        raw.push((a, b, k));
     }
-    if !strictly_sorted {
-        raw.sort_unstable();
-        raw.dedup_by(|x, y| x.0 == y.0 && x.1 == y.1);
-    }
-    let pairs = if exec.workers(natoms, N_PAR_ASSEMBLE) >= 2 && raw.len() >= 2 * PAIR_PAR_CHUNK {
-        let nchunks = raw.len().div_ceil(PAIR_PAR_CHUNK);
-        let parts = ordered_map_exec(exec, nchunks, natoms, N_PAR_ASSEMBLE, |c| {
-            let start = c * PAIR_PAR_CHUNK;
-            let end = (start + PAIR_PAR_CHUNK).min(raw.len());
-            let mut local = Vec::with_capacity(end - start);
-            for &(a, b, k) in &raw[start..end] {
-                let r = if cartesian {
-                    cartesian_distance(positions, a, b)
-                } else {
-                    neighbours.r[k]
-                };
-                if !(r.is_finite() && r > 0.0) {
-                    continue;
-                }
-                if r_cut.is_some_and(|cut| r >= cut) {
-                    continue;
-                }
-                local.push((a, b, r));
-            }
-            local
+    if !listed.is_sorted_by(|a, b| a.pair() < b.pair()) {
+        listed.sort_unstable_by(|a, b| {
+            let by_length = a.r.total_cmp(&b.r).then(a.backward.cmp(&b.backward));
+            a.pair().cmp(&b.pair()).then(by_length)
         });
-        let total: usize = parts.iter().map(Vec::len).sum();
-        let mut merged = Vec::with_capacity(total);
-        for part in parts {
-            merged.extend(part);
+        if measured {
+            merge_directions(&mut listed);
+        } else {
+            listed.dedup_by_key(|entry| entry.pair());
         }
-        merged
-    } else {
-        let mut pairs = Vec::with_capacity(raw.len());
-        for (a, b, k) in raw {
-            let r = if cartesian {
-                cartesian_distance(positions, a, b)
-            } else {
-                neighbours.r[k]
-            };
-            if !(r.is_finite() && r > 0.0) {
-                continue;
-            }
-            if r_cut.is_some_and(|cut| r >= cut) {
-                continue;
-            }
-            pairs.push((a, b, r));
-        }
-        pairs
-    };
+    }
+    if !measured {
+        for_each_bond(exec, &mut listed, |entry| {
+            entry.r = distance(positions, lattice, entry.i, entry.j);
+        });
+        listed.retain(|entry| near(entry.r));
+    }
+    let pairs = listed.iter().map(|entry| (entry.i, entry.j, entry.r));
+    let pairs = pairs.collect();
     let mut anchors = Vec::new();
     for &(atom, r) in &neighbours.anchor {
         if atom >= natoms {
@@ -1597,1153 +1461,99 @@ fn bonds(
                 what: "anchor index is out of range",
             });
         }
-        if !(r.is_finite() && r > 0.0) {
-            continue;
+        if near(r) {
+            anchors.push((atom, r));
         }
-        if r_cut.is_some_and(|cut| r >= cut) {
-            continue;
-        }
-        anchors.push((atom, r));
     }
     Ok((pairs, anchors))
+}
+
+/// `A` of the metric `P = A ⊗ I_3` at the scale `mu`, on the threads of `exec`
+/// from [`N_PAR_ASSEMBLE`] atoms on.
+fn assemble_graph(
+    positions: ArrayView1<f64>,
+    neighbours: &Neighbours,
+    params: &ExpParams,
+    lattice: &Lattice,
+    mu: f64,
+    r_nn: f64,
+    exec: &Exec,
+) -> Result<ScalarCsr> {
+    let refused = [
+        (!positive(&[mu]), "mu is not positive"),
+        (!positive(&[r_nn]), "r_nn is not positive"),
+        (!positive(&[params.c_stab]), "c_stab is not positive"),
+        (!params.a.is_finite(), "A is not finite"),
+    ];
+    if let Some((_, what)) = refused.into_iter().find(|(wrong, _)| *wrong) {
+        return Err(Error::Precon { what });
+    }
+    let natoms = atom_count(positions)?;
+    if u32::try_from(natoms).is_err() {
+        return Err(Error::Precon {
+            what: "atom count exceeds u32 index range",
+        });
+    }
+    let exec = if natoms < N_PAR_ASSEMBLE {
+        &Exec::Serial
+    } else {
+        exec
+    };
+    let r_cut = params.r_cut;
+    let (mut pairs, mut anchors) = bonds(natoms, positions, neighbours, lattice, r_cut, exec)?;
+    // The weight of a bond takes the place of its length.
+    let weight = |r: f64| weight(mu, params.a, r, r_nn);
+    for_each_bond(exec, &mut pairs, |(_, _, r)| *r = weight(*r));
+    for (_, r) in &mut anchors {
+        *r = weight(*r);
+    }
+    // The images of a pair add up to one entry of the matrix.
+    pairs.dedup_by(|image, bond| {
+        let same = (image.0, image.1) == (bond.0, bond.1);
+        if same {
+            bond.2 += image.2;
+        }
+        same
+    });
+    let shift = mu * params.c_stab;
+    let graph = ScalarCsr::assemble(natoms, &pairs, &anchors, shift, params.pc, exec);
+    Ok(graph)
 }
 
 fn weight(mu: f64, a: f64, r: f64, r_nn: f64) -> f64 {
     mu * crate::portable::exp(-a * (r / r_nn - 1.0))
 }
 
-/// Assemble the scalar `N × N` graph CSR `A` (`P = A ⊗ I_3`) directly from
-/// lexicographically sorted unique pairs `(i < j)`.
-fn build_scalar_csr(
-    natoms: usize,
-    pairs: &[(usize, usize, f64)],
-    anchors: &[(usize, f64)],
-    mu: f64,
-    a: f64,
-    r_nn: f64,
-    c_stab: f64,
-    pc: ExpPcKind,
-    exec: &Exec,
-) -> ScalarCsr {
-    let mut diag = vec![mu * c_stab; natoms];
-    let mut lower_deg = vec![0usize; natoms];
-    let mut upper_deg = vec![0usize; natoms];
-    let mut weights = vec![0.0; pairs.len()];
-    par_chunks_mut_exec(
-        exec,
-        &mut weights,
-        PAIR_PAR_CHUNK,
-        natoms,
-        N_PAR_ASSEMBLE,
-        |c, out| {
-            let base = c * PAIR_PAR_CHUNK;
-            for (offset, slot) in out.iter_mut().enumerate() {
-                let (_, _, r) = pairs[base + offset];
-                *slot = weight(mu, a, r, r_nn);
-            }
-        },
-    );
-    for (&(i, j, _), &c) in pairs.iter().zip(weights.iter()) {
-        diag[i] += c;
-        diag[j] += c;
-        upper_deg[i] += 1;
-        lower_deg[j] += 1;
-    }
-    for &(atom, r) in anchors {
-        diag[atom] += weight(mu, a, r, r_nn);
-    }
-    let nnz = 2 * pairs.len() + natoms;
-    let mut row_ptr = Vec::with_capacity(natoms + 1);
-    row_ptr.push(0);
-    for i in 0..natoms {
-        let deg = lower_deg[i] + 1 + upper_deg[i];
-        row_ptr.push(row_ptr[i] + deg);
-    }
-    let mut col_idx = vec![0u32; nnz];
-    let mut val = vec![0.0; nnz];
-    let mut lower_cur = vec![0usize; natoms];
-    let mut upper_cur = vec![0usize; natoms];
-    let mut diag_pos = vec![0usize; natoms];
-    for i in 0..natoms {
-        lower_cur[i] = row_ptr[i];
-        let dp = row_ptr[i] + lower_deg[i];
-        diag_pos[i] = dp;
-        col_idx[dp] = i as u32;
-        val[dp] = diag[i];
-        upper_cur[i] = dp + 1;
-    }
-    for (&(i, j, _), &c) in pairs.iter().zip(weights.iter()) {
-        let up = upper_cur[i];
-        col_idx[up] = j as u32;
-        val[up] = -c;
-        upper_cur[i] = up + 1;
-
-        let lo = lower_cur[j];
-        col_idx[lo] = i as u32;
-        val[lo] = -c;
-        lower_cur[j] = lo + 1;
-    }
-    let ic0 = match pc {
-        ExpPcKind::BlockIc0 => {
-            build_block_ic0(natoms, &row_ptr, &diag_pos, &col_idx, &val, &diag, exec)
-        }
-        ExpPcKind::Jacobi => None,
-    };
-    ScalarCsr {
-        n_atoms: natoms,
-        row_ptr,
-        col_idx,
-        val,
-        diag,
-        ic0,
-        apply_gate: N_PAR_EXP_APPLY,
-        solve_gate: N_PAR_EXP_SOLVE,
-    }
-}
-
-fn factor_ic0_subblock(
-    b_start: usize,
-    b_end: usize,
-    row_ptr: &[usize],
-    diag_pos: &[usize],
-    col_idx: &[u32],
-    val: &[f64],
-    diag: &[f64],
-) -> Option<Ic0Subblock> {
-    let m = b_end - b_start;
-    if u16::try_from(m).is_err() {
-        return None;
-    }
-    let mut l_row_ptr = Vec::with_capacity(m + 1);
-    l_row_ptr.push(0);
-    let mut cap = 0usize;
-    for i in b_start..b_end {
-        for &c in &col_idx[row_ptr[i]..diag_pos[i]] {
-            if (c as usize) >= b_start {
-                cap += 1;
-            }
-        }
-    }
-    let mut l_col: Vec<u16> = Vec::with_capacity(cap);
-    let mut l_val: Vec<f32> = Vec::with_capacity(cap);
-    let mut inv_d = vec![0.0_f64; m];
-    let mut work = vec![0.0_f64; m];
-
-    for li in 0..m {
-        let i = b_start + li;
-        let row_start = l_col.len();
-        for k in row_ptr[i]..diag_pos[i] {
-            let j = col_idx[k] as usize;
-            if j >= b_start {
-                let lj = j - b_start;
-                work[lj] = val[k];
-                l_col.push(lj as u16);
-                l_val.push(0.0);
-            }
-        }
-        let row_end = l_col.len();
-        l_row_ptr.push(row_end);
-
-        for pos in row_start..row_end {
-            let lj = usize::from(l_col[pos]);
-            let mut dot_lj = 0.0_f64;
-            for p in l_row_ptr[lj]..l_row_ptr[lj + 1] {
-                let lk = usize::from(l_col[p]);
-                dot_lj += work[lk] * f64::from(l_val[p]);
-            }
-            let lij = (work[lj] - dot_lj) * inv_d[lj];
-            if !lij.is_finite() {
-                return None;
-            }
-            let lij_f32 = lij as f32;
-            l_val[pos] = lij_f32;
-            work[lj] = f64::from(lij_f32);
-        }
-
-        let mut diag_sq = diag[i];
-        for pos in row_start..row_end {
-            let lj = usize::from(l_col[pos]);
-            let w = work[lj];
-            diag_sq -= w * w;
-            work[lj] = 0.0;
-        }
-        if !(diag_sq.is_finite() && diag_sq > 0.0) {
-            return None;
-        }
-        inv_d[li] = 1.0 / diag_sq.sqrt();
-    }
-
-    Some(Ic0Subblock {
-        atoms: m,
-        row_ptr: l_row_ptr,
-        col_idx: l_col,
-        val: l_val,
-        inv_d,
-    })
-}
-
-fn build_block_ic0(
-    natoms: usize,
-    row_ptr: &[usize],
-    diag_pos: &[usize],
-    col_idx: &[u32],
-    val: &[f64],
-    diag: &[f64],
-    exec: &Exec,
-) -> Option<BlockIc0> {
-    let nblocks = natoms.div_ceil(IC_BLOCK_ATOMS);
-    let parts = ordered_map_exec(exec, nblocks, natoms, N_PAR_ASSEMBLE, |b| {
-        let b_start = b * IC_BLOCK_ATOMS;
-        let b_end = (b_start + IC_BLOCK_ATOMS).min(natoms);
-        factor_ic0_subblock(b_start, b_end, row_ptr, diag_pos, col_idx, val, diag)
-    });
-    let mut blocks = Vec::with_capacity(nblocks);
-    for item in parts {
-        blocks.push(item?);
-    }
-    Some(BlockIc0 { blocks })
-}
-
-#[inline]
-fn invert_spd3(d00: f64, d01: f64, d02: f64, d11: f64, d12: f64, d22: f64) -> Option<[f64; 6]> {
-    if !(d00.is_finite() && d00 > 0.0) {
-        return None;
-    }
-    let minor2 = d00 * d11 - d01 * d01;
-    let minor2_scale = d00.abs().max(d01.abs()).max(d11.abs());
-    // The leading 2×2 minor scales as s^2, so its floor is eps*s^2.
-    let minor2_floor = f64::EPSILON * minor2_scale * minor2_scale;
-    if !(minor2.is_finite() && minor2 > minor2_floor) {
-        return None;
-    }
-    let c00 = d11 * d22 - d12 * d12;
-    let c01 = d02 * d12 - d01 * d22;
-    let c02 = d01 * d12 - d02 * d11;
-    let c11 = d00 * d22 - d02 * d02;
-    let c12 = d01 * d02 - d00 * d12;
-    let c22 = minor2;
-    let det = d00 * c00 + d01 * c01 + d02 * c02;
-    // The determinant scales as s^3, so its floor is eps*s^3.
-    // Both comparisons are exactly scale-invariant for power-of-two scales.
-    let scale = d00
-        .abs()
-        .max(d01.abs())
-        .max(d02.abs())
-        .max(d11.abs())
-        .max(d12.abs())
-        .max(d22.abs());
-    let det_floor = f64::EPSILON * scale * scale * scale;
-    if !(det.is_finite() && det > det_floor) {
-        return None;
-    }
-    let inv = 1.0 / det;
-    let out = [
-        c00 * inv,
-        c01 * inv,
-        c02 * inv,
-        c11 * inv,
-        c12 * inv,
-        c22 * inv,
-    ];
-    out.iter().all(|v| v.is_finite()).then_some(out)
-}
-
-/// Record which free atoms share a 3×3 block, then scatter into that
-/// pattern. Memory is the stored nonzeros. Each row is summed from the
-/// terms that touch it, in the order those terms are presented, so a
-/// later parallel fill of the rows does not change the sum.
-struct BlockAccum {
-    n_atoms: usize,
-    partners: Vec<Vec<usize>>,
-    row_ptr: Vec<usize>,
-    col_idx: Vec<usize>,
-    val: Vec<f64>,
-}
-
-impl BlockAccum {
-    /// `partners[i]` lists other free atoms. `i` itself is added here.
-    fn new(n_atoms: usize, mut partners: Vec<Vec<usize>>) -> Self {
-        for (i, p) in partners.iter_mut().enumerate() {
-            p.push(i);
-            p.sort_unstable();
-            p.dedup();
-        }
-        let mut row_ptr = Vec::with_capacity(3 * n_atoms + 1);
-        let mut col_idx = Vec::new();
-        row_ptr.push(0);
-        for atom in 0..n_atoms {
-            let cols: Vec<usize> = partners[atom]
-                .iter()
-                .flat_map(|&b| [3 * b, 3 * b + 1, 3 * b + 2])
-                .collect();
-            for _d in 0..3 {
-                col_idx.extend_from_slice(&cols);
-                row_ptr.push(col_idx.len());
-            }
-        }
-        let nnz = col_idx.len();
-        Self {
-            n_atoms,
-            partners,
-            row_ptr,
-            col_idx,
-            val: vec![0.0; nnz],
-        }
-    }
-
-    /// Add `scale * g g^T` on the free atoms. A `None` index is a ghost.
-    fn add_rank1(&mut self, atoms: &[(Option<usize>, [f64; 3])], scale: f64) {
-        if !(scale.is_finite() && scale != 0.0) {
-            return;
-        }
-        let free: Vec<(usize, [f64; 3])> = atoms
-            .iter()
-            .copied()
-            .filter_map(|(i, g)| i.map(|i| (i, g)))
-            .collect();
-        let partners = &self.partners;
-        let row_ptr = &self.row_ptr;
-        let val = &mut self.val;
-        for &(ia, ga) in &free {
-            let plist = &partners[ia];
-            for d in 0..3 {
-                let start = row_ptr[3 * ia + d];
-                for &(ib, gb) in &free {
-                    if let Ok(p) = plist.binary_search(&ib) {
-                        let base = start + 3 * p;
-                        for e in 0..3 {
-                            val[base + e] += scale * ga[d] * gb[e];
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// Add `c` to every diagonal after the rank-1 terms.
-    fn add_stabilization(&mut self, c: f64) {
-        for atom in 0..self.n_atoms {
-            if let Ok(p) = self.partners[atom].binary_search(&atom) {
-                for d in 0..3 {
-                    let base = self.row_ptr[3 * atom + d] + 3 * p;
-                    self.val[base + d] += c;
-                }
-            }
-        }
-    }
-
-    fn finish(self, apply_gate: usize, solve_gate: usize, exec: &Exec) -> Csr {
-        let n = 3 * self.n_atoms;
-        let mut diag = vec![0.0; n];
-        for i in 0..n {
-            let s = self.row_ptr[i];
-            let e = self.row_ptr[i + 1];
-            if let Ok(k) = self.col_idx[s..e].binary_search(&i) {
-                diag[i] = self.val[s + k];
-            }
-        }
-        let partners = &self.partners;
-        let row_ptr = &self.row_ptr;
-        let val = &self.val;
-        let nchunks = self.n_atoms.div_ceil(MATVEC_ATOM_CHUNK);
-        let parts = ordered_map_exec(exec, nchunks, self.n_atoms, N_PAR_ASSEMBLE, |c| {
-            let start = c * MATVEC_ATOM_CHUNK;
-            let end = (start + MATVEC_ATOM_CHUNK).min(self.n_atoms);
-            let mut local = Vec::with_capacity(end - start);
-            for atom in start..end {
-                let Ok(p) = partners[atom].binary_search(&atom) else {
-                    return None;
-                };
-                let r0 = row_ptr[3 * atom] + 3 * p;
-                let r1 = row_ptr[3 * atom + 1] + 3 * p;
-                let r2 = row_ptr[3 * atom + 2] + 3 * p;
-                local.push(invert_spd3(
-                    val[r0],
-                    val[r0 + 1],
-                    val[r0 + 2],
-                    val[r1 + 1],
-                    val[r1 + 2],
-                    val[r2 + 2],
-                )?);
-            }
-            Some(local)
-        });
-        let mut inv_blocks = Vec::with_capacity(self.n_atoms);
-        let mut all_spd = true;
-        for part in parts {
-            match part {
-                Some(v) => inv_blocks.extend(v),
-                None => {
-                    all_spd = false;
-                    break;
-                }
-            }
-        }
-        let inv_block3 = all_spd.then_some(inv_blocks);
-        Csr {
-            n,
-            row_ptr: self.row_ptr,
-            col_idx: self.col_idx,
-            val: self.val,
-            diag,
-            inv_block3,
-            apply_gate,
-            solve_gate,
-        }
-    }
-}
-
-/// Push every free atom of a rank-1 term onto the partner lists.
-fn note_block(partners: &mut [Vec<usize>], atoms: &[(Option<usize>, [f64; 3])], scale: f64) {
-    if !(scale.is_finite() && scale != 0.0) {
-        return;
-    }
-    let ids: Vec<usize> = atoms.iter().filter_map(|a| a.0).collect();
-    for &i in &ids {
-        for &j in &ids {
-            partners[i].push(j);
-        }
-    }
-}
-
-/// Atom counts for the ambient `par` loops when `threads` is unset.
-///
-/// Serial (`threads = 1`) is the default outside an installed multi-thread
-/// Rayon pool, and `Some(1)` forces serial execution inside one. When
-/// `threads >= 2` is passed explicitly, multi-threaded kernels engage from
-/// 32 atoms.
-///
-/// Lindh and bonded-metric matvec ambient atom gate.
-pub const N_PAR_LINDH_APPLY: usize = 512;
-/// Lindh and bonded-metric PCG solve ambient atom gate.
-pub const N_PAR_LINDH_SOLVE: usize = 512;
-/// Exp scalar-graph matvec ambient atom gate.
-pub const N_PAR_EXP_APPLY: usize = 512;
-/// Exp block-IC(0) PCG solve ambient atom gate.
-pub const N_PAR_EXP_SOLVE: usize = 512;
-/// Preconditioner assembly ambient atom gate.
+/// Atoms from which a product with a [`Lindh`] or [`Ff`] metric is worth more
+/// than one thread. This and the gates below hold for the threads of a metric
+/// and for the Rayon pool of its caller. The bits are the same on both sides of
+/// a gate.
+pub const N_PAR_LINDH_APPLY: usize = 1_000;
+/// Atoms from which a solve with a [`Lindh`] or [`Ff`] metric is worth more than
+/// one thread.
+pub const N_PAR_LINDH_SOLVE: usize = 400;
+/// Atoms from which a product with an [`Exp`] metric is worth more than one
+/// thread.
+pub const N_PAR_EXP_APPLY: usize = 1_000;
+/// Atoms from which a solve with an [`Exp`] metric is worth more than one
+/// thread.
+pub const N_PAR_EXP_SOLVE: usize = 1_000;
+/// Atoms from which the assembly of an [`Exp`] metric is worth more than one
+/// thread.
 pub const N_PAR_ASSEMBLE: usize = 512;
 
-/// Fixed length of one dot-product chunk. The same chunks are used
-/// with and without the `par` feature.
-const DOT_CHUNK: usize = 1024;
-/// Smallest chunk count split across parallel tasks (`4 * 1024 = 4096` elements).
-const DOT_PAR_MIN_CHUNKS: usize = 4;
-
-/// Map `0..n` and keep index order under `exec`.
-pub(super) fn ordered_map_exec<T, F>(
-    exec: &Exec,
-    n: usize,
-    atoms: usize,
-    gate: usize,
-    f: F,
-) -> Vec<T>
-where
-    T: Send,
-    F: Fn(usize) -> T + Send + Sync,
-{
-    let workers = exec.workers(atoms, gate);
-    if workers <= 1 || n < 2 {
-        return (0..n).map(f).collect();
-    }
-    ordered_map_batch(exec, n, workers, f)
-}
-
-fn ordered_map_batch<T, F>(exec: &Exec, n: usize, workers: usize, f: F) -> Vec<T>
-where
-    T: Send,
-    F: Fn(usize) -> T + Send + Sync,
-{
-    if workers <= 1 || n < 2 {
-        return (0..n).map(f).collect();
-    }
-    #[cfg(feature = "par")]
-    {
-        exec.install(|| {
-            use rayon::prelude::*;
-            (0..n).into_par_iter().map(f).collect()
-        })
-    }
-    #[cfg(not(feature = "par"))]
-    {
-        let _ = exec;
-        let nw = workers.min(n);
-        let span = n.div_ceil(nw);
-        let parts = std::thread::scope(|scope| {
-            let f_ref = &f;
-            let mut handles = Vec::with_capacity(nw);
-            for w in 0..nw {
-                let start = w * span;
-                let end = (start + span).min(n);
-                if start >= end {
-                    break;
-                }
-                handles.push(scope.spawn(move || (start..end).map(f_ref).collect::<Vec<T>>()));
-            }
-            let mut joined = Vec::with_capacity(handles.len());
-            for h in handles {
-                match h.join() {
-                    Ok(v) => joined.push(v),
-                    Err(payload) => std::panic::resume_unwind(payload),
-                }
-            }
-            joined
-        });
-        let mut out = Vec::with_capacity(n);
-        for part in parts {
-            out.extend(part);
-        }
-        out
-    }
-}
-
-fn par_chunks_mut_exec<T, F>(
-    exec: &Exec,
-    slice: &mut [T],
-    chunk_len: usize,
-    atoms: usize,
-    gate: usize,
-    f: F,
-) where
-    T: Send,
-    F: Fn(usize, &mut [T]) + Send + Sync,
-{
-    if slice.is_empty() {
-        return;
-    }
-    let nchunks = slice.len().div_ceil(chunk_len);
-    let workers = exec.workers(atoms, gate);
-    if workers <= 1 || nchunks < 2 {
-        for (c, sub) in slice.chunks_mut(chunk_len).enumerate() {
-            f(c, sub);
-        }
-        return;
-    }
-    #[cfg(feature = "par")]
-    {
-        exec.install(|| {
-            use rayon::prelude::*;
-            slice
-                .par_chunks_mut(chunk_len)
-                .enumerate()
-                .for_each(|(c, sub)| f(c, sub));
-        });
-    }
-    #[cfg(not(feature = "par"))]
-    {
-        let _ = exec;
-        let nw = workers.min(nchunks);
-        let chunks_per = nchunks.div_ceil(nw);
-        std::thread::scope(|scope| {
-            let f_ref = &f;
-            let mut rest = slice;
-            let mut base_chunk = 0usize;
-            while !rest.is_empty() {
-                let take_elems = (chunks_per * chunk_len).min(rest.len());
-                let (head, tail) = rest.split_at_mut(take_elems);
-                let chunk0 = base_chunk;
-                scope.spawn(move || {
-                    for (local, sub) in head.chunks_mut(chunk_len).enumerate() {
-                        f_ref(chunk0 + local, sub);
-                    }
-                });
-                base_chunk += take_elems.div_ceil(chunk_len);
-                rest = tail;
-            }
-        });
-    }
-}
-
-#[inline]
-fn scalar_row_apply(a: &ScalarCsr, x_atoms: &[[f64; 3]], atom: usize) -> [f64; 3] {
-    let start = a.row_ptr[atom];
-    let end = a.row_ptr[atom + 1];
-    let cols = &a.col_idx[start..end];
-    let vals = &a.val[start..end];
-    let mut s0 = crate::vecops::Acc::new();
-    let mut s1 = crate::vecops::Acc::new();
-    let mut s2 = crate::vecops::Acc::new();
-    for (&col_u32, &v) in cols.iter().zip(vals.iter()) {
-        if let Some(xj) = x_atoms.get(col_u32 as usize) {
-            s0.add_prod(v, xj[0]);
-            s1.add_prod(v, xj[1]);
-            s2.add_prod(v, xj[2]);
-        }
-    }
-    [s0.value(), s1.value(), s2.value()]
-}
-
-fn matvec_scalar(a: &ScalarCsr, x: &[f64], y: &mut [f64], gate: usize, exec: &Exec) {
-    let (x_atoms, _) = x.as_chunks::<3>();
-    let (y_atoms, _) = y.as_chunks_mut::<3>();
-    par_chunks_mut_exec(
-        exec,
-        y_atoms,
-        MATVEC_ATOM_CHUNK,
-        a.n_atoms,
-        gate,
-        |c, chunk| {
-            let atom0 = c * MATVEC_ATOM_CHUNK;
-            for (offset, out) in chunk.iter_mut().enumerate() {
-                *out = scalar_row_apply(a, x_atoms, atom0 + offset);
-            }
-        },
-    );
-}
-
-fn apply_ic0_subblock(sub: &Ic0Subblock, r_sub: &[f64], z_sub: &mut [f64]) {
-    let m = sub.atoms;
-    for li in 0..m {
-        let r_off = 3 * li;
-        let mut acc0 = r_sub[r_off];
-        let mut acc1 = r_sub[r_off + 1];
-        let mut acc2 = r_sub[r_off + 2];
-        for p in sub.row_ptr[li]..sub.row_ptr[li + 1] {
-            let lj_off = 3 * usize::from(sub.col_idx[p]);
-            let lv = f64::from(sub.val[p]);
-            acc0 -= lv * z_sub[lj_off];
-            acc1 -= lv * z_sub[lj_off + 1];
-            acc2 -= lv * z_sub[lj_off + 2];
-        }
-        let inv = sub.inv_d[li];
-        z_sub[r_off] = acc0 * inv;
-        z_sub[r_off + 1] = acc1 * inv;
-        z_sub[r_off + 2] = acc2 * inv;
-    }
-    for li in (0..m).rev() {
-        let z_off = 3 * li;
-        let inv = sub.inv_d[li];
-        let zi0 = z_sub[z_off] * inv;
-        let zi1 = z_sub[z_off + 1] * inv;
-        let zi2 = z_sub[z_off + 2] * inv;
-        z_sub[z_off] = zi0;
-        z_sub[z_off + 1] = zi1;
-        z_sub[z_off + 2] = zi2;
-        for p in sub.row_ptr[li]..sub.row_ptr[li + 1] {
-            let lj_off = 3 * usize::from(sub.col_idx[p]);
-            let lv = f64::from(sub.val[p]);
-            z_sub[lj_off] -= lv * zi0;
-            z_sub[lj_off + 1] -= lv * zi1;
-            z_sub[lj_off + 2] -= lv * zi2;
-        }
-    }
-}
-
-fn precond_scalar(a: &ScalarCsr, r: &[f64], z: &mut [f64], gate: usize, exec: &Exec) {
-    if let Some(ic0) = &a.ic0 {
-        let block_coords = 3 * IC_BLOCK_ATOMS;
-        par_chunks_mut_exec(exec, z, block_coords, a.n_atoms, gate, |b, z_sub| {
-            let start = b * block_coords;
-            let end = start + z_sub.len();
-            apply_ic0_subblock(&ic0.blocks[b], &r[start..end], z_sub);
-        });
-        return;
-    }
-    let (z_atoms, _) = z.as_chunks_mut::<3>();
-    let (r_atoms, _) = r.as_chunks::<3>();
-    par_chunks_mut_exec(
-        exec,
-        z_atoms,
-        MATVEC_ATOM_CHUNK,
-        a.n_atoms,
-        gate,
-        |c, z_chunk| {
-            let atom0 = c * MATVEC_ATOM_CHUNK;
-            for (offset, z_atom) in z_chunk.iter_mut().enumerate() {
-                let atom = atom0 + offset;
-                let inv = 1.0 / a.diag[atom];
-                let r_atom = r_atoms[atom];
-                *z_atom = [r_atom[0] * inv, r_atom[1] * inv, r_atom[2] * inv];
-            }
-        },
-    );
-}
-
-fn row_dot(a: &Csr, x: &[f64], i: usize) -> f64 {
-    let mut s = crate::vecops::Acc::new();
-    for k in a.row_ptr[i]..a.row_ptr[i + 1] {
-        s.add_prod(a.val[k], x[a.col_idx[k]]);
-    }
-    s.value()
-}
-
-fn matvec(a: &Csr, x: &[f64], y: &mut [f64], gate: usize, exec: &Exec) {
-    let atoms = a.n / 3;
-    let row_chunk = 3 * MATVEC_ATOM_CHUNK;
-    par_chunks_mut_exec(exec, y, row_chunk, atoms, gate, |c, y_chunk| {
-        let row0 = c * row_chunk;
-        for (offset, yi) in y_chunk.iter_mut().enumerate() {
-            *yi = row_dot(a, x, row0 + offset);
-        }
-    });
-}
-
-fn precond_general(a: &Csr, r: &[f64], z: &mut [f64], gate: usize, exec: &Exec) {
-    let atoms = a.n / 3;
-    if let Some(blocks) = &a.inv_block3 {
-        let (z_atoms, _) = z.as_chunks_mut::<3>();
-        let (r_atoms, _) = r.as_chunks::<3>();
-        par_chunks_mut_exec(
-            exec,
-            z_atoms,
-            MATVEC_ATOM_CHUNK,
-            atoms,
-            gate,
-            |c, z_chunk| {
-                let atom0 = c * MATVEC_ATOM_CHUNK;
-                for (offset, z_atom) in z_chunk.iter_mut().enumerate() {
-                    let atom = atom0 + offset;
-                    let [r0, r1, r2] = r_atoms[atom];
-                    let inv = &blocks[atom];
-                    *z_atom = [
-                        inv[0] * r0 + inv[1] * r1 + inv[2] * r2,
-                        inv[1] * r0 + inv[3] * r1 + inv[4] * r2,
-                        inv[2] * r0 + inv[4] * r1 + inv[5] * r2,
-                    ];
-                }
-            },
-        );
-        return;
-    }
-    par_chunks_mut_exec(exec, z, DOT_CHUNK, atoms, gate, |c, z_chunk| {
-        let i0 = c * DOT_CHUNK;
-        for (offset, zi) in z_chunk.iter_mut().enumerate() {
-            let i = i0 + offset;
-            *zi = r[i] / a.diag[i];
-        }
-    });
-}
-
-impl SparseOp {
-    fn dim(&self) -> usize {
-        match self {
-            Self::Iso3(s) => 3 * s.n_atoms,
-            Self::General(g) => g.n,
-        }
-    }
-
-    fn solve_gate(&self) -> usize {
-        match self {
-            Self::Iso3(s) => s.solve_gate,
-            Self::General(g) => g.solve_gate,
-        }
-    }
-
-    fn stored_nonzeros(&self) -> usize {
-        match self {
-            Self::Iso3(s) => s.val.len(),
-            Self::General(g) => g.val.len(),
-        }
-    }
-
-    fn csr_bytes(&self) -> usize {
-        match self {
-            Self::Iso3(s) => {
-                size_of_val(s.row_ptr.as_slice())
-                    + size_of_val(s.col_idx.as_slice())
-                    + size_of_val(s.val.as_slice())
-                    + size_of_val(s.diag.as_slice())
-            }
-            Self::General(g) => {
-                size_of_val(g.row_ptr.as_slice())
-                    + size_of_val(g.col_idx.as_slice())
-                    + size_of_val(g.val.as_slice())
-                    + size_of_val(g.diag.as_slice())
-            }
-        }
-    }
-
-    fn valid_diag(&self) -> bool {
-        match self {
-            Self::Iso3(s) => s.diag.iter().all(|d| d.is_finite() && *d > 0.0),
-            Self::General(g) => g.diag.iter().all(|d| d.is_finite() && *d > 0.0),
-        }
-    }
-
-    fn matvec(&self, x: &[f64], y: &mut [f64], exec: &Exec) {
-        match self {
-            Self::Iso3(s) => matvec_scalar(s, x, y, s.apply_gate, exec),
-            Self::General(g) => matvec(g, x, y, g.apply_gate, exec),
-        }
-    }
-
-    fn matvec_for_solve(&self, x: &[f64], y: &mut [f64], exec: &Exec) {
-        match self {
-            Self::Iso3(s) => matvec_scalar(s, x, y, s.solve_gate, exec),
-            Self::General(g) => matvec(g, x, y, g.solve_gate, exec),
-        }
-    }
-
-    fn precond(&self, r: &[f64], z: &mut [f64], exec: &Exec) {
-        match self {
-            Self::Iso3(s) => precond_scalar(s, r, z, s.solve_gate, exec),
-            Self::General(g) => precond_general(g, r, z, g.solve_gate, exec),
-        }
-    }
-
-    fn to_dense(&self) -> Array2<f64> {
-        match self {
-            Self::Iso3(s) => {
-                let n = 3 * s.n_atoms;
-                let mut a = Array2::zeros((n, n));
-                for i in 0..s.n_atoms {
-                    for k in s.row_ptr[i]..s.row_ptr[i + 1] {
-                        let j = s.col_idx[k] as usize;
-                        let v = s.val[k];
-                        for d in 0..3 {
-                            a[(3 * i + d, 3 * j + d)] = v;
-                        }
-                    }
-                }
-                a
-            }
-            Self::General(g) => {
-                let mut a = Array2::zeros((g.n, g.n));
-                for i in 0..g.n {
-                    for k in g.row_ptr[i]..g.row_ptr[i + 1] {
-                        a[(i, g.col_idx[k])] = g.val[k];
-                    }
-                }
-                a
-            }
-        }
-    }
-}
-
-#[inline]
-fn dot_leaf(a: &[f64], b: &[f64]) -> (f64, f64) {
-    (crate::vecops::dot_slice(a, b), 0.0)
-}
-
-#[inline]
-fn dot_join(left: (f64, f64), right: (f64, f64)) -> (f64, f64) {
-    let (hi, err) = rgsafemath_core::two_sum(left.0, right.0);
-    (hi, err + (left.1 + right.1))
-}
-
-fn dot_tree_serial(a: &[f64], b: &[f64]) -> (f64, f64) {
-    let len = a.len();
-    if len <= DOT_CHUNK {
-        return dot_leaf(a, b);
-    }
-    let nchunks = len.div_ceil(DOT_CHUNK);
-    let mid = (nchunks / 2) * DOT_CHUNK;
-    dot_join(
-        dot_tree_serial(&a[..mid], &b[..mid]),
-        dot_tree_serial(&a[mid..], &b[mid..]),
-    )
-}
-
-#[cfg(feature = "par")]
-fn dot_tree_rayon(a: &[f64], b: &[f64]) -> (f64, f64) {
-    let len = a.len();
-    if len <= DOT_CHUNK {
-        return dot_leaf(a, b);
-    }
-    let nchunks = len.div_ceil(DOT_CHUNK);
-    if nchunks < DOT_PAR_MIN_CHUNKS {
-        return dot_tree_serial(a, b);
-    }
-    let mid = (nchunks / 2) * DOT_CHUNK;
-    let (left, right) = rayon::join(
-        || dot_tree_rayon(&a[..mid], &b[..mid]),
-        || dot_tree_rayon(&a[mid..], &b[mid..]),
-    );
-    dot_join(left, right)
-}
-
-#[cfg(not(feature = "par"))]
-fn dot_tree_scoped(a: &[f64], b: &[f64], budget: usize) -> (f64, f64) {
-    let len = a.len();
-    if len <= DOT_CHUNK {
-        return dot_leaf(a, b);
-    }
-    let nchunks = len.div_ceil(DOT_CHUNK);
-    if budget <= 1 || nchunks < DOT_PAR_MIN_CHUNKS {
-        return dot_tree_serial(a, b);
-    }
-    let mid = (nchunks / 2) * DOT_CHUNK;
-    let right_budget = budget / 2;
-    let left_budget = budget - right_budget;
-    std::thread::scope(|scope| {
-        let right_handle = scope.spawn(|| dot_tree_scoped(&a[mid..], &b[mid..], right_budget));
-        let left = dot_tree_scoped(&a[..mid], &b[..mid], left_budget);
-        let right = match right_handle.join() {
-            Ok(v) => v,
-            Err(payload) => std::panic::resume_unwind(payload),
-        };
-        dot_join(left, right)
-    })
-}
-
-/// Allocation-free deterministic dot product used by preconditioner PCG.
+/// Dot product as a solve with a metric takes it, on the calling thread. The
+/// bits are the ones of that solve on any number of threads.
 ///
-/// Each leaf of length `1024` is one compensated inner product. The
-/// leaves are added with `two_sum` along a fixed chunk-aligned binary
-/// split, so serial and multi-threaded `par` builds produce identical bits
-/// with zero heap allocations. Mismatched or empty slices return `0.0`.
+/// Every chunk of 1024 numbers is one compensated inner product. The chunk
+/// values are added with `two_sum` along one binary tree that splits at whole
+/// chunks. Nothing is allocated. Slices of different length give `0.0`.
 #[must_use]
 pub fn dot(a: &[f64], b: &[f64]) -> f64 {
-    let exec = Exec::default();
-    dot_exec(&exec, a, b, N_PAR_EXP_SOLVE)
-}
-
-fn dot_exec(exec: &Exec, a: &[f64], b: &[f64], gate: usize) -> f64 {
-    if a.is_empty() || a.len() != b.len() {
+    if a.len() != b.len() {
         return 0.0;
     }
-    let nchunks = a.len().div_ceil(DOT_CHUNK);
-    let atoms = a.len() / 3;
-    let workers = exec.workers(atoms, gate);
-    let (hi, lo) = if workers <= 1 || nchunks < 2 {
-        dot_tree_serial(a, b)
-    } else {
-        #[cfg(feature = "par")]
-        {
-            exec.install(|| dot_tree_rayon(a, b))
-        }
-        #[cfg(not(feature = "par"))]
-        {
-            dot_tree_scoped(a, b, workers)
-        }
-    };
-    hi + lo
-}
-
-fn nrm2_exec(exec: &Exec, a: &[f64], gate: usize) -> f64 {
-    dot_exec(exec, a, a, gate).sqrt()
-}
-
-fn pcg_axpy2(
-    exec: &Exec,
-    atoms: usize,
-    gate: usize,
-    alpha: f64,
-    p: &[f64],
-    ap: &[f64],
-    x: &mut [f64],
-    r: &mut [f64],
-) {
-    let nchunks = x.len().div_ceil(DOT_CHUNK);
-    let workers = exec.workers(atoms, gate);
-    if workers <= 1 || nchunks < 2 {
-        for i in 0..x.len() {
-            x[i] += alpha * p[i];
-            r[i] -= alpha * ap[i];
-        }
-        return;
-    }
-    #[cfg(feature = "par")]
-    {
-        exec.install(|| {
-            use rayon::prelude::*;
-            x.par_chunks_mut(DOT_CHUNK)
-                .zip(r.par_chunks_mut(DOT_CHUNK))
-                .zip(p.par_chunks(DOT_CHUNK))
-                .zip(ap.par_chunks(DOT_CHUNK))
-                .for_each(|(((xc, rc), pc), apc)| {
-                    for i in 0..xc.len() {
-                        xc[i] += alpha * pc[i];
-                        rc[i] -= alpha * apc[i];
-                    }
-                });
-        });
-    }
-    #[cfg(not(feature = "par"))]
-    {
-        let nw = workers.min(nchunks);
-        let elems_per = nchunks.div_ceil(nw) * DOT_CHUNK;
-        std::thread::scope(|scope| {
-            let mut xr = x;
-            let mut rr = r;
-            let mut off = 0usize;
-            while !xr.is_empty() {
-                let take = elems_per.min(xr.len());
-                let (xh, xt) = xr.split_at_mut(take);
-                let (rh, rt) = rr.split_at_mut(take);
-                let ps = &p[off..off + take];
-                let aps = &ap[off..off + take];
-                scope.spawn(move || {
-                    for i in 0..xh.len() {
-                        xh[i] += alpha * ps[i];
-                        rh[i] -= alpha * aps[i];
-                    }
-                });
-                off += take;
-                xr = xt;
-                rr = rt;
-            }
-        });
-    }
-}
-
-fn pcg_xpay(exec: &Exec, atoms: usize, gate: usize, beta: f64, z: &[f64], p: &mut [f64]) {
-    par_chunks_mut_exec(exec, p, DOT_CHUNK, atoms, gate, |c, pc| {
-        let base = c * DOT_CHUNK;
-        let zc = &z[base..base + pc.len()];
-        for i in 0..pc.len() {
-            pc[i] = zc[i] + beta * pc[i];
-        }
-    });
-}
-
-fn record_warm(work: &mut PcgWork, record_last: bool) {
-    if record_last {
-        if work.last_x.len() != work.x.len() {
-            work.last_x.resize(work.x.len(), 0.0);
-        }
-        work.last_x.copy_from_slice(&work.x);
-        work.has_last = true;
-    }
-}
-
-fn solve_pcg_op(
-    op: &SparseOp,
-    b: &[f64],
-    rtol: f64,
-    use_warm: bool,
-    record_last: bool,
-    exec: &Exec,
-    work: &mut PcgWork,
-) -> Option<(Vec<f64>, usize)> {
-    let n = op.dim();
-    let atoms = n / 3;
-    let gate = op.solve_gate();
-    if b.len() != n {
-        return None;
-    }
-    let bnorm = nrm2_exec(exec, b, gate);
-    if bnorm == 0.0 {
-        if record_last {
-            work.has_last = false;
-        }
-        return Some((vec![0.0; n], 0));
-    }
-    if !op.valid_diag() {
-        return None;
-    }
-
-    work.x.resize(n, 0.0);
-    work.r.resize(n, 0.0);
-    work.z.resize(n, 0.0);
-    work.p.resize(n, 0.0);
-    work.ap.resize(n, 0.0);
-
-    let eff_rtol = if rtol.is_finite() && rtol > 0.0 {
-        rtol
-    } else {
-        DEFAULT_PRECON_RTOL
-    };
-    let tol = eff_rtol * bnorm;
-
-    let mut rnorm = bnorm;
-    let mut warmed = false;
-    if use_warm && work.has_last && work.last_x.len() == n {
-        op.matvec_for_solve(&work.last_x, &mut work.ap, exec);
-        let u_au = dot_exec(exec, &work.last_x, &work.ap, gate);
-        let b_u = dot_exec(exec, b, &work.last_x, gate);
-        if u_au.is_finite() && u_au > 0.0 && b_u.is_finite() {
-            let gamma = b_u / u_au;
-            if gamma.is_finite() {
-                for i in 0..n {
-                    work.x[i] = gamma * work.last_x[i];
-                    work.r[i] = b[i] - gamma * work.ap[i];
-                }
-                let rnorm0 = nrm2_exec(exec, &work.r, gate);
-                if rnorm0.is_finite() && rnorm0 <= tol {
-                    if !work.x.iter().all(|v| v.is_finite()) {
-                        return None;
-                    }
-                    let out = work.x.clone();
-                    record_warm(work, record_last);
-                    return Some((out, 0));
-                }
-                if rnorm0.is_finite() && rnorm0 < WARM_START_MAX_RATIO * bnorm {
-                    rnorm = rnorm0;
-                    warmed = true;
-                }
-            }
-        }
-    }
-    if !warmed {
-        work.x.fill(0.0);
-        work.r.copy_from_slice(b);
-    }
-
-    if rnorm <= tol {
-        let out = work.x.clone();
-        record_warm(work, record_last);
-        return finite_vec(out).map(|v| (v, 0));
-    }
-
-    op.precond(&work.r, &mut work.z, exec);
-    work.p.copy_from_slice(&work.z);
-    let mut rz = dot_exec(exec, &work.r, &work.z, gate);
-    if !(rz.is_finite() && rz > 0.0) {
-        return None;
-    }
-
-    let maxit = (8 * n).max(64);
-    let mut iters = 0usize;
-    for _ in 0..maxit {
-        iters += 1;
-        op.matvec_for_solve(&work.p, &mut work.ap, exec);
-        let pap = dot_exec(exec, &work.p, &work.ap, gate);
-        if !(pap.is_finite() && pap > 0.0) {
-            return None;
-        }
-        let alpha = rz / pap;
-        if !alpha.is_finite() {
-            return None;
-        }
-        pcg_axpy2(
-            exec,
-            atoms,
-            gate,
-            alpha,
-            &work.p,
-            &work.ap,
-            &mut work.x,
-            &mut work.r,
-        );
-        rnorm = nrm2_exec(exec, &work.r, gate);
-        if rnorm <= tol {
-            if !work.x.iter().all(|v| v.is_finite()) {
-                return None;
-            }
-            let out = work.x.clone();
-            record_warm(work, record_last);
-            return Some((out, iters));
-        }
-        op.precond(&work.r, &mut work.z, exec);
-        let rz_new = dot_exec(exec, &work.r, &work.z, gate);
-        if !(rz_new.is_finite() && rz_new > 0.0) {
-            return None;
-        }
-        let beta = rz_new / rz;
-        pcg_xpay(exec, atoms, gate, beta, &work.z, &mut work.p);
-        rz = rz_new;
-    }
-
-    let fallback_tol = FALLBACK_PRECON_RTOL.max(eff_rtol) * bnorm;
-    if rnorm <= fallback_tol && work.x.iter().all(|v| v.is_finite()) {
-        let out = work.x.clone();
-        record_warm(work, record_last);
-        return Some((out, iters));
-    }
-    None
-}
-
-#[cfg(test)]
-fn solve_pcg(a: &Csr, b: &[f64]) -> Option<(Vec<f64>, usize)> {
-    let op = SparseOp::General(a.clone());
-    let exec = Exec::default();
-    let mut work = PcgWork::default();
-    solve_pcg_op(&op, b, TEST_PCG_SOLVE_RTOL, false, false, &exec, &mut work)
-}
-
-fn finite_vec(x: Vec<f64>) -> Option<Vec<f64>> {
-    x.iter().all(|v| v.is_finite()).then_some(x)
+    solve::dot(a, b)
 }
 
 /// Spread of two directional curvatures, `max/min`.
@@ -2850,6 +1660,171 @@ mod tests {
         );
     }
 
+    fn list(entries: &[(usize, usize, f64)]) -> Neighbours {
+        Neighbours {
+            i: entries.iter().map(|entry| entry.0).collect(),
+            j: entries.iter().map(|entry| entry.1).collect(),
+            r: entries.iter().map(|entry| entry.2).collect(),
+            anchor: vec![],
+        }
+    }
+
+    #[test]
+    fn every_image_of_a_pair_is_a_bond() {
+        let pos = array![0.0, 0.0, 0.0, 1.4, 0.0, 0.0];
+        let coupling = |entries: &[(usize, usize, f64)]| {
+            let exp = Exp::assemble(pos.view(), &list(entries), &ExpParams::default(), 1.0, 1.4);
+            let dense = exp.unwrap().to_dense();
+            assert_eq!(dense[(0, 0)], dense[(3, 3)]);
+            assert!((dense[(0, 0)] + dense[(0, 3)] - 0.1).abs() < 1e-14);
+            -dense[(0, 3)]
+        };
+        let bond = |r: f64| weight(1.0, 3.0, r, 1.4);
+        let (near, far) = (1.4, 1.6);
+        let two = bond(near) + bond(far);
+        assert_eq!(coupling(&[(0, 1, near), (0, 1, far)]), two);
+        // The other direction differs by its rounding, here in single precision.
+        let single = f64::from(1.6_f32);
+        assert!(single > far);
+        let both = [(0, 1, single), (1, 0, near), (1, 0, far), (0, 1, near)];
+        assert_eq!(coupling(&both), two);
+        // Two images at one distance.
+        let two = 2.0 * bond(near);
+        assert_eq!(coupling(&[(1, 0, near), (1, 0, near)]), two);
+        let above = near.next_up();
+        let both = [(1, 0, above), (0, 1, near), (1, 0, above), (0, 1, near)];
+        assert_eq!(coupling(&both), two);
+    }
+
+    #[test]
+    fn a_small_cell_has_a_bond_to_every_image() {
+        // The cubic cell of a face-centred crystal. An atom has four nearest
+        // neighbours on each of the three other sites.
+        let half = 1.8;
+        let sites = [
+            [0.0; 3],
+            [0.0, half, half],
+            [half, 0.0, half],
+            [half, half, 0.0],
+        ];
+        let lattice = Lattice::orthorhombic(Some([2.0 * half; 3])).unwrap();
+        let pairs = geom::pairs_in_range(&sites, 3.0, &lattice).unwrap();
+        assert_eq!(pairs.len(), 24);
+        let once: Vec<_> = pairs.iter().map(|pair| (pair.i, pair.j, pair.r)).collect();
+        let back = once.iter().map(|&(i, j, r)| (j, i, r.next_up()));
+        let twice: Vec<_> = once.iter().copied().chain(back).collect();
+        let pos = Array1::from_vec(sites.concat());
+        for neigh in [list(&once), list(&twice)] {
+            let r_nn = nearest_neighbour_distance(pos.view(), &neigh).unwrap();
+            let exp = Exp::assemble(pos.view(), &neigh, &ExpParams::default(), 1.0, r_nn);
+            for ((row, col), v) in exp.unwrap().to_dense().indexed_iter() {
+                let want = match (row % 3 == col % 3, row / 3 == col / 3) {
+                    (false, _) => 0.0,
+                    (true, false) => -4.0,
+                    (true, true) => 12.1,
+                };
+                assert!((v - want).abs() < 1e-12, "{row} {col}: {v}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_atom_and_its_own_image_have_a_distance_and_no_bond() {
+        let pos = array![0.0, 0.0, 0.0];
+        let neigh = list(&[(0, 0, 2.5), (0, 0, 2.9)]);
+        assert_eq!(nearest_neighbour_distance(pos.view(), &neigh), Some(2.5));
+        let exp = Exp::assemble(pos.view(), &neigh, &ExpParams::default(), 1.0, 2.5);
+        assert_eq!(exp.unwrap().to_dense(), Array2::<f64>::eye(3) * 0.1);
+        let unmeasured = Neighbours { r: vec![], ..neigh };
+        let nearest = nearest_neighbour_distance(pos.view(), &unmeasured);
+        assert_eq!(nearest, None);
+    }
+
+    #[test]
+    fn a_list_without_distances_takes_the_nearest_images() {
+        let cell = [[6.0, 0.0, 0.0], [1.9, 5.4, 0.0], [-1.3, 0.9, 5.1]];
+        let point = |share: [f64; 3]| -> [f64; 3] {
+            std::array::from_fn(|k| (0..3).map(|axis| share[axis] * cell[axis][k]).sum())
+        };
+        // Atoms near the sites of a grid of 3 by 2 by 2.
+        let atom = |a: usize| {
+            let site = [a % 3, a / 3 % 2, a / 6];
+            let wave = |axis: usize| 0.3 * crate::portable::sin((21 * a + 7 * axis) as f64);
+            let across = [3.0, 2.0, 2.0];
+            point(std::array::from_fn(|axis| {
+                (site[axis] as f64 + wave(axis)) / across[axis]
+            }))
+        };
+        let atoms: Vec<[f64; 3]> = (0..12).map(atom).collect();
+        let shifts: Vec<[f64; 3]> = (0..125)
+            .map(|n| point([n % 5, n / 5 % 5, n / 25].map(|n| f64::from(n) - 2.0)))
+            .collect();
+        let mut entries = Vec::new();
+        for i in 0..12 {
+            for j in i + 1..12 {
+                let straight = geom::sub3(atoms[j], atoms[i]);
+                let images = shifts.iter().map(|s| geom::reference::add3(straight, *s));
+                let lengths = images.map(geom::norm);
+                entries.push((i, j, lengths.fold(f64::INFINITY, f64::min)));
+            }
+        }
+        let measured = list(&entries);
+        let listed = Neighbours {
+            r: vec![],
+            ..measured.clone()
+        };
+        let pos = Array1::from_vec(atoms.concat());
+        // Whole lattice vectors leave the crystal as it is.
+        let mut moved = pos.clone();
+        for a in 0..12 {
+            let shift = point([a % 3, a % 4, a % 5].map(|n| n as f64 - 2.0));
+            for k in 0..3 {
+                moved[3 * a + k] += shift[k];
+            }
+        }
+
+        let straight = ExpParams::default().with_r_cut(4.0);
+        let nearest = straight.clone().with_cell(cell);
+        let r_nn = nearest_neighbour_distance(pos.view(), &measured).unwrap();
+        let dense = |x: &Array1<f64>, neigh: &Neighbours, params: &ExpParams| {
+            let exp = Exp::assemble(x.view(), neigh, params, 1.7, r_nn);
+            exp.unwrap().to_dense()
+        };
+        let want = dense(&pos, &measured, &straight);
+        let close = |got: Array2<f64>| (got - &want).iter().all(|d| d.abs() < 1e-11);
+        assert!(close(dense(&pos, &listed, &nearest)));
+        assert!(close(dense(&moved, &listed, &nearest)));
+        assert!(!close(dense(&pos, &listed, &straight)));
+
+        let mut state = ExpState::new(pos.view(), &listed, &nearest.with_mu(1.7)).unwrap();
+        let held = |state: &ExpState| state.held.metric().expect("metric").to_dense();
+        assert!(close(held(&state)));
+        let force = Array1::zeros(pos.len());
+        let renewed = state.refresh(moved.view(), &force, |_| force.clone());
+        assert!(renewed.unwrap());
+        assert!(close(held(&state)));
+
+        let rows = [[6.0, 0.0, 0.0], [0.0, 5.4, 0.0], [0.0, 0.0, 5.1]];
+        let edges = straight.clone().with_lengths([6.0, 5.4, 5.1]);
+        let box_of = |params: &ExpParams| dense(&pos, &listed, params);
+        assert_eq!(box_of(&edges), box_of(&straight.with_cell(rows)));
+    }
+
+    #[test]
+    fn the_lattice_vectors_and_the_box_lengths_exclude_each_other() {
+        let (pos, neigh) = two_atoms();
+        let rows = [[4.0, 0.0, 0.0], [0.0, 4.0, 0.0], [0.0, 0.0, 4.0]];
+        let flat = [[4.0, 0.0, 0.0], [8.0, 0.0, 0.0], [0.0, 0.0, 4.0]];
+        let twice = ExpParams::default().with_lengths([4.0; 3]).with_cell(rows);
+        for params in [twice, ExpParams::default().with_cell(flat)] {
+            let grad = |x: ArrayView1<f64>| x.to_owned();
+            assert!(Exp::assemble(pos.view(), &neigh, &params, 1.0, 1.5).is_err());
+            assert!(Exp::assemble_batch(&[(pos.view(), &neigh)], &params, 1.0, 1.5).is_err());
+            assert!(estimate_mu(pos.view(), &neigh, &params, grad).is_err());
+            assert!(ExpState::new(pos.view(), &neigh, &params).is_err());
+        }
+    }
+
     #[test]
     fn an_anchor_adds_only_to_the_diagonal() {
         let (pos, mut neigh) = two_atoms();
@@ -2912,61 +1887,119 @@ mod tests {
         assert!((mu - num / den).abs() < 1e-12, "formula drift");
     }
 
+    fn solve_pcg(a: &Csr, b: &[f64]) -> Option<(Vec<f64>, usize)> {
+        let mut work = Workspace::default();
+        solve::solve_pcg(a, b, TEST_PCG_SOLVE_RTOL, false, &mut work, Crew::ALONE)
+    }
+
     #[test]
-    fn invert_spd3_guard_and_preconditioned_action_are_scale_invariant() {
-        let a = [4.0, 1.5, 0.25, 3.0, 0.5, 2.5];
-        let rhs = [0.8, -0.4, 0.2];
-        let apply_inv = |inv: [f64; 6], b: [f64; 3]| -> [f64; 3] {
-            [
-                inv[0] * b[0] + inv[1] * b[1] + inv[2] * b[2],
-                inv[1] * b[0] + inv[3] * b[1] + inv[4] * b[2],
-                inv[2] * b[0] + inv[4] * b[1] + inv[5] * b[2],
-            ]
+    fn a_metric_can_be_shared_and_survives_a_panic() {
+        use std::panic::{RefUnwindSafe, UnwindSafe};
+        fn check<T: Send + Sync + UnwindSafe + RefUnwindSafe>() {}
+        check::<Exp>();
+        check::<Lindh>();
+        check::<Ff>();
+    }
+
+    #[test]
+    fn a_clone_does_not_start_from_the_last_solution() {
+        let (pos, neigh) = two_atoms();
+        let params = ExpParams::default().with_pc(ExpPcKind::Jacobi);
+        let exp = Exp::assemble(pos.view(), &neigh, &params, 1.0, 1.5).unwrap();
+        let rhs = array![0.2, -0.4, 0.1, 0.3, 0.0, -0.2];
+        let steps = |metric: &Metric| metric.solve_counted(rhs.view()).expect("pcg").1;
+        let cold = exp.solve_iterations(rhs.view()).expect("pcg");
+        assert!(cold > 0);
+        assert_eq!(steps(&exp.metric), cold);
+        // The last solution solves the same system.
+        assert_eq!(steps(&exp.metric), 0);
+        assert_eq!(steps(&exp.metric.shared()), 0);
+        assert_eq!(steps(&exp.clone().metric), cold);
+        // It solves the one of a multiple too.
+        let double = exp.metric.shared().scaled(2.0);
+        assert_eq!(steps(&double), 0);
+        let from_zero = |metric: &Metric| metric.clone().solve(rhs.view()).expect("pcg");
+        assert_eq!(from_zero(&double), from_zero(&exp.metric) * 0.5);
+        assert_eq!(double.to_dense(), exp.to_dense() * 2.0);
+        assert_eq!(double.apply(rhs.view()), exp.apply(rhs.view()) * 2.0);
+        assert_eq!(exp.solve_iterations(rhs.view()), Some(cold));
+    }
+
+    #[test]
+    fn a_metric_leaves_out_the_coordinates_that_do_not_move() {
+        // 3 by 2 by 2 atoms, about 1.5 apart, and the pairs between them.
+        let (atoms, n) = (12, 36);
+        let position = |k: usize| {
+            let (atom, axis) = (k / 3, k % 3);
+            let site = [atom % 3, atom / 3 % 2, atom / 6][axis];
+            1.5 * site as f64 + 0.1 * crate::portable::sin((7 * k) as f64)
         };
-        let inv_ref = invert_spd3(a[0], a[1], a[2], a[3], a[4], a[5]).expect("base SPD block");
-        let z_ref = apply_inv(inv_ref, rhs);
-        for p in [-40_i32, 40_i32] {
-            let s = 2.0_f64.powi(p);
-            let inv = invert_spd3(s * a[0], s * a[1], s * a[2], s * a[3], s * a[4], s * a[5])
-                .expect("scaled SPD block");
-            let z = apply_inv(inv, [s * rhs[0], s * rhs[1], s * rhs[2]]);
-            for i in 0..3 {
-                let scale = z_ref[i].abs().max(z[i].abs()).max(1.0);
-                let tol = 64.0 * f64::EPSILON * scale;
-                assert!(
-                    (z[i] - z_ref[i]).abs() <= tol,
-                    "scale 2^{p}: component {i} drifted {} vs {} (tol {tol})",
-                    z[i],
-                    z_ref[i]
-                );
-            }
+        let pos: Array1<f64> = (0..n).map(position).collect();
+        let pairs = (0..atoms).flat_map(|i| (i + 1..atoms).map(move |j| (i, j)));
+        let (i, j) = pairs.unzip();
+        let neigh = Neighbours {
+            i,
+            j,
+            ..Neighbours::default()
+        };
+        let exp = |pc| {
+            let params = ExpParams::default().with_r_cut(2.5).with_pc(pc);
+            let exp = Exp::assemble(pos.view(), &neigh, &params, 1.7, 1.5);
+            exp.unwrap().metric
+        };
+        let params = LindhParams::default().with_mu(1.7);
+        let lindh = LindhState::new(pos.view(), &vec![14; atoms], &[], &params).unwrap();
+        let blocks = lindh.held.metric().expect("metric").clone();
+        let dense = blocks.to_dense();
+        let rows = Csr {
+            n,
+            row_ptr: (0..=n).map(|row| row * n).collect(),
+            col_idx: (0..n * n).map(|k| k % n).collect(),
+            val: dense.iter().copied().collect(),
+            diag: dense.diag().to_vec(),
+        };
+        let rows = Metric::new(Matrix::Rows(rows), Settings::on(Exec::default()));
+
+        // Two atoms and one coordinate of a third one.
+        let still = [3, 4, 5, 13, 30, 31, 32];
+        let mut mask = vec![0; n];
+        for k in still {
+            mask[k] = 1;
         }
-    }
-
-    #[test]
-    fn invert_spd3_rejects_exactly_singular_minor() {
-        assert!(
-            invert_spd3(1.0, 1.0, 0.0, 1.0, 0.0, 1.0).is_none(),
-            "exactly singular leading minor must be rejected"
-        );
-    }
-
-    /// Positive leading minor below eps*s^2. `minor2 > 0.0` returns Some;
-    /// the scale-relative floor returns None.
-    #[test]
-    fn invert_spd3_rejects_positive_minor_below_scale_floor() {
-        assert!(
-            invert_spd3(
-                0.18939220242941968,
-                0.17896518182033547,
-                0.0,
-                0.1691122226424382,
-                0.0,
-                0.20499081484829917,
-            )
-            .is_none(),
-            "positive minor below eps*s^2 must be rejected"
-        );
+        let rhs = Array1::from_shape_fn(n, |k| ((5 * k) % 13) as f64 - 6.0);
+        let close = |a: &Array1<f64>, b: &Array1<f64>, most: f64| {
+            a.iter().zip(b).all(|(a, b)| (a - b).abs() < most)
+        };
+        for mut metric in [
+            exp(ExpPcKind::BlockIc0),
+            exp(ExpPcKind::Jacobi),
+            blocks,
+            rows,
+        ] {
+            let whole = metric.to_dense();
+            let solved = metric.solve(rhs.view()).expect("solution");
+            metric.freeze(&mask);
+            let mut part = whole.clone();
+            let mut force = rhs.clone();
+            for k in still {
+                part.row_mut(k).fill(0.0);
+                part.column_mut(k).fill(0.0);
+                force[k] = 0.0;
+            }
+            assert_eq!(metric.to_dense(), part);
+            let largest = whole.iter().fold(0.0, |m: f64, v| m.max(v.abs()));
+            let rounding = 1e-12 * largest;
+            assert!(close(&metric.apply(rhs.view()), &part.dot(&rhs), rounding));
+            let exact = metric.solve(rhs.view()).expect("solution");
+            let loose = metric.solve_loosely(&rhs.to_vec(), 1e-9, n);
+            for x in [exact, Array1::from_vec(loose.expect("solution"))] {
+                assert!(still.iter().all(|k| x[*k] == 0.0));
+                assert!(close(&part.dot(&x), &force, 1e-6));
+            }
+            metric.freeze(&[]);
+            assert_eq!(metric.to_dense(), whole);
+            assert_eq!(metric.solve(rhs.view()), Some(solved));
+        }
     }
 
     /// FNV-1a over the little-endian bits of the solution. The same
@@ -3019,9 +2052,6 @@ mod tests {
             col_idx,
             val,
             diag,
-            inv_block3: None,
-            apply_gate: usize::MAX,
-            solve_gate: usize::MAX,
         };
         let rhs: Vec<f64> = (0..n).map(|i| ((i * 17) % 11) as f64 - 5.0).collect();
         let (sol, iters) = solve_pcg(&csr, &rhs).expect("pcg");

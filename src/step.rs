@@ -394,6 +394,37 @@ pub(crate) fn cap_displacement_atom(step: &Array1<f64>, cap: f64) -> Array1<f64>
     }
 }
 
+/// The step that ends where a path first has the length `cap`. The path leads
+/// along `inner` to its end and from there straight to the end of `outer`, as
+/// in the dogleg of Powell. An `outer` that is not finite has no second leg.
+/// `length` is the norm that the cap limits.
+pub(crate) fn dogleg_to_cap(
+    inner: Array1<f64>,
+    outer: &Array1<f64>,
+    cap: f64,
+    length: impl Fn(&Array1<f64>) -> f64,
+) -> Array1<f64> {
+    let first = length(&inner);
+    if first >= cap {
+        return inner * (cap / first);
+    }
+    let along = outer - &inner;
+    if along.iter().any(|v| !v.is_finite()) {
+        return inner;
+    }
+    // A norm is convex along the second leg, so it passes the cap once.
+    let (mut inside, mut beyond) = (0.0, 1.0);
+    for _ in 0..40 {
+        let part = 0.5 * (inside + beyond);
+        if length(&(&inner + part * &along)) <= cap {
+            inside = part;
+        } else {
+            beyond = part;
+        }
+    }
+    inner + inside * along
+}
+
 /// Largest `alpha` for which the step `alpha dir` obeys the cap in force:
 /// the per-atom cap when set, else the Euclidean `control.maxmove`, else
 /// unbounded.
@@ -457,6 +488,7 @@ pub(crate) fn one_shot_report(
         reason: None,
         evals: 0,
         converged: false,
+        unresolved_curvature: None,
     }
 }
 
@@ -859,6 +891,30 @@ mod tests {
         let mut eucl = array![0.15, 0.0, 0.0, 1.15, 0.0, 0.0];
         scale_step(&origin, &mut eucl, 0.2);
         assert!(eucl[0] < 0.15 - 1e-6);
+    }
+
+    #[test]
+    fn the_dogleg_ends_on_the_cap() {
+        let inner = array![0.03, 0.0, 0.0, 0.0, 0.04, 0.0];
+        let outer = array![0.0, 0.9, 0.0, -0.3, 0.2, 0.0];
+        let along = &outer - &inner;
+        let norms: [fn(&Array1<f64>) -> f64; 2] = [max_atom_displacement, l2];
+        for length in norms {
+            for cap in [0.06, 0.2, 0.89] {
+                let step = dogleg_to_cap(inner.clone(), &outer, cap, length);
+                assert!((length(&step) / cap - 1.0).abs() < 1e-9);
+                let second = &step - &inner;
+                let part = second.dot(&along) / along.dot(&along);
+                assert!(part > 0.0 && part < 1.0);
+                assert!(l2(&(second - part * &along)) < 1e-14);
+            }
+            let short = dogleg_to_cap(inner.clone(), &outer, 0.02, length);
+            assert!(l2(&(short - &inner * (0.02 / length(&inner)))) < 1e-16);
+            for broken in [f64::INFINITY, f64::NAN] {
+                let outer = Array1::from_elem(6, broken);
+                assert_eq!(dogleg_to_cap(inner.clone(), &outer, 0.2, length), inner);
+            }
+        }
     }
 
     #[test]

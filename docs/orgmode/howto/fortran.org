@@ -2,8 +2,8 @@
 #+OPTIONS: toc:nil num:nil author:nil
 
 The optional Fortran layer is Fortran 2008 and uses =iso_c_binding=.
-Module =rgmin_ffi= owns the =bind(C)= interfaces.
-It also owns the =bind(C)= derived types and the C constants.
+Module =rgmin_ffi= defines the =bind(C)= interfaces.
+It also defines the =bind(C)= derived types and the C constants.
 Module =rgmin= uses that module.
 It adds Fortran arrays, session handles and callback trampolines.
 =use rgmin= is the interface a program should use.
@@ -30,7 +30,7 @@ The install layout under =--prefix= contains:
 - Those files are installed under =<includedir>/rgmin/fortran/=.
 - =<libdir>/pkgconfig/rgmin-fortran.pc= is the pkg-config metadata.
 - It names =-lrgmin_fortran= and =-lrgmin=.
-- =<libdir>/cmake/rgminFortran/= holds =rgminFortranConfig.cmake=.
+- =<libdir>/cmake/rgminFortran/= contains =rgminFortranConfig.cmake=.
 - The version file sits next to that config.
 - The package defines the imported target =rgmin::fortran=.
 
@@ -46,7 +46,7 @@ For a direct build without Meson, run =cargo build --locked --features capi= for
 A program that uses =rgmin_capnp= must link that library.
 All three build-system integrations reference the library.
 
-- *pkg-config* passes =-L= for the directory that holds =librgmin=.
+- *pkg-config* passes =-L= for the directory containing =librgmin=.
   A shared build also passes =-Wl,-rpath,= for that directory.
   Put the directory before =$(pkg-config --libs rgmin-fortran)=.
   After a prefix move, pass =--define-prefix= to =pkg-config=.
@@ -85,7 +85,7 @@ C =enum= values are =integer(c_int32_t)=.
 Unsigned C integers are signed Fortran integers of the same width.
 The bit pattern is unchanged.
 =RGMIN_ABI_VERSION_MAJOR= is 1.
-=RGMIN_ABI_VERSION_MINOR= is 84.
+=RGMIN_ABI_VERSION_MINOR= is 87.
 =RGMIN_ABI_LAYOUT_REVISION= is 8.
 =rgmin_abi_stamp= returns that record by value.
 =rgmin_abi_compatible= accepts a pointer to that record.
@@ -138,7 +138,7 @@ They also include =hvp=, =precond=, =vec_precond=, =h0= and =highs=.
 The eleventh name is =observer=.
 The C =user= argument is the address of an =rgmin_callbacks= value.
 The matching procedure pointer of that value is associated.
-There is no module-level callback.
+Callbacks are never stored at module scope.
 A nested =minimize= keeps its own =rgmin_callbacks= value.
 The caller's callback value stays in place.
 A Fortran procedure may return a status other than =RGMIN_SUCCESS=.
@@ -148,7 +148,7 @@ The observer runs once per accepted iteration of a one-shot entry.
 It receives the iteration, the coordinates, the value, the gradient norm and the step length.
 It returns =RGMIN_OBSERVER_CONTINUE= or =RGMIN_OBSERVER_STOP=.
 =RGMIN_OBSERVER_STOP= ends the run with =RGMIN_STOP_OBSERVER=.
-The caller owns the =rgmin_callbacks= box and keeps it valid for the whole run.
+The caller allocates the =rgmin_callbacks= box and keeps it valid for the whole run.
 A call to =set_observer= without an observer clears the hook.
 =rgmin_control_default= leaves =observer= and =observer_user= null.
 =rgmin_solver_create= does not read the observer.
@@ -194,7 +194,7 @@ A move from a handle that was never created frees the destination.
 That move transfers nothing.
 If =a= has a different live owner, =b%move_from(a)= leaves =a= empty.
 That call transfers the session from =a=.
-When =b= holds a live session, that call frees =b='s session first.
+When =b= wraps a live session, that call frees =b='s session first.
 =call a%release()= frees the session and marks that owner dead.
 A later move from the released handle leaves a live destination in place.
 Freeing a null pointer is a no-op.

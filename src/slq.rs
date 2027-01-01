@@ -410,7 +410,7 @@ fn eval_gauss_ln(diag: &[f64], offdiag: &[f64], norm_sq: f64) -> Result<(f64, f6
             ));
         }
         let w = eig.vectors[j];
-        sum.add_prod(w * w, lam.ln());
+        sum.add_prod(w * w, rgsafemath_core::ln_certified(lam));
     }
     let val = norm_sq * sum.value();
     if !val.is_finite() {
@@ -1674,7 +1674,11 @@ where
                         <= config.neg_log_tol
             })
             .collect();
-        eligible.sort_by(|a, b| b.eigenvalue.ln().abs().total_cmp(&a.eigenvalue.ln().abs()));
+        eligible.sort_by(|a, b| {
+            rgsafemath_core::ln_certified(b.eigenvalue)
+                .abs()
+                .total_cmp(&rgsafemath_core::ln_certified(a.eigenvalue).abs())
+        });
         let cap = want_low.saturating_add(want_high);
         eligible.truncate(cap);
         positive_deflation = eligible;
@@ -2208,7 +2212,7 @@ where
         if !(pair.eigenvalue < 0.0 && pair.eigenvalue.is_finite()) {
             return Err(slq_err("negative_pairs contains a non-negative eigenvalue"));
         }
-        negative_logabs.add(pair.eigenvalue.abs().ln());
+        negative_logabs.add(rgsafemath_core::ln_certified(pair.eigenvalue.abs()));
         let gap = (deflation_lower_estimate - pair.eigenvalue).abs();
         let denom_eig = pair.eigenvalue.abs() * gap;
         let denom_schur = pair.eigenvalue.abs() * deflation_lower_estimate;
@@ -2234,7 +2238,7 @@ where
                 "positive_deflation contains a non-positive eigenvalue",
             ));
         }
-        deflated_positive_logabs.add(pair.eigenvalue.ln());
+        deflated_positive_logabs.add(rgsafemath_core::ln_certified(pair.eigenvalue));
         let denom_schur = pair.eigenvalue * deflation_lower_estimate;
         let denom_self = 2.0 * pair.eigenvalue * pair.eigenvalue;
         if denom_schur <= 0.0

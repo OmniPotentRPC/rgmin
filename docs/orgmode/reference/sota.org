@@ -188,14 +188,14 @@ when the step is shortened. The geometry step selected by
 step is longer than its cap, and it can spend further evaluations
 on backtracking. The capped rule does neither.
 
-~LbfgsStep::Scaled~ is the step in the table below, not the default.
+The table records ~LbfgsStep::Scaled~ rather than the default step.
 The default is the eOn reset described above.
 ~LbfgsStep::Wolfe~ is the opt-in search, and ~set_atom_maxmove~
 selects the geometry step only after that opt-in. The cap is 0.2,
 the eOn ~max_move~ and the length ASE publishes as ~maxstep~, and it
 is not refitted per problem.
 ~cargo run --release --example lbfgs_capped~ repeats each arm
-seven times, serially, and the wall time below is the median.
+seven times, serially, and the table reports the median wall time.
 Evaluations do not change across repeats. Wolfe and capped rows
 are ~Lbfgs~ with memory 8 and stop on ~norminf(g) < 1e-6~. Their
 gradient column is that norm. Session rows use memory 20 and stop
@@ -352,7 +352,7 @@ swarm work rather than a 230 by 230 product. SR2 is Powell's symmetric Broyden
 update in the SR1 trust region; the old rank-1 map failed the secant
 condition.
 
-** FIRE, Barzilai–Borwein, and dogleg
+** FIRE, Barzilai-Borwein, and dogleg
 
 These four tokens share ~rgmin_solver_t~ and a fused =(f, g)=.
 
@@ -367,10 +367,10 @@ These four tokens share ~rgmin_solver_t~ and a fused =(f, g)=.
   The initial delay leaves the time step unchanged during the first
   delay window, and a clipped forward move rescales the stored velocity
   to the displacement actually taken.  More than 2,000 consecutive
-  non-positive-power steps terminate as a stalled solve. An installed
-  exponential preconditioner leaves that order in place and uses ~P~
-  as the metric: power is ~F · v~, and the kick and the mix use
-  ~P^{-1} F~.
+  non-positive-power steps terminate as a stalled solve.
+  ~set_fire_metric_kick(true)~ lets an installed geometry preconditioner
+  take part. The order stays, the power is ~F · v~, and the kick and the
+  mix use ~P^{-1} F~.
 - ~FirePreset::Guenole2020~ (~set_fire_preset~, opt-in) takes
   Guenole 2020 Table 1 (arXiv:1908.02038v4, page 7), the LAMMPS
   ~min_modify~ defaults: ~tmax~ 10 and ~tmin~ 0.02 times the start
@@ -400,12 +400,12 @@ These four tokens share ~rgmin_solver_t~ and a fused =(f, g)=.
   without ABC. ASE has neither the initial delay nor ~vdfmax~ and
   clamps the shrink, so the script checks that power stays positive
   for the first 20 steps and that no shrink reaches ~dt_min~.
-- Barzilai–Borwein (1988,
+- Barzilai-Borwein (1988,
   [[https://doi.org/10.1093/imanum/8.1.141][10.1093/imanum/8.1.141]]) with Raydan's nonmonotone globalization
   ([[https://doi.org/10.1137/S1052623494266365][10.1137/S1052623494266365]]) is a two-point spectral step.
 - Powell dogleg (Nocedal and Wright, algorithm 4.1) consumes the host
   pair Hessian already passed to ~rgmin_solver_step_hess~.
-- Steihaug–Toint Newton-CG (~newton-cg~, and ~newton-pcg~ with a
+- Steihaug-Toint Newton-CG (~newton-cg~, and ~newton-pcg~ with a
   rank-16 Nyström preconditioner) is a session method. Hessian
   access is a product: analytic through ~step_hvp~, otherwise one
   forward difference of the gradient. ~maxmove~ is the Euclidean
@@ -433,8 +433,8 @@ Each gradient or analytic Hessian-vector product costs one force
 equivalent. A dense Hessian costs the number of Cartesian coordinates,
 114 or 768. The table reports the mean over every start. A success meets
 the gradient threshold before spending 10,000 force equivalents. The
-thresholds are =1e-2= for LJ38 and =1e-3= for Morse, with at most 400
-and 60 iterations respectively. Each row uses the 0.2 per-atom cap.
+thresholds are =1e-2= for LJ38 and =1e-3= for Morse, with caps of 400
+steps for LJ38 and 60 steps for Morse. Each row uses the 0.2 per-atom cap.
 
 | System | Method                   | Successes | Gradients | Hessians or products | Force equivalents |
 |--------+--------------------------+-----------+-----------+----------------------+-------------------|
@@ -484,7 +484,7 @@ preconditioned Riemannian gradient, and the downhill test uses the
 same metric. A positive-curvature step is still clipped by the
 session caps. For f = x^2/2 at x = 1 and probe 1e-6 the Newton
 length is 1. The default per-atom cap of 0.2 leaves x at 0.8. With
-both caps cleared, x lands at 0, and a refused trial or an uphill
+both caps cleared, x reaches 0, and a refused trial or an uphill
 direction restarts from steepest descent, with the
 next coefficient zero. Curvature that is not positive and finite uses
 a positive finite per-atom cap as the coefficient of the unit
@@ -514,7 +514,7 @@ rank-1 f64 vector.
   factory contract this crate ports
   ([[https://jmlr.org/papers/v15/boumal14a.html][JMLR 15, 1455 (2014)]]).
 - ROPTLIB (Huang, Absil, Gallivan, Hand 2018) is the C++
-  library that names Stiefel and SE(3) in the same waist
+  library exposing Stiefel and SE(3) through the same interface
   ([[https://doi.org/10.1145/3218822][10.1145/3218822]]).
 
 ~minimize_rlbfgs~ is cautious limited-memory Riemannian BFGS,
@@ -528,14 +528,14 @@ the cautious BFGS method of Li and Fukushima 2001
 The section 7 choices are memory 4, ~vartheta(t) = 10^{-4} t~, an
 Armijo-Goldstein backtrack from a unit trial, and the stop
 ~||g_f|| / ||g_0|| < 10^{-6}~. The vector transport is the parallel
-transport of the exponential when that pair exists. This is not the
+transport of the exponential when that pair exists. This routine differs from the
 sphere great-circle search, and the default Euclidean L-BFGS step
 stays the eOn cap.
 
 Euclidean is the default. An isolated molecule uses
 ~RigidQuotient~ (~R^{3N}/SE(3)~; Sella Cartesian
 ~fix_translation~ / ~fix_rotation~,
-doi:10.1021/acs.jctc.2c00395) or ~MwRigid~ (Page–McIver
+doi:10.1021/acs.jctc.2c00395) or ~MwRigid~ (Page-McIver
 mass-weighted Eckart, doi:10.1063/1.454172). Sphere, SO(3) as a
 9-vector, Stiefel ~St(n,1)~, SE(3) as a 12-vector, and SPD as
 an n² row-major matrix are matrix-manifold embeddings and

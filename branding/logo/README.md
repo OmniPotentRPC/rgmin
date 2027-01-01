@@ -10,15 +10,13 @@ the objective crate.
 
 ## Concept
 
-- **Upper chamber** — a potential well (nested contours).
-- **Waist** — the C ABI (`rgmin_solver_t` / `rgmin_minimize`). Amber
-  ring.
-- **Lower chamber** — a unit sphere. Embedded manifolds retract
-  here.
-- **Amber path** — one descent through the waist onto the
-  manifold.
-- **Palette** — indigo / violet (`#1E1B4B`, `#312E81`, `#4F46E5`)
-  + amber (`#FBBF24`, `#F59E0B`).
+| Element | Role |
+| --- | --- |
+| Upper chamber | Potential well (nested contours). |
+| Waist | C ABI (`rgmin_solver_t` / `rgmin_minimize`), marked by an amber ring. |
+| Lower chamber | Unit sphere where embedded manifolds retract. |
+| Amber path | One descent through the waist onto the manifold. |
+| Palette | Indigo / violet (`#1E1B4B`, `#312E81`, `#4F46E5`) + amber (`#FBBF24`, `#F59E0B`). |
 
 ## Files
 

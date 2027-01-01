@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Paired wall-time gate for the vecops multiversion clones.
+"""Paired wall-time gate for the vector kernels.
 
 Decision rule, fixed before any timing in this process is read:
 

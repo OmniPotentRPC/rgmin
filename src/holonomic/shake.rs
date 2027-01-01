@@ -38,13 +38,18 @@ impl Tangent<'_> {
         let conversion = (b as f64 * plan.lambda_max / plan.lambda_min).sqrt() * spread;
         let rho = plan.rho_gauss_seidel();
         let linear = if rho > 0.0 {
-            ((excess.ln() + conversion.ln()) / -rho.ln())
-                .ceil()
-                .max(0.0) as usize
+            ((rgsafemath_core::ln_certified(excess) + rgsafemath_core::ln_certified(conversion))
+                / -rgsafemath_core::ln_certified(rho))
+            .ceil()
+            .max(0.0) as usize
         } else {
             0
         };
-        let newton = excess.log2().max(1.0).log2().ceil() as usize + 1;
+        let newton = rgsafemath_core::log2_certified(
+            rgsafemath_core::log2_certified(excess).max(1.0),
+        )
+        .ceil() as usize
+            + 1;
         linear + newton
     }
 

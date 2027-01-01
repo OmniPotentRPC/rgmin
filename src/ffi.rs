@@ -81,6 +81,7 @@ fn status_from_error(e: &Error) -> rgmin_status_t {
         Error::Oracle { .. }
         | Error::StepCrossesBox
         | Error::FireStalled { .. }
+        | Error::MinimumUnverified { .. }
         | Error::AcceptStalled { .. } => rgmin_status_t::RGMIN_INTERNAL_ERROR,
         Error::EigenUnavailable { .. } => rgmin_status_t::RGMIN_UNAVAILABLE,
         Error::Constraint(c) => {
@@ -119,7 +120,7 @@ pub struct rgmin_abi_stamp_t {
 }
 
 pub const RGMIN_ABI_VERSION_MAJOR: u16 = 1;
-pub const RGMIN_ABI_VERSION_MINOR: u16 = 84;
+pub const RGMIN_ABI_VERSION_MINOR: u16 = 87;
 pub const RGMIN_ABI_LAYOUT_REVISION: u16 = 8;
 
 /// Method tag. Keep this a closed C enum; Rust [`Method`] is the source.
@@ -786,6 +787,54 @@ pub unsafe extern "C" fn rgmin_ccd_point(
             // The iterator produces exactly dimension coordinates. Its byte
             // extent fits isize and the caller supplies the checked capacity.
             unsafe { out.add(axis).write(value) };
+        }
+        rgmin_status_t::RGMIN_SUCCESS
+    })
+}
+
+/// Write the ordered nodes and weights on `[-1, 1]` with or without the endpoints.
+///
+/// # Safety
+/// For valid arguments and non-null pointers, each output must point to
+/// at least `count` writable doubles. The buffers can be uninitialised.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rgmin_legendre_rule(
+    count: usize,
+    endpoints: i32,
+    nodes: *mut f64,
+    weights: *mut f64,
+    capacity: usize,
+) -> rgmin_status_t {
+    guarded("rgmin_legendre_rule", || {
+        if !matches!(endpoints, 0 | 1)
+            || count < 1 + endpoints as usize
+            || count > i32::MAX as usize
+            || count > isize::MAX as usize / size_of::<f64>()
+            || count > capacity
+            || nodes.is_null()
+            || weights.is_null()
+            || nodes.addr().abs_diff(weights.addr()) < count * size_of::<f64>()
+        {
+            set_last_error("rgmin_legendre_rule: invalid order, endpoint flag or output buffers");
+            return rgmin_status_t::RGMIN_INVALID_PARAMETER;
+        }
+        let rule = if endpoints == 0 {
+            crate::quadrature::gauss_legendre(count)
+        } else {
+            crate::quadrature::gauss_lobatto_legendre(count)
+        };
+        let rule = match rule {
+            Ok(rule) => rule,
+            Err(error) => {
+                set_last_error(&error.to_string());
+                return rgmin_status_t::RGMIN_INTERNAL_ERROR;
+            }
+        };
+        // Both slices have exactly count elements. The checked outputs are
+        // disjoint and the rule owns its storage until both copies finish.
+        unsafe {
+            nodes.copy_from_nonoverlapping(rule.nodes.as_ptr(), count);
+            weights.copy_from_nonoverlapping(rule.weights.as_ptr(), count);
         }
         rgmin_status_t::RGMIN_SUCCESS
     })
@@ -1668,6 +1717,7 @@ fn rcg_as_report(out: crate::RcgMin, grad_tol: f64, max_iter: usize) -> crate::R
         coords: out.x,
         steps: out.iterations,
         grad_norm: out.grad_norm,
+        unresolved_curvature: None,
         converged: out.grad_norm <= grad_tol,
         stop_norm: StopNorm::Two,
         grad: None,
@@ -2690,6 +2740,8 @@ pub struct rgmin_solver_t {
     solver: Solver,
     /// Gradient behind the last successful step report.
     grad: Option<Array1<f64>>,
+    /// Doubt of the last successful step report about its minimum.
+    doubt: Option<crate::UnresolvedCurvature>,
     /// The report layout of the caller that created this session.
     layout: CLayout,
 }
@@ -2754,6 +2806,7 @@ pub unsafe extern "C" fn rgmin_solver_create_sized(
     Box::into_raw(Box::new(rgmin_solver_t {
         solver,
         grad: None,
+        doubt: None,
         layout,
     }))
 }
@@ -2838,7 +2891,10 @@ pub unsafe extern "C" fn rgmin_solver_set_qn_step(
 ///
 /// `mu` and `r_nn` are NaN when the session should compute them.
 /// `a` and `c_stab` are NaN for the paper defaults (3 and 0.1).
-/// `length_*` are 0 to use the span of the positions.
+/// `length_*` are the edges of an orthorhombic cell, and a nonpositive one
+/// leaves its axis open. The cell gives a pair without a distance its nearest
+/// image, and it is the period of a probe for the energy scale. Along an open
+/// axis the probe takes the span of the positions.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct rgmin_exp_t {
@@ -2846,30 +2902,33 @@ pub struct rgmin_exp_t {
     pub a: f64,
     /// Diagonal stabilization. NaN selects 0.1. Must be positive otherwise.
     pub c_stab: f64,
-    /// Energy scale. NaN estimates it on the next step.
+    /// Energy scale. NaN leaves it to the session, see
+    /// [`rgmin_solver_set_precon`].
     pub mu: f64,
     /// Nearest-neighbour distance. NaN or nonpositive selects the paper's rule.
     pub r_nn: f64,
     /// Cutoff. Nonpositive keeps every supplied pair.
     pub r_cut: f64,
-    /// Lattice length along x. Nonpositive selects the position span.
+    /// Edge of the cell along x. Nonpositive leaves the axis open.
     pub length_x: f64,
-    /// Lattice length along y.
+    /// Edge of the cell along y.
     pub length_y: f64,
-    /// Lattice length along z.
+    /// Edge of the cell along z.
     pub length_z: f64,
-    /// Nonzero reestimates μ whenever the matrix is rebuilt.
+    /// Nonzero assembles the matrix and probes μ at every step, with one more
+    /// gradient each time.
     pub recalc_mu: i32,
 }
 
 /// Install the exponential preconditioner on a session.
 ///
 /// `pair_i` and `pair_j` have length `npair` and index atoms in the
-/// session vector (`dim = 3 N`, C order). `distance` is null to take
-/// Cartesian distances from the point on each step, or length
-/// `npair` to keep those distances. `anchor_i` and `anchor_r` are bonds
-/// to atoms with no coordinate in the vector; both are null when
-/// `nanchor` is 0.
+/// session vector (`dim = 3 N`, C order). With a null `distance` every pair is
+/// measured at the point of a step, to its nearest image in the cell of
+/// `params`. Otherwise `distance` has length `npair` and its values stay. Every
+/// entry is then one image, so a pair that reaches several images in a small
+/// cell has an entry for each of them. `anchor_i` and `anchor_r` are bonds to
+/// atoms with no coordinate in the vector; both are null when `nanchor` is 0.
 ///
 /// # Safety
 ///
@@ -2999,7 +3058,8 @@ pub unsafe extern "C" fn rgmin_solver_clear_exp(solver: *mut rgmin_solver_t) {
     unsafe { with_solver(solver, |s| s.clear_exp()) };
 }
 
-/// Energy scale of the installed exponential preconditioner, or NaN.
+/// Energy scale of the installed exponential preconditioner. NaN without one
+/// and before a step has given it a scale.
 ///
 /// # Safety
 ///
@@ -3014,7 +3074,7 @@ pub unsafe extern "C" fn rgmin_solver_exp_mu(solver: *const rgmin_solver_t) -> f
     unsafe { (*solver).solver.exp_mu().unwrap_or(f64::NAN) }
 }
 
-/// Cap the next exponential energy-scale estimate at 1.
+/// Raise an estimate of the exponential energy scale below 1 to 1.
 ///
 /// Nonzero `on` sets the floor and zero clears it. See
 /// [`crate::Solver::set_exp_mu_floor`]. [`rgmin_solver_set_exp`] and
@@ -3561,8 +3621,8 @@ pub unsafe extern "C" fn rgmin_solver_lbfgs_trust_radius(solver: *const rgmin_so
 /// A nominal steepest trial at least 64 times the cap takes one
 /// finite-difference curvature probe, clipped to the objective bounds.
 /// Ordinary starts use `0.1 I` and a five-value nonmonotone window.
-/// An installed exponential preconditioner replaces that scalar seed,
-/// including the steepest fallbacks. Newton and dogleg scale a saddle
+/// An installed geometry preconditioner takes the place of the probe and of
+/// `0.1 I`, also in the steepest fallbacks. Newton and dogleg scale a saddle
 /// kick to this length. Non-positive or non-finite clears it. A cleared
 /// cap is no cap: the default eOn length is not written back. A session
 /// that never calls this keeps that default.
@@ -5102,6 +5162,36 @@ pub unsafe extern "C" fn rgmin_solver_report_gradient(
     rgmin_status_t::RGMIN_SUCCESS
 }
 
+/// The doubt that the last successful step has about its minimum, as
+/// [`crate::Report::unresolved_curvature`]. Returns 1 when there is one, and
+/// 0, with the outputs as they were, when there is none or for a null
+/// solver. ABI minor 85.
+///
+/// # Safety
+/// `solver` is null or a live session from [`rgmin_solver_create`]. Each
+/// output is null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rgmin_solver_unresolved_curvature(
+    solver: *const rgmin_solver_t,
+    hessian: *mut f64,
+    measured: *mut f64,
+    error: *mut f64,
+) -> i32 {
+    let Some(doubt) = (unsafe { solver.as_ref() }).and_then(|s| s.doubt) else {
+        return 0;
+    };
+    for (out, value) in [
+        (hessian, doubt.hessian),
+        (measured, doubt.measured),
+        (error, doubt.error),
+    ] {
+        if let Some(out) = unsafe { out.as_mut() } {
+            *out = value;
+        }
+    }
+    1
+}
+
 /// Line-search kind. Integers match the C enum `rgmin_linesearch_kind_t`.
 /// `rgmin_linesearch_create` takes the integer. [`rgmin_solver_set_linesearch`]
 /// takes this enum. The C typedef `rgmin_linesearch_t` is the opaque handle.
@@ -5583,6 +5673,7 @@ fn write_report(
     unsafe {
         store_report(out, report_to_c(&rep), (*solver).layout);
         (*solver).grad = rep.grad;
+        (*solver).doubt = rep.unresolved_curvature;
     }
     rgmin_status_t::RGMIN_SUCCESS
 }
@@ -7631,6 +7722,9 @@ pub const RGMIN_GEOM_CLUSTER: i32 = 3;
 ///
 /// `struct_size` is `sizeof` on the caller side. A shorter value is
 /// rejected. Bytes past the fields this build knows are ignored.
+/// `exp_a` sets the exponential decay and `cell` holds the orthorhombic
+/// lengths. `dihedrals` controls the Lindh torsions. Morse bonds and
+/// harmonic torsions belong to [`crate::PreconSpec::Ff`].
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct rgmin_precon_t {
@@ -7640,11 +7734,13 @@ pub struct rgmin_precon_t {
     pub kind: u32,
     /// Diagonal stabilization. NaN or <= 0 selects the default.
     pub c_stab: f64,
-    /// Energy scale. NaN or <= 0 estimates it.
+    /// Energy scale. NaN or <= 0 leaves it to the session, see
+    /// [`rgmin_solver_set_precon`].
     pub mu: f64,
     /// Cutoff. NaN or <= 0 leaves the cutoff open.
     pub r_cut: f64,
     /// Orthorhombic lengths. A component <= 0 leaves that axis open.
+    /// [`rgmin_solver_set_precon_lattice`] takes other cells.
     pub cell: [f64; 3],
     /// Atomic numbers, length `natoms`. Lindh and AUTO.
     pub numbers: *const i32,
@@ -7660,7 +7756,9 @@ pub struct rgmin_precon_t {
     pub nbr_i: *const usize,
     /// Exp neighbour index, length `npairs`.
     pub nbr_j: *const usize,
-    /// Exp pair distance. Null takes Cartesian distances on the next step.
+    /// Distance of each entry, which is then one image of a pair. Null
+    /// measures every pair at the point of a step, to its nearest image in
+    /// the cell.
     pub nbr_r: *const f64,
     /// Exp pairs.
     pub npairs: usize,
@@ -7680,7 +7778,8 @@ pub struct rgmin_precon_t {
     pub angles: *const rgmin_angle_t,
     /// Angle count.
     pub nangles: usize,
-    /// Nonzero adds the Lindh torsion term.
+    /// Nonzero adds the torsions of the Lindh metric. [`rgmin_precon_init`]
+    /// sets 1.
     pub dihedrals: i32,
     /// [`RGMIN_GEOM_BULK`] and the three companions. AUTO only.
     pub geometry_kind: i32,
@@ -7964,15 +8063,7 @@ pub unsafe extern "C" fn rgmin_minimize_scg_with_options_sized(
     }
 }
 
-/// Geometry preconditioner. ABI minor 32.
-///
-/// Field names that already existed on the old exponential parameters
-/// keep those names: `c_stab`, `mu`, `r_cut`. `exp_a` is the old `a`.
-/// `cell` replaces the three lattice lengths.
-///
-/// Morse bonds and FF harmonic torsions are not on this struct. They
-/// stay on [`crate::PreconSpec::Ff`]. Lindh's torsion term is
-/// `dihedrals`.
+/// One harmonic bond between two free atoms.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct rgmin_bond_t {
@@ -8023,7 +8114,7 @@ fn precon_blank(kind: u32) -> rgmin_precon_t {
         nbonds: 0,
         angles: std::ptr::null(),
         nangles: 0,
-        dihedrals: 0,
+        dihedrals: i32::from(crate::LindhParams::default().dihedrals),
         geometry_kind: 0,
     }
 }
@@ -8041,213 +8132,177 @@ pub unsafe extern "C" fn rgmin_precon_init(p: *mut rgmin_precon_t, kind: u32) {
     unsafe { p.write(precon_blank(kind)) };
 }
 
-fn load_precon(p: *const rgmin_precon_t) -> std::result::Result<rgmin_precon_t, &'static str> {
+fn load_precon(p: *const rgmin_precon_t) -> Result<rgmin_precon_t, String> {
     if p.is_null() {
-        return Err("rgmin_solver_set_precon: null params");
+        return Err("null params".into());
     }
+    // Only the first field is there for certain until its value is known.
     let got = unsafe { (*p).struct_size } as usize;
-    let full = std::mem::size_of::<rgmin_precon_t>();
-    if got < full {
-        return Err("rgmin_solver_set_precon: struct_size is too small");
+    if got < size_of::<rgmin_precon_t>() {
+        return Err("struct_size is too small".into());
     }
-    let mut local = precon_blank(RGMIN_PRECON_NONE);
-    let n = full;
-    unsafe {
-        std::ptr::copy_nonoverlapping(
-            p.cast::<u8>(),
-            (&mut local as *mut rgmin_precon_t).cast::<u8>(),
-            n,
-        );
-    }
-    Ok(local)
+    Ok(unsafe { p.read() })
 }
 
-/// Install the preconditioner [`crate::select_precon`] picks for
-/// `RGMIN_PRECON_AUTO`. [`rgmin_solver_set_precon`] has checked
-/// `solver` and read `p`.
-fn install_auto(solver: *mut rgmin_solver_t, p: &rgmin_precon_t, atoms: usize) -> rgmin_status_t {
-    if p.numbers.is_null() || p.natoms != atoms {
-        set_last_error("rgmin_solver_set_precon: AUTO needs one atomic number per free atom");
-        return rgmin_status_t::RGMIN_INVALID_PARAMETER;
+/// The caller's array of `n` entries. `missing` is the complaint about a
+/// null pointer, which is good enough for no entries.
+///
+/// # Safety
+/// `ptr` is null or readable for `n` entries.
+unsafe fn caller_array<'a, T>(ptr: *const T, n: usize, missing: &str) -> Result<&'a [T], String> {
+    if n == 0 {
+        Ok(&[])
+    } else if ptr.is_null() {
+        Err(missing.into())
+    } else {
+        Ok(unsafe { slice::from_raw_parts(ptr, n) })
     }
-    let z = unsafe { slice::from_raw_parts(p.numbers, p.natoms) };
-    let kind = match p.geometry_kind {
+}
+
+/// Lattice vectors in rows. `None` for a null pointer.
+///
+/// # Safety
+/// `lattice` is null or readable for 9 numbers.
+unsafe fn caller_lattice(lattice: *const f64) -> Option<[[f64; 3]; 3]> {
+    let rows = unsafe { lattice.cast::<[[f64; 3]; 3]>().as_ref() };
+    rows.copied()
+}
+
+/// A metric of the caller without the coordinates.
+enum CallerMetric {
+    Exp(Neighbours, ExpParams),
+    Lindh(Vec<i32>, Vec<crate::Ghost>, crate::LindhParams),
+    Ff(Vec<crate::BondTerm>, Vec<crate::AngleTerm>, crate::FfParams),
+}
+
+/// The kind [`crate::select_precon`] picks for [`RGMIN_PRECON_AUTO`].
+///
+/// # Safety
+/// `p.numbers` is null or readable for `p.natoms` entries.
+unsafe fn selected_kind(
+    p: &rgmin_precon_t,
+    atoms: usize,
+    family: crate::OptimizerFamily,
+) -> Result<u32, String> {
+    let missing = "AUTO needs one atomic number per free atom";
+    if p.natoms != atoms {
+        return Err(missing.into());
+    }
+    let z = unsafe { caller_array(p.numbers, p.natoms, missing) }?;
+    let geometry = match p.geometry_kind {
         RGMIN_GEOM_BULK => crate::GeometryKind::Bulk,
         RGMIN_GEOM_SURFACE => crate::GeometryKind::Surface,
         RGMIN_GEOM_MOLECULE => crate::GeometryKind::Molecule,
         RGMIN_GEOM_CLUSTER => crate::GeometryKind::Cluster,
-        _ => {
-            set_last_error("rgmin_solver_set_precon: unknown geometry_kind");
-            return rgmin_status_t::RGMIN_INVALID_PARAMETER;
-        }
+        _ => return Err("unknown geometry_kind".into()),
     };
     let has_ff = p.nbonds > 0 || p.nangles > 0;
-    let family = unsafe { (*solver).solver.optimizer_family() };
-    match crate::select_precon(kind, z, has_ff, family) {
-        crate::PreconChoice::Identity => {
-            unsafe { (*solver).solver.clear_precon() };
-            rgmin_status_t::RGMIN_SUCCESS
+    match crate::select_precon(geometry, z, has_ff, family) {
+        crate::PreconChoice::Identity => Ok(RGMIN_PRECON_NONE),
+        crate::PreconChoice::Exp if p.npairs == 0 && p.nanchor == 0 => {
+            Err("AUTO selected Exp and the neighbour list is empty".into())
         }
-        crate::PreconChoice::Exp => {
-            if p.npairs == 0 && p.nanchor == 0 {
-                set_last_error(
-                    "rgmin_solver_set_precon: AUTO selected Exp and the neighbour list is empty",
-                );
-                return rgmin_status_t::RGMIN_INVALID_PARAMETER;
-            }
-            install_exp(solver, p, atoms)
-        }
-        crate::PreconChoice::Lindh => install_lindh(solver, p, atoms),
-        crate::PreconChoice::Ff => install_ff(solver, p, atoms),
+        crate::PreconChoice::Exp => Ok(RGMIN_PRECON_EXP),
+        crate::PreconChoice::Lindh => Ok(RGMIN_PRECON_LINDH),
+        crate::PreconChoice::Ff => Ok(RGMIN_PRECON_FF),
     }
 }
 
-fn install_exp(solver: *mut rgmin_solver_t, p: &rgmin_precon_t, atoms: usize) -> rgmin_status_t {
-    if p.npairs > 0 && (p.nbr_i.is_null() || p.nbr_j.is_null()) {
-        set_last_error("rgmin_solver_set_precon: null neighbour list");
-        return rgmin_status_t::RGMIN_INVALID_PARAMETER;
-    }
-    if p.nanchor > 0 && (p.anchor_i.is_null() || p.anchor_r.is_null()) {
-        set_last_error("rgmin_solver_set_precon: null anchor list");
-        return rgmin_status_t::RGMIN_INVALID_PARAMETER;
-    }
-    if p.natoms != 0 && p.natoms != atoms {
-        set_last_error("rgmin_solver_set_precon: natoms is not dim / 3");
-        return rgmin_status_t::RGMIN_INVALID_PARAMETER;
-    }
-    let i = if p.npairs == 0 {
-        Vec::new()
-    } else {
-        unsafe { slice::from_raw_parts(p.nbr_i, p.npairs) }.to_vec()
+/// What `p` and `lattice` describe as a metric of `kind` on `atoms` free
+/// atoms.
+///
+/// # Safety
+/// Every array of `p` is null or readable for the count beside it.
+unsafe fn caller_metric(
+    p: &rgmin_precon_t,
+    kind: u32,
+    lattice: Option<[[f64; 3]; 3]>,
+    atoms: usize,
+) -> Result<CallerMetric, String> {
+    let atom = |i: usize, refusal: &str| {
+        if i < atoms {
+            Ok(i)
+        } else {
+            Err(refusal.to_string())
+        }
     };
-    let j = if p.npairs == 0 {
-        Vec::new()
-    } else {
-        unsafe { slice::from_raw_parts(p.nbr_j, p.npairs) }.to_vec()
-    };
-    for (&a, &b) in i.iter().zip(&j) {
-        if !index_ok(a, atoms) || !index_ok(b, atoms) {
-            set_last_error("rgmin_solver_set_precon: neighbour index is out of range");
-            return rgmin_status_t::RGMIN_INVALID_PARAMETER;
-        }
-    }
-    let r = if p.nbr_r.is_null() || p.npairs == 0 {
-        Vec::new()
-    } else {
-        unsafe { slice::from_raw_parts(p.nbr_r, p.npairs) }.to_vec()
-    };
-    let mut anchor = Vec::with_capacity(p.nanchor);
-    if p.nanchor > 0 {
-        let ai = unsafe { slice::from_raw_parts(p.anchor_i, p.nanchor) };
-        let ar = unsafe { slice::from_raw_parts(p.anchor_r, p.nanchor) };
-        for k in 0..p.nanchor {
-            if !index_ok(ai[k], atoms) {
-                set_last_error("rgmin_solver_set_precon: anchor index is out of range");
-                return rgmin_status_t::RGMIN_INVALID_PARAMETER;
+    match kind {
+        RGMIN_PRECON_EXP => {
+            if p.natoms != 0 && p.natoms != atoms {
+                return Err("natoms is not dim / 3".into());
             }
-            anchor.push((ai[k], ar[k]));
+            let indices = |list: *const usize| {
+                let list = unsafe { caller_array(list, p.npairs, "null neighbour list") }?;
+                let within = |i: &usize| atom(*i, "neighbour index is out of range");
+                list.iter().map(within).collect::<Result<Vec<_>, _>>()
+            };
+            let (i, j) = (indices(p.nbr_i)?, indices(p.nbr_j)?);
+            let r = if p.nbr_r.is_null() {
+                Vec::new()
+            } else {
+                unsafe { caller_array(p.nbr_r, p.npairs, "") }?.to_vec()
+            };
+            let to = unsafe { caller_array(p.anchor_i, p.nanchor, "null anchor list") }?;
+            let at = unsafe { caller_array(p.anchor_r, p.nanchor, "null anchor list") }?;
+            let anchor = to
+                .iter()
+                .zip(at)
+                .map(|(i, r)| Ok((atom(*i, "anchor index is out of range")?, *r)))
+                .collect::<Result<_, String>>()?;
+            let params = exp_params_from_precon(p, lattice);
+            Ok(CallerMetric::Exp(Neighbours { i, j, r, anchor }, params))
         }
-    }
-    let neighbours = crate::Neighbours { i, j, r, anchor };
-    let params = exp_params_from_precon(p);
-    if neighbours.r.is_empty() {
-        invalid_on_error(
-            crate::precon::ExpState::deferred(neighbours, params)
-                .map(|state| unsafe { (*solver).solver.set_exp_deferred(state) }),
-        )
-    } else {
-        let positions = vec![0.0; atoms * 3];
-        invalid_on_error(unsafe {
-            (*solver)
-                .solver
-                .set_exp(ndarray::ArrayView1::from(&positions), &neighbours, &params)
-        })
+        RGMIN_PRECON_LINDH => {
+            if p.natoms != atoms {
+                return Err("dimension is not 3 * natoms".into());
+            }
+            let z = unsafe { caller_array(p.numbers, p.natoms, "null atomic numbers") }?;
+            let frozen = unsafe { caller_array(p.ghost_z, p.nghost, "null ghost list") }?;
+            let at = p.ghost_pos.cast::<[f64; 3]>();
+            let at = unsafe { caller_array(at, p.nghost, "null ghost list") }?;
+            let ghosts = frozen
+                .iter()
+                .zip(at)
+                .map(|(z, position)| crate::Ghost {
+                    z: *z,
+                    position: *position,
+                })
+                .collect();
+            let params = lindh_params_from_precon(p, lattice);
+            Ok(CallerMetric::Lindh(z.to_vec(), ghosts, params))
+        }
+        RGMIN_PRECON_FF => {
+            let refusal = "bond index is out of range";
+            let bonds = unsafe { caller_array(p.bonds, p.nbonds, "null bond list") }?
+                .iter()
+                .map(|b| {
+                    Ok(crate::BondTerm {
+                        i: atom(b.i as usize, refusal)?,
+                        j: atom(b.j as usize, refusal)?,
+                        k: b.k,
+                    })
+                })
+                .collect::<Result<_, String>>()?;
+            let refusal = "angle index is out of range";
+            let angles = unsafe { caller_array(p.angles, p.nangles, "null angle list") }?
+                .iter()
+                .map(|a| {
+                    Ok(crate::AngleTerm {
+                        i: atom(a.i as usize, refusal)?,
+                        vertex: atom(a.vertex as usize, refusal)?,
+                        k: atom(a.k as usize, refusal)?,
+                        k_theta: a.k_theta,
+                    })
+                })
+                .collect::<Result<_, String>>()?;
+            let params = ff_params_from_precon(p, lattice);
+            Ok(CallerMetric::Ff(bonds, angles, params))
+        }
+        _ => Err("unknown kind".into()),
     }
 }
 
-fn install_lindh(solver: *mut rgmin_solver_t, p: &rgmin_precon_t, atoms: usize) -> rgmin_status_t {
-    if p.numbers.is_null() || p.natoms == 0 {
-        set_last_error("rgmin_solver_set_precon: null atomic numbers");
-        return rgmin_status_t::RGMIN_INVALID_PARAMETER;
-    }
-    if p.natoms != atoms {
-        set_last_error("rgmin_solver_set_precon: dimension is not 3 * natoms");
-        return rgmin_status_t::RGMIN_INVALID_PARAMETER;
-    }
-    if p.nghost > 0 && (p.ghost_z.is_null() || p.ghost_pos.is_null()) {
-        set_last_error("rgmin_solver_set_precon: null ghost list");
-        return rgmin_status_t::RGMIN_INVALID_PARAMETER;
-    }
-    let z = unsafe { slice::from_raw_parts(p.numbers, p.natoms) }.to_vec();
-    let mut ghosts = Vec::with_capacity(p.nghost);
-    if p.nghost > 0 {
-        let gz = unsafe { slice::from_raw_parts(p.ghost_z, p.nghost) };
-        let gp = unsafe { slice::from_raw_parts(p.ghost_pos, 3 * p.nghost) };
-        for i in 0..p.nghost {
-            ghosts.push(crate::Ghost {
-                z: gz[i],
-                position: [gp[3 * i], gp[3 * i + 1], gp[3 * i + 2]],
-            });
-        }
-    }
-    let params = lindh_params_from_precon(p);
-    invalid_on_error(
-        crate::precon::LindhState::deferred(z, ghosts, params)
-            .map(|state| unsafe { (*solver).solver.set_lindh_deferred(state) }),
-    )
-}
-
-fn install_ff(solver: *mut rgmin_solver_t, p: &rgmin_precon_t, atoms: usize) -> rgmin_status_t {
-    if p.nbonds > 0 && p.bonds.is_null() {
-        set_last_error("rgmin_solver_set_precon: null bond list");
-        return rgmin_status_t::RGMIN_INVALID_PARAMETER;
-    }
-    if p.nangles > 0 && p.angles.is_null() {
-        set_last_error("rgmin_solver_set_precon: null angle list");
-        return rgmin_status_t::RGMIN_INVALID_PARAMETER;
-    }
-    let mut bonds = Vec::with_capacity(p.nbonds);
-    if p.nbonds > 0 {
-        let raw = unsafe { slice::from_raw_parts(p.bonds, p.nbonds) };
-        for b in raw {
-            if !index_ok(b.i as usize, atoms) || !index_ok(b.j as usize, atoms) {
-                set_last_error("rgmin_solver_set_precon: bond index is out of range");
-                return rgmin_status_t::RGMIN_INVALID_PARAMETER;
-            }
-            bonds.push(crate::BondTerm {
-                i: b.i as usize,
-                j: b.j as usize,
-                k: b.k,
-            });
-        }
-    }
-    let mut angles = Vec::with_capacity(p.nangles);
-    if p.nangles > 0 {
-        let raw = unsafe { slice::from_raw_parts(p.angles, p.nangles) };
-        for a in raw {
-            if !index_ok(a.i as usize, atoms)
-                || !index_ok(a.vertex as usize, atoms)
-                || !index_ok(a.k as usize, atoms)
-            {
-                set_last_error("rgmin_solver_set_precon: angle index is out of range");
-                return rgmin_status_t::RGMIN_INVALID_PARAMETER;
-            }
-            angles.push(crate::AngleTerm {
-                i: a.i as usize,
-                vertex: a.vertex as usize,
-                k: a.k as usize,
-                k_theta: a.k_theta,
-            });
-        }
-    }
-    let params = ff_params_from_precon(p);
-    invalid_on_error(
-        crate::precon::FfState::deferred(bonds, angles, params)
-            .map(|state| unsafe { (*solver).solver.set_ff_deferred(state) }),
-    )
-}
-
-fn exp_params_from_precon(p: &rgmin_precon_t) -> ExpParams {
+fn exp_params_from_precon(p: &rgmin_precon_t, lattice: Option<[[f64; 3]; 3]>) -> ExpParams {
     let mut params = ExpParams::default();
     if let Some(a) = optional_positive(p.exp_a) {
         params.a = a;
@@ -8258,10 +8313,14 @@ fn exp_params_from_precon(p: &rgmin_precon_t) -> ExpParams {
     params.mu = optional_positive(p.mu);
     params.r_cut = optional_positive(p.r_cut);
     params.lengths = cell_of(p.cell);
+    params.cell = lattice;
     params
 }
 
-fn lindh_params_from_precon(p: &rgmin_precon_t) -> crate::LindhParams {
+fn lindh_params_from_precon(
+    p: &rgmin_precon_t,
+    lattice: Option<[[f64; 3]; 3]>,
+) -> crate::LindhParams {
     let mut params = crate::LindhParams::default();
     if let Some(c) = optional_positive(p.c_stab) {
         params.c_stab = c;
@@ -8269,11 +8328,12 @@ fn lindh_params_from_precon(p: &rgmin_precon_t) -> crate::LindhParams {
     params.r_cut = optional_positive(p.r_cut);
     params.mu = optional_positive(p.mu);
     params.lengths = cell_of(p.cell);
+    params.cell = lattice;
     params.dihedrals = p.dihedrals != 0;
     params
 }
 
-fn ff_params_from_precon(p: &rgmin_precon_t) -> crate::FfParams {
+fn ff_params_from_precon(p: &rgmin_precon_t, lattice: Option<[[f64; 3]; 3]>) -> crate::FfParams {
     let mut params = crate::FfParams::default();
     if let Some(c) = optional_positive(p.c_stab) {
         params.c_stab = c;
@@ -8281,6 +8341,7 @@ fn ff_params_from_precon(p: &rgmin_precon_t) -> crate::FfParams {
     params.r_cut = optional_positive(p.r_cut);
     params.mu = optional_positive(p.mu);
     params.lengths = cell_of(p.cell);
+    params.cell = lattice;
     params
 }
 
@@ -8298,7 +8359,75 @@ fn rigid_masses<'a>(
     }
 }
 
-/// Install a geometry preconditioner.
+/// Runs one entry point. Its name and the reason of a refusal are left for
+/// [`rgmin_last_error`].
+fn or_refuse(entry: &str, call: impl FnOnce() -> Result<(), String>) -> rgmin_status_t {
+    ffi_status(entry, || match call() {
+        Ok(()) => rgmin_status_t::RGMIN_SUCCESS,
+        Err(reason) => {
+            set_last_error(&format!("{entry}: {reason}"));
+            rgmin_status_t::RGMIN_INVALID_PARAMETER
+        }
+    })
+}
+
+/// # Safety
+/// As for [`rgmin_solver_set_precon_lattice`].
+unsafe fn install_precon(
+    solver: *mut rgmin_solver_t,
+    params: *const rgmin_precon_t,
+    lattice: *const f64,
+) -> Result<(), String> {
+    let handle = unsafe { solver.as_mut() }.ok_or("null solver")?;
+    let session = &mut handle.solver;
+    let p = load_precon(params)?;
+    let dim = session.dim();
+    if dim == 0 || !dim.is_multiple_of(3) {
+        return Err("dimension is not a positive multiple of 3".into());
+    }
+    let atoms = dim / 3;
+    let kind = match p.kind {
+        RGMIN_PRECON_AUTO => unsafe { selected_kind(&p, atoms, session.optimizer_family()) }?,
+        kind => kind,
+    };
+    if kind == RGMIN_PRECON_NONE {
+        session.clear_precon();
+        return Ok(());
+    }
+    let reason = |e: Error| e.to_string();
+    match unsafe { caller_metric(&p, kind, caller_lattice(lattice), atoms) }? {
+        CallerMetric::Exp(neighbours, params) if neighbours.r.is_empty() => {
+            session.set_exp_deferred(ExpState::deferred(neighbours, params).map_err(reason)?);
+        }
+        // Supplied distances do not need the geometry.
+        CallerMetric::Exp(neighbours, params) => {
+            let positions = Array1::zeros(dim);
+            session
+                .set_exp(positions.view(), &neighbours, &params)
+                .map_err(reason)?;
+        }
+        CallerMetric::Lindh(z, ghosts, params) => {
+            let state = crate::precon::LindhState::deferred(z, ghosts, &params);
+            session.set_lindh_deferred(state.map_err(reason)?);
+        }
+        CallerMetric::Ff(bonds, angles, params) => {
+            let state = crate::precon::FfState::deferred(bonds, angles, params);
+            session.set_ff_deferred(state.map_err(reason)?);
+        }
+    }
+    Ok(())
+}
+
+/// Install a geometry preconditioner. Its cell is `params->cell`, see
+/// [`rgmin_solver_set_precon_lattice`] for one that is not orthorhombic.
+///
+/// An L-BFGS session in Euclidean coordinates, without distance constraints and
+/// without a level set, assembles the matrix at every point it steps from. With
+/// `mu` at NaN it takes the energy scale from its last step, and 1 for the
+/// first one, which the step cap limits. The metric then costs no evaluation of
+/// the objective. Every other session keeps the matrix until an atom has moved
+/// half a nearest-neighbour distance. It finds the scale at its first step with
+/// one more gradient. See [`crate::Solver::set_precon`].
 ///
 /// # Safety
 /// `solver` is null or a live session from [`rgmin_solver_create`].
@@ -8308,37 +8437,98 @@ pub unsafe extern "C" fn rgmin_solver_set_precon(
     solver: *mut rgmin_solver_t,
     params: *const rgmin_precon_t,
 ) -> rgmin_status_t {
-    if solver.is_null() {
-        set_last_error("rgmin_solver_set_precon: null solver");
-        return rgmin_status_t::RGMIN_INVALID_PARAMETER;
-    }
-    let p = match load_precon(params) {
-        Ok(p) => p,
-        Err(e) => {
-            set_last_error(e);
-            return rgmin_status_t::RGMIN_INVALID_PARAMETER;
+    or_refuse("rgmin_solver_set_precon", || unsafe {
+        install_precon(solver, params, std::ptr::null())
+    })
+}
+
+/// [`rgmin_solver_set_precon`] in any periodic cell. ABI minor 87.
+///
+/// `lattice` holds three lattice vectors in rows, in the length unit of the
+/// coordinates. A row of zeros leaves its axis open. The vectors take the
+/// place of `params->cell`, and a call that sets both is refused. Null reads
+/// `params->cell`.
+///
+/// The Lindh metric takes every image of an atom that is close enough. The
+/// bonded metric takes the nearest image of the atoms of a term, and the
+/// exponential metric does so for a list without distances. The cell is also
+/// the period of a probe for the energy scale.
+///
+/// # Safety
+/// `solver` and `params` are those of [`rgmin_solver_set_precon`].
+/// `lattice` is null or readable for 9 numbers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rgmin_solver_set_precon_lattice(
+    solver: *mut rgmin_solver_t,
+    params: *const rgmin_precon_t,
+    lattice: *const f64,
+) -> rgmin_status_t {
+    or_refuse("rgmin_solver_set_precon_lattice", || unsafe {
+        install_precon(solver, params, lattice)
+    })
+}
+
+/// Model Hessian of a bonded metric at `x`. ABI minor 87.
+///
+/// `params->kind` is [`RGMIN_PRECON_LINDH`], in eV/Å² for coordinates in Å,
+/// or [`RGMIN_PRECON_FF`], in the units of its force constants. The matrix is
+/// the metric without `c_stab` and `mu`. It covers the free atoms, and
+/// their terms with the ghosts of `params` are in it. `lattice` is the one
+/// of [`rgmin_solver_set_precon_lattice`].
+///
+/// `x` holds `n` coordinates, xyz per atom. `hessian` receives `n * n`
+/// numbers by rows. The matrix is symmetric to the last bit. It is a sum of
+/// squares, so no eigenvalue is negative beyond rounding. A refusal leaves
+/// `hessian` as it is.
+///
+/// # Safety
+/// `params` and `lattice` are those of [`rgmin_solver_set_precon_lattice`].
+/// `x` is null or readable for `n` numbers. `hessian` is null or writable
+/// for `n * n` numbers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rgmin_precon_hessian(
+    params: *const rgmin_precon_t,
+    lattice: *const f64,
+    x: *const f64,
+    n: usize,
+    hessian: *mut f64,
+) -> rgmin_status_t {
+    or_refuse("rgmin_precon_hessian", || {
+        let p = load_precon(params)?;
+        let no_hessian = "kind is not RGMIN_PRECON_LINDH or RGMIN_PRECON_FF";
+        if !matches!(p.kind, RGMIN_PRECON_LINDH | RGMIN_PRECON_FF) {
+            return Err(no_hessian.into());
         }
-    };
-    let dim = unsafe { (*solver).solver.dim() };
-    if dim % 3 != 0 || dim == 0 {
-        set_last_error("rgmin_solver_set_precon: dimension is not a positive multiple of 3");
-        return rgmin_status_t::RGMIN_INVALID_PARAMETER;
-    }
-    let atoms = dim / 3;
-    match p.kind {
-        RGMIN_PRECON_NONE => {
-            unsafe { (*solver).solver.clear_precon() };
-            rgmin_status_t::RGMIN_SUCCESS
+        if x.is_null() || hessian.is_null() {
+            return Err("null x or hessian".into());
         }
-        RGMIN_PRECON_EXP => install_exp(solver, &p, atoms),
-        RGMIN_PRECON_LINDH => install_lindh(solver, &p, atoms),
-        RGMIN_PRECON_FF => install_ff(solver, &p, atoms),
-        RGMIN_PRECON_AUTO => install_auto(solver, &p, atoms),
-        _ => {
-            set_last_error("rgmin_solver_set_precon: unknown kind");
-            rgmin_status_t::RGMIN_INVALID_PARAMETER
+        if n == 0 || !n.is_multiple_of(3) {
+            return Err("n is not a positive multiple of 3".into());
         }
-    }
+        let size = n.checked_mul(n).ok_or("n * n overflows")?;
+        let x = ArrayView1::from(unsafe { slice::from_raw_parts(x, n) });
+        let lattice = unsafe { caller_lattice(lattice) };
+        let matrix = match unsafe { caller_metric(&p, p.kind, lattice, n / 3) }? {
+            CallerMetric::Lindh(z, ghosts, params) => {
+                crate::Lindh::hessian(x, &z, &ghosts, &params)
+            }
+            CallerMetric::Ff(bonds, angles, params) => {
+                let terms = crate::FfTerms {
+                    bonds: &bonds,
+                    angles: &angles,
+                    ..Default::default()
+                };
+                crate::Ff::hessian(x, terms, &params)
+            }
+            CallerMetric::Exp(..) => return Err(no_hessian.into()),
+        };
+        let matrix = matrix.map_err(|e| e.to_string())?;
+        let out = unsafe { slice::from_raw_parts_mut(hessian, size) };
+        for (to, from) in out.iter_mut().zip(&matrix) {
+            *to = *from;
+        }
+        Ok(())
+    })
 }
 
 /// Drop whichever geometry preconditioner is installed.
@@ -8351,7 +8541,8 @@ pub unsafe extern "C" fn rgmin_solver_clear_precon(solver: *mut rgmin_solver_t) 
     unsafe { with_solver(solver, |s| s.clear_precon()) };
 }
 
-/// Energy scale of the installed geometry preconditioner, or NaN.
+/// Energy scale of the installed geometry preconditioner, as the last step
+/// shows it. NaN without one and before a step has given it a scale.
 ///
 /// # Safety
 ///
@@ -8966,10 +9157,6 @@ fn cell_of(cell: [f64; 3]) -> Option<[f64; 3]> {
     } else {
         None
     }
-}
-
-fn index_ok(i: usize, natoms: usize) -> bool {
-    i < natoms
 }
 
 /// One pair from [`rgmin_lowest_eigenpairs`]. `actions` is the product
@@ -10504,6 +10691,7 @@ mod default_tests {
     }
 
     type Cell = Option<[u64; 3]>;
+    type Rows = Option<[[u64; 3]; 3]>;
     type FloorBits = (u64, u64, Option<u64>);
     type ControlBits = (
         usize,
@@ -10526,9 +10714,9 @@ mod default_tests {
         Option<u64>,
         Option<u64>,
         bool,
-        Cell,
+        (Cell, Rows),
         bool,
-        u64,
+        Option<u64>,
         bool,
         crate::ExpPcKind,
         Option<usize>,
@@ -10539,9 +10727,10 @@ mod default_tests {
         bool,
         bool,
         Cell,
+        Rows,
         Option<u64>,
         bool,
-        u64,
+        Option<u64>,
         bool,
         Option<usize>,
     );
@@ -10549,9 +10738,10 @@ mod default_tests {
         u64,
         Option<u64>,
         Cell,
+        Rows,
         Option<u64>,
         bool,
-        u64,
+        Option<u64>,
         bool,
         Option<usize>,
     );
@@ -10563,6 +10753,10 @@ mod default_tests {
 
     fn cell(v: Option<[f64; 3]>) -> Cell {
         v.map(|lengths| lengths.map(f64::to_bits))
+    }
+
+    fn rows(v: Option<[[f64; 3]; 3]>) -> Rows {
+        v.map(|vectors| vectors.map(|row| row.map(f64::to_bits)))
     }
 
     fn floor_bits(floor: NoiseFloor) -> FloorBits {
@@ -10611,6 +10805,7 @@ mod default_tests {
             r_cut,
             recalc_mu,
             lengths,
+            cell: vectors,
             floor_mu,
             rtol,
             warm_start,
@@ -10624,9 +10819,9 @@ mod default_tests {
             opt(r_nn),
             opt(r_cut),
             recalc_mu,
-            cell(lengths),
+            (cell(lengths), rows(vectors)),
             floor_mu,
-            rtol.to_bits(),
+            opt(rtol),
             warm_start,
             pc,
             threads,
@@ -10640,6 +10835,7 @@ mod default_tests {
             angles,
             dihedrals,
             lengths,
+            cell: vectors,
             mu,
             recalc_mu,
             rtol,
@@ -10652,9 +10848,10 @@ mod default_tests {
             angles,
             dihedrals,
             cell(lengths),
+            rows(vectors),
             opt(mu),
             recalc_mu,
-            rtol.to_bits(),
+            opt(rtol),
             warm_start,
             threads,
         )
@@ -10665,6 +10862,7 @@ mod default_tests {
             c_stab,
             r_cut,
             lengths,
+            cell: vectors,
             mu,
             recalc_mu,
             rtol,
@@ -10675,9 +10873,10 @@ mod default_tests {
             c_stab.to_bits(),
             opt(r_cut),
             cell(lengths),
+            rows(vectors),
             opt(mu),
             recalc_mu,
-            rtol.to_bits(),
+            opt(rtol),
             warm_start,
             threads,
         )
@@ -11012,17 +11211,34 @@ mod default_tests {
             }
         };
         assert_eq!(
-            exp_bits(exp_params_from_precon(&init(RGMIN_PRECON_EXP))),
+            exp_bits(exp_params_from_precon(&init(RGMIN_PRECON_EXP), None)),
             exp_bits(ExpParams::default())
         );
         assert_eq!(
-            lindh_bits(lindh_params_from_precon(&init(RGMIN_PRECON_LINDH))),
+            lindh_bits(lindh_params_from_precon(&init(RGMIN_PRECON_LINDH), None)),
             lindh_bits(LindhParams::default())
         );
         assert_eq!(
-            ff_bits(ff_params_from_precon(&init(RGMIN_PRECON_FF))),
+            ff_bits(ff_params_from_precon(&init(RGMIN_PRECON_FF), None)),
             ff_bits(FfParams::default())
         );
+    }
+
+    #[test]
+    fn a_lattice_reaches_every_metric_and_excludes_the_box_lengths() {
+        let mut p = precon_blank(RGMIN_PRECON_LINDH);
+        let vectors = [[4.0, 0.0, 0.0], [1.0, 5.0, 0.0], [0.0; 3]];
+        let given = unsafe { caller_lattice(vectors.as_ptr().cast()) };
+        assert_eq!(rows(given), rows(Some(vectors)));
+        assert_eq!(unsafe { caller_lattice(std::ptr::null()) }, None);
+        assert_eq!(lindh_params_from_precon(&p, given).cell, Some(vectors));
+        assert_eq!(ff_params_from_precon(&p, given).cell, Some(vectors));
+        assert_eq!(exp_params_from_precon(&p, given).cell, Some(vectors));
+        p.cell = [4.0, 5.0, 0.0];
+        let exp = exp_params_from_precon(&p, None);
+        assert_eq!((exp.lengths, exp.cell), (Some([4.0, 5.0, 0.0]), None));
+        let both = exp_params_from_precon(&p, given);
+        assert!(ExpState::deferred(Neighbours::default(), both).is_err());
     }
 }
 

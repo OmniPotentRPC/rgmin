@@ -184,10 +184,13 @@ together is not asked twice.
 | Setter | Role |
 |---+---|
 | ~set_qn_step~ | Two-loop, Newton, or RFO when a host Hessian is present |
-| ~set_exp~ | Packwood preconditioner from a caller neighbour list. An opt-in geometry step takes ~H0 = P^{-1}~ |
+| ~set_precon~ | Exponential, Lindh or bonded metric. L-BFGS takes its inverse as ~H0~, nonlinear CG takes it as its inner product. C: ~rgmin_solver_set_precon~, and ~rgmin_solver_set_precon_lattice~ for a periodic cell |
+| ~set_fire_metric_kick~ | FIRE 2.0 accelerates and mixes along the metric's inverse times the force. Off by default, which leaves the metric unused |
+| ~clear_precon~, ~precon_scale~ | Drop the metric, and its energy scale as the last step shows it. None before a step has given it one |
+| ~set_exp~ | Packwood preconditioner from a caller neighbour list, the same as ~set_precon~ with ~PreconSpec::Exp~ |
 | ~clear_exp~ | Drop that preconditioner |
-| ~exp_mu~ | Its energy scale after estimation, or none when it is not installed |
-| ~set_exp_mu_floor~ | Opt-in ASE cap: the next finite estimate below 1 becomes 1. Off by default. A supplied or stored scale stays until the next estimate. Returns false with no exponential preconditioner. Installing that preconditioner again takes the floor from its parameters. C: ~rgmin_solver_set_exp_mu_floor~ |
+| ~exp_mu~ | ~precon_scale~ of that preconditioner, or none when it is not installed |
+| ~set_exp_mu_floor~ | Opt-in floor of ASE: an estimate below 1 becomes 1. Off by default. A supplied or stored scale stays until the next estimate. Returns false with no exponential preconditioner. Installing that preconditioner again takes the floor from its parameters. C: ~rgmin_solver_set_exp_mu_floor~ |
 | ~set_accept~ | ~none~ / ~energy~ / ~nonmonotone~ / ~step~ |
 | ~set_stop_norm~ | Replace ~Control::stop_norm~: ~two~ / ~max_atom~ / ~inf~ / ~rms~ |
 | ~set_cell_block~ | Read ~[at, dim)~ as cell coordinates with their own cap under the per-atom cap |
@@ -206,7 +209,7 @@ together is not asked twice.
 | ~set_trust~ | L_inf HiGHS trust radius; non-positive clears |
 | ~add_equality~ / ~clear_equalities~ | Sparse ~a · p = rhs~ on the HiGHS set |
 | ~set_manifold~ | Embedded geometry; ~rigid_quotient~ for 3N clusters |
-| ~set_masses~ | Per-atom masses for ~mw_rigid~ (Page–McIver) |
+| ~set_masses~ | Per-atom masses for ~mw_rigid~ (Page-McIver) |
 | ~set_fire_preset~ | ~fire2~ only: Guenole 2020 Table 1 parameters; restarts the integrator |
 | ~set_fire_abc~ | ~fire2~ only: ABC-FIRE bias correction with a per-component cap |
 | ~set_distance_constraints~ | Keep atom pairs at fixed distances with SHAKE, LINCS or SETTLE; a setting the set cannot run with is a typed error |
@@ -219,8 +222,8 @@ need ~abi_minor~ 28.
 ** When to use ~rgmin_minimize~ instead
 
 Scripts that want a cold-start solve to ~gtol~ still call
-~rgmin_minimize~ / ~minimize_method~. Hopping chains that own the
-pair history hold ~Lbfgs~ directly (see
+~rgmin_minimize~ / ~minimize_method~. Hopping chains managing the
+pair history keep ~Lbfgs~ directly (see
 @@rst::doc:`embed in anneal <embed-anneal>`@@).
 
 ** Strict convergence
@@ -235,5 +238,5 @@ uses to stop. The default is off, so the same stops stay ~Ok~.
 A strict run ends early as ~StepTolerance~ only when an accepted step
 leaves the point unchanged and the next iteration would repeat it. A
 rejected trust region trial or a rejected adaptive step changes the
-radius or the step length, so it is not a stall and the run goes on.
+radius or the step length, so the run continues without stalling.
 A run that converges by default converges identically when strict.

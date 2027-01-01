@@ -16,6 +16,7 @@
 // second. A null options pointer on the SCG entry keeps the absolute
 // infinity-norm step rule.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
@@ -217,6 +218,17 @@ struct Report {
     rgmin_stop_t stop = RGMIN_STOP_BUDGET;
     /// True when grad_norm is below gtol. Distinct from a tolerance stop.
     bool converged = false;
+};
+
+/// A curvature below zero in the Hessian that the gradient does not settle,
+/// each for a direction of unit length.
+struct UnresolvedCurvature {
+    /// Curvature in the Hessian.
+    double hessian = 0.0;
+    /// Curvature that the gradient gives on both sides of the point.
+    double measured = 0.0;
+    /// Bound on the error of \c measured.
+    double error = 0.0;
 };
 
 /// Thrown by the one-shots when \c Control::error_on_unmet is set and the
@@ -591,7 +603,6 @@ inline constexpr Method PSOptim = Method::Pso;
 
 }  // namespace minimize
 
-/// RAII session. One step() is one outer iteration.
 /// Fills \c rgmin_precon_t. The owned arrays keep the pointers valid.
 /// Morse bonds and FF torsions are Rust-only.
 class Precon {
@@ -606,6 +617,7 @@ class Precon {
     std::vector<double> anchor_r_;
     std::vector<rgmin_bond_t> bonds_;
     std::vector<rgmin_angle_t> angles_;
+    std::optional<std::array<double, 9>> lattice_;
 
     void bind() noexcept {
         raw_.numbers = numbers_.empty() ? nullptr : numbers_.data();
@@ -642,7 +654,8 @@ public:
           anchor_i_(std::move(o.anchor_i_)),
           anchor_r_(std::move(o.anchor_r_)),
           bonds_(std::move(o.bonds_)),
-          angles_(std::move(o.angles_)) {
+          angles_(std::move(o.angles_)),
+          lattice_(o.lattice_) {
         bind();
     }
     Precon& operator=(Precon&& o) noexcept {
@@ -658,6 +671,7 @@ public:
             anchor_r_ = std::move(o.anchor_r_);
             bonds_ = std::move(o.bonds_);
             angles_ = std::move(o.angles_);
+            lattice_ = o.lattice_;
             bind();
         }
         return *this;
@@ -707,6 +721,26 @@ public:
         raw_.cell[2] = c;
         return std::move(*this);
     }
+    /// Lattice vectors in rows, in place of \c cell. A row of zeros leaves
+    /// its axis open.
+    Precon& lattice(std::array<double, 9> const& rows) & {
+        lattice_ = rows;
+        return *this;
+    }
+    Precon lattice(std::array<double, 9> const& rows) && {
+        lattice_ = rows;
+        return std::move(*this);
+    }
+    /// Frozen atoms of the Lindh metric: atomic numbers, and xyz per atom.
+    Precon& ghosts(std::vector<int32_t> z, std::vector<double> positions) {
+        if (positions.size() != 3 * z.size()) {
+            throw std::invalid_argument("rgmin::Precon::ghosts: one position per atomic number");
+        }
+        ghost_z_ = std::move(z);
+        ghost_pos_ = std::move(positions);
+        bind();
+        return *this;
+    }
     Precon& mu(double v) {
         raw_.mu = v;
         return *this;
@@ -723,10 +757,14 @@ public:
         raw_.exp_a = v;
         return *this;
     }
+    /// Torsions of the Lindh metric. They are on unless this turns them off.
     Precon& dihedrals(bool on) {
         raw_.dihedrals = on ? 1 : 0;
         return *this;
     }
+    /// Neighbour list of the exponential metric. An entry is one image of a
+    /// pair with its distance in \c r. An empty \c r measures every pair to its
+    /// nearest image in the cell.
     Precon& neighbours(std::vector<std::size_t> i, std::vector<std::size_t> j,
                        std::vector<double> r) {
         nbr_i_ = std::move(i);
@@ -741,8 +779,19 @@ public:
         return *this;
     }
     rgmin_precon_t const* get() const noexcept { return &raw_; }
-};
+    /// The lattice vectors, or null.
+    double const* lattice() const noexcept { return lattice_ ? lattice_->data() : nullptr; }
 
+    /// Model Hessian at \c x by rows, \c rgmin_precon_hessian.
+    std::vector<double> hessian(std::vector<double> const& x) const {
+        std::vector<double> matrix(x.size() * x.size());
+        if (rgmin_precon_hessian(get(), lattice(), x.data(), x.size(), matrix.data()) !=
+            RGMIN_SUCCESS) {
+            throw std::invalid_argument(rgmin_last_error());
+        }
+        return matrix;
+    }
+};
 
 /// RAII session. One step() is one outer iteration.
 /// Mutable. Python bindings claim busy() for the duration of a step.
@@ -802,8 +851,8 @@ public:
     void set_maxmove(double m) { rgmin_solver_set_maxmove(ptr_, m); }
     void set_qn_step(rgmin_qn_step_t step) { rgmin_solver_set_qn_step(ptr_, step); }
     /// Install the Packwood exponential preconditioner.
-    /// A null distance pointer means Cartesian pairs. mu NaN estimates
-    /// the energy scale on the next step.
+    /// A null distance pointer measures every pair to its nearest image in
+    /// the cell of params. mu NaN leaves the energy scale to the session.
     rgmin_status_t set_exp(rgmin_exp_t const* params, std::uint32_t const* pair_i,
                            std::uint32_t const* pair_j, double const* distance,
                            std::size_t npair, std::uint32_t const* anchor_i,
@@ -813,9 +862,10 @@ public:
     }
     /// Drop the preconditioner installed by set_exp.
     void clear_exp() { rgmin_solver_clear_exp(ptr_); }
-    /// Energy scale, or NaN when none is installed.
+    /// Energy scale of that preconditioner. NaN without one and before a step
+    /// has given it a scale.
     double exp_mu() const noexcept { return rgmin_solver_exp_mu(ptr_); }
-    /// Cap the next exponential energy-scale estimate at 1.
+    /// Raise an estimate of the exponential energy scale below 1 to 1.
     /// Nonzero on sets the floor and zero clears it. A null session,
     /// or a session with no exponential preconditioner, returns
     /// RGMIN_INVALID_PARAMETER.
@@ -837,7 +887,9 @@ public:
     }
 
     void forget_evaluation() { rgmin_solver_forget_evaluation(ptr_); }
-    rgmin_status_t set_precon(Precon const& p) { return rgmin_solver_set_precon(ptr_, p.get()); }
+    rgmin_status_t set_precon(Precon const& p) {
+        return rgmin_solver_set_precon_lattice(ptr_, p.get(), p.lattice());
+    }
     void clear_precon() { rgmin_solver_clear_precon(ptr_); }
     double precon_scale() const { return rgmin_solver_precon_scale(ptr_); }
     void set_fire_variant(rgmin_fire_variant_t variant) {
@@ -963,6 +1015,16 @@ public:
     void clear_max_evals() { rgmin_solver_clear_max_evals(ptr_); }
     /// Objective evaluations the session's steps have made.
     std::size_t evals() const noexcept { return rgmin_solver_evals(ptr_); }
+    /// The doubt that the last Hessian step has about its minimum. See
+    /// \ref rgmin_solver_unresolved_curvature.
+    std::optional<UnresolvedCurvature> unresolved_curvature() const noexcept {
+        UnresolvedCurvature doubt{};
+        if (rgmin_solver_unresolved_curvature(ptr_, &doubt.hessian, &doubt.measured,
+                                              &doubt.error) == 0) {
+            return std::nullopt;
+        }
+        return doubt;
+    }
     /// Copy the gradient behind the last step report. n is the session dimension.
     rgmin_status_t report_gradient(double* out, std::size_t n) const {
         return rgmin_solver_report_gradient(ptr_, out, n);
@@ -974,9 +1036,9 @@ public:
     /// steepest trial at least 64 times the cap takes one
     /// finite-difference curvature probe, clipped to the objective
     /// bounds. Ordinary starts use 0.1 I and a five-value nonmonotone
-    /// window. An installed exponential preconditioner replaces that
-    /// scalar seed, including the steepest fallbacks. Non-positive
-    /// clears it.
+    /// window. An installed geometry preconditioner takes the place of
+    /// the probe and of 0.1 I, also in the steepest fallbacks.
+    /// Non-positive clears it.
     void set_atom_maxmove(double m) { rgmin_solver_set_atom_maxmove(ptr_, m); }
     void set_project_rigid(bool on) {
         rgmin_solver_set_project_rigid(ptr_, on ? 1 : 0);

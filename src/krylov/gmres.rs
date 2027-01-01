@@ -754,7 +754,10 @@ where
         }
         // A non-finite subdiagonal makes the rotation norm non-finite, so the
         // breakdown test below is also the finiteness test for Arnoldi.
-        let rotation_norm = hessenberg[column_index].hypot(hessenberg[column_index + 1]);
+        let rotation_norm = rgsafemath_core::hypot_certified(
+            hessenberg[column_index],
+            hessenberg[column_index + 1],
+        );
         if !rotation_norm.is_finite() || rotation_norm == 0.0 {
             let reason = breakdown_reason(rotation_norm);
             let iteration = match breakdown_iteration(column_index + 1, &record) {
@@ -1047,7 +1050,10 @@ where
             }
             // A non-finite subdiagonal makes the rotation norm non-finite, so
             // the breakdown test below is also the finiteness test for Arnoldi.
-            let rotation_norm = hessenberg[column_index].hypot(hessenberg[column_index + 1]);
+            let rotation_norm = rgsafemath_core::hypot_certified(
+                hessenberg[column_index],
+                hessenberg[column_index + 1],
+            );
             if !rotation_norm.is_finite() || rotation_norm == 0.0 {
                 let reason = breakdown_reason(rotation_norm);
                 let iteration = match breakdown_iteration(column_index + 1, &state.record) {

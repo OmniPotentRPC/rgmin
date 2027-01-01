@@ -1,7 +1,7 @@
 #+TITLE: Thread safety
 #+OPTIONS: toc:nil num:nil author:nil title:nil
 
-* What you can share
+* Shared and per-thread objects
 
 A =SolverConfig= does not change after it is built. Any number of
 threads can read one config and build their own solvers from it.
@@ -32,7 +32,7 @@ calculator sets =reentrant= to true. The lock only stops those calls
 from overlapping. It does not make the calculator safe to share.
 =import rgmin= does not import ASE. The ASE classes live in =rgmin.ase=.
 
-* Results
+* Determinism and thread scaling
 
 The trajectory of one solver does not depend on how many Python
 threads or how many Rayon threads are running other solvers. The

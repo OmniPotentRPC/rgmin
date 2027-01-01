@@ -629,7 +629,7 @@ impl<'a> Tangent<'a> {
         let (lambda_min, lambda_max) = linalg::extreme_eigenvalues(s.clone(), b);
         // A backward-stable solve with S gains log2(1 / (b kappa gamma(6)))
         // bits; a block where that is under one bit cannot be projected.
-        let bits = (lambda_min / (b as f64 * lambda_max * GAMMA6)).log2();
+        let bits = rgsafemath_core::log2_certified(lambda_min / (b as f64 * lambda_max * GAMMA6));
         let chol = linalg::factor_coupling(&s, b);
         match chol {
             Some(chol) if bits >= 1.0 => Ok(Plan {
@@ -697,7 +697,9 @@ impl<'a> Tangent<'a> {
                 .iter()
                 .map(|p| p.bits)
                 .fold(f64::INFINITY, f64::min);
-            let limit = *budget.get_or_insert((worst.0.log2() / bits).ceil() as usize + 1);
+            let limit = *budget.get_or_insert(
+                (rgsafemath_core::log2_certified(worst.0) / bits).ceil() as usize + 1,
+            );
             if pass >= limit {
                 return Err(ConstraintError::NotConverged {
                     algorithm: ConstraintAlgorithm::Rattle,

@@ -4,8 +4,10 @@
 #![allow(dead_code)]
 
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
-use ndarray::{Array1, ArrayView1};
+use eindir_core::{Bounds, DifferentiableObjective, Gradient, Objective};
+use ndarray::{Array1, Array2, ArrayView1, array};
 use rgmin::Control;
 
 pub const MORSE_D0: f64 = 0.7102;
@@ -17,125 +19,239 @@ pub const LJ_EPSILON: f64 = 1.0;
 pub const LJ_SIGMA: f64 = 1.0;
 pub const LJ_CUTOFF: f64 = 40.0;
 
-pub fn min_image(d: f64, length: f64) -> f64 {
-    d - length * (d / length).round()
+/// Three Morse atoms displaced from the equilateral minimum.
+pub struct MorseTrimer;
+
+impl Objective<f64> for MorseTrimer {
+    fn dim(&self) -> usize {
+        9
+    }
+
+    fn bounds(&self) -> &Bounds<f64> {
+        static BOX: OnceLock<Bounds<f64>> = OnceLock::new();
+        BOX.get_or_init(|| Bounds::new(Array1::from_elem(9, -1e3), Array1::from_elem(9, 1e3), 0.0))
+    }
+
+    fn eval(&self, x: ArrayView1<f64>) -> f64 {
+        self.value_and_gradient(x).0
+    }
 }
 
-pub fn morse_pairs(pos: ArrayView1<f64>, box_l: [f64; 3]) -> Vec<(usize, usize, [f64; 3], f64)> {
+impl Gradient<f64> for MorseTrimer {
+    fn dim(&self) -> usize {
+        9
+    }
+
+    fn grad(&self, x: ArrayView1<f64>) -> Array1<f64> {
+        self.value_and_gradient(x).1
+    }
+}
+
+impl DifferentiableObjective<f64> for MorseTrimer {
+    fn value_and_gradient(&self, x: ArrayView1<f64>) -> (f64, Array1<f64>) {
+        morse_value_grad(x, [100.0; 3])
+    }
+}
+
+pub fn morse_start() -> Array1<f64> {
+    let r = MORSE_R0 * 1.12;
+    array![
+        0.0,
+        0.0,
+        0.0,
+        r,
+        0.0,
+        0.0,
+        0.5 * r + 0.2,
+        0.866 * r - 0.1,
+        0.05
+    ]
+}
+
+fn morse_pair(r2: f64) -> (f64, f64, f64) {
+    // rgpot writes the exponent as rho * (1 - r / r0).
+    rgpot_pair::morse_pair(MORSE_D0, MORSE_ALPHA * MORSE_R0, MORSE_R0, r2)
+}
+
+fn lj_pair(r2: f64) -> (f64, f64, f64) {
+    rgpot_pair::lj_pair(LJ_EPSILON, LJ_SIGMA, r2)
+}
+
+fn pairs(
+    pos: ArrayView1<f64>,
+    box_l: Option<[f64; 3]>,
+    cutoff: f64,
+    mut visit: impl FnMut(usize, usize, [f64; 3], f64),
+) {
+    let cell = box_l.map(|[x, y, z]| minimage::Cell::ortho(x, y, z).expect("orthorhombic box"));
+    let point = |i: usize| [pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]];
     let n = pos.len() / 3;
-    let cut2 = MORSE_CUTOFF * MORSE_CUTOFF;
-    let mut pairs = Vec::new();
     for i in 0..n {
-        for j in (i + 1)..n {
-            let mut diff = [0.0; 3];
-            let mut r2 = 0.0;
-            for a in 0..3 {
-                let d = min_image(pos[3 * i + a] - pos[3 * j + a], box_l[a]);
-                diff[a] = d;
-                r2 += d * d;
-            }
-            if r2 > 0.0 && r2 < cut2 {
-                pairs.push((i, j, diff, r2));
+        let pi = point(i);
+        for j in i + 1..n {
+            let pj = point(j);
+            let diff = match &cell {
+                Some(c) => c.displacement(pj, pi),
+                None => std::array::from_fn(|a| pi[a] - pj[a]),
+            };
+            let r2 = diff.iter().map(|d| d * d).sum::<f64>();
+            if r2 > 0.0 && r2 < cutoff * cutoff {
+                visit(i, j, diff, r2);
             }
         }
     }
-    pairs
 }
 
 pub fn morse_value_grad(pos: ArrayView1<f64>, box_l: [f64; 3]) -> (f64, Array1<f64>) {
-    let pairs = morse_pairs(pos, box_l);
-    let rc = MORSE_CUTOFF;
-    let xc = (-MORSE_ALPHA * (rc - MORSE_R0)).exp();
-    let shift = MORSE_D0 * (xc * xc - 2.0 * xc);
+    let shift = morse_pair(MORSE_CUTOFF * MORSE_CUTOFF).0;
     let mut energy = 0.0;
     let mut grad = Array1::<f64>::zeros(pos.len());
-    for (i, j, diff, r2) in pairs {
-        let r = r2.sqrt();
-        let x = (-MORSE_ALPHA * (r - MORSE_R0)).exp();
-        energy += MORSE_D0 * (x * x - 2.0 * x) - shift;
-        let slope = (2.0 * MORSE_D0 * MORSE_ALPHA * x * (1.0 - x)) / r;
+    pairs(pos, Some(box_l), MORSE_CUTOFF, |i, j, diff, r2| {
+        let (value, slope, _) = morse_pair(r2);
+        energy += value - shift;
         for a in 0..3 {
             let piece = slope * diff[a];
             grad[3 * i + a] += piece;
             grad[3 * j + a] -= piece;
         }
-    }
+    });
     (energy, grad)
 }
 
 pub fn lj_value_grad(pos: ArrayView1<f64>) -> (f64, Array1<f64>) {
-    let n = pos.len() / 3;
-    let cut2 = LJ_CUTOFF * LJ_CUTOFF;
-    let mut energy = 0.0;
-    let mut grad = Array1::<f64>::zeros(pos.len());
-    for i in 0..n {
-        for j in (i + 1)..n {
-            let mut diff = [0.0; 3];
-            let mut r2 = 0.0;
-            for a in 0..3 {
-                let d = pos[3 * i + a] - pos[3 * j + a];
-                diff[a] = d;
-                r2 += d * d;
-            }
-            if r2 <= 0.0 || r2 >= cut2 {
-                continue;
-            }
-            let inv_r2 = 1.0 / r2;
-            let sr2 = (LJ_SIGMA * LJ_SIGMA) * inv_r2;
-            let sr6 = sr2 * sr2 * sr2;
-            let sr12 = sr6 * sr6;
-            energy += 4.0 * LJ_EPSILON * (sr12 - sr6);
-            let slope = 24.0 * LJ_EPSILON * (sr6 - 2.0 * sr12) * inv_r2;
-            for a in 0..3 {
-                let piece = slope * diff[a];
-                grad[3 * i + a] += piece;
-                grad[3 * j + a] -= piece;
-            }
-        }
-    }
+    let mut grad = Array1::zeros(pos.len());
+    let energy = rgpot_pair::lj_gradient(
+        LJ_EPSILON,
+        LJ_SIGMA,
+        LJ_CUTOFF,
+        pos.as_standard_layout().as_slice().unwrap(),
+        grad.as_slice_mut().unwrap(),
+    );
     (energy, grad)
 }
 
-pub fn read_con(text: &str) -> (Array1<f64>, [f64; 3]) {
-    let lines: Vec<&str> = text.lines().collect();
-    let mut box_l = None;
-    for i in 0..lines.len().saturating_sub(1) {
-        let parts: Vec<f64> = lines[i]
-            .split_whitespace()
-            .filter_map(|p| p.parse().ok())
-            .collect();
-        if parts.len() != 3 {
-            continue;
-        }
-        let angles: Vec<f64> = lines[i + 1]
-            .split_whitespace()
-            .filter_map(|p| p.parse().ok())
-            .collect();
-        if angles.len() == 3 && angles.iter().all(|a| (a - 90.0).abs() < 1e-4) {
-            box_l = Some([parts[0], parts[1], parts[2]]);
-            break;
+fn pair_block(diff: [f64; 3], r2: f64, s: f64, second: f64) -> [[f64; 3]; 3] {
+    let outer_scale = (second - s) / r2;
+    let mut block = [[0.0; 3]; 3];
+    for a in 0..3 {
+        for b in 0..3 {
+            block[a][b] = -outer_scale * diff[a] * diff[b];
+            if a == b {
+                block[a][b] -= s;
+            }
         }
     }
-    let start = lines
-        .iter()
-        .position(|line| line.starts_with("Coordinates of Component"))
-        .expect("con coordinates");
-    let mut coords = Vec::new();
-    for line in &lines[start + 1..] {
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() < 3 {
-            break;
+    block
+}
+
+fn scatter_block(hessian: &mut Array2<f64>, i: usize, j: usize, block: [[f64; 3]; 3]) {
+    for (a, row) in block.iter().enumerate() {
+        for (b, &value) in row.iter().enumerate() {
+            let ia = 3 * i + a;
+            let ib = 3 * i + b;
+            let ja = 3 * j + a;
+            let jb = 3 * j + b;
+            hessian[(ia, jb)] += value;
+            hessian[(jb, ia)] += value;
+            hessian[(ia, ib)] -= value;
+            hessian[(ja, jb)] -= value;
         }
-        let (Ok(x), Ok(y), Ok(z)) = (
-            parts[0].parse::<f64>(),
-            parts[1].parse::<f64>(),
-            parts[2].parse::<f64>(),
-        ) else {
-            break;
+    }
+}
+
+fn apply_block(hv: &mut Array1<f64>, v: ArrayView1<f64>, i: usize, j: usize, block: [[f64; 3]; 3]) {
+    let mut dv = [0.0; 3];
+    for a in 0..3 {
+        dv[a] = v[3 * j + a] - v[3 * i + a];
+    }
+    let mut bdv = [0.0; 3];
+    for (bdv_a, row) in bdv.iter_mut().zip(&block) {
+        for (block_ab, dv_b) in row.iter().zip(&dv) {
+            *bdv_a += block_ab * dv_b;
+        }
+    }
+    for a in 0..3 {
+        hv[3 * i + a] += bdv[a];
+        hv[3 * j + a] -= bdv[a];
+    }
+}
+
+fn symmetrize(hessian: &mut Array2<f64>) {
+    let dim = hessian.nrows();
+    for i in 0..dim {
+        for j in (i + 1)..dim {
+            let m = 0.5 * (hessian[(i, j)] + hessian[(j, i)]);
+            hessian[(i, j)] = m;
+            hessian[(j, i)] = m;
+        }
+    }
+}
+
+fn hessian(pos: ArrayView1<f64>, box_l: Option<[f64; 3]>) -> Array2<f64> {
+    let mut result = Array2::zeros((pos.len(), pos.len()));
+    blocks(pos, box_l, |i, j, block| {
+        scatter_block(&mut result, i, j, block)
+    });
+    symmetrize(&mut result);
+    result
+}
+
+fn product(pos: ArrayView1<f64>, v: ArrayView1<f64>, box_l: Option<[f64; 3]>) -> Array1<f64> {
+    let mut result = Array1::zeros(pos.len());
+    blocks(pos, box_l, |i, j, block| {
+        apply_block(&mut result, v, i, j, block)
+    });
+    result
+}
+
+fn blocks(
+    pos: ArrayView1<f64>,
+    box_l: Option<[f64; 3]>,
+    mut visit: impl FnMut(usize, usize, [[f64; 3]; 3]),
+) {
+    let cutoff = if box_l.is_some() {
+        MORSE_CUTOFF
+    } else {
+        LJ_CUTOFF
+    };
+    pairs(pos, box_l, cutoff, |i, j, diff, r2| {
+        let (_, slope, curvature) = if box_l.is_some() {
+            morse_pair(r2)
+        } else {
+            lj_pair(r2)
         };
-        coords.extend([x, y, z]);
-    }
-    (Array1::from(coords), box_l.expect("orthorhombic box"))
+        visit(i, j, pair_block(diff, r2, slope, curvature));
+    });
+}
+
+pub fn morse_hessian(pos: ArrayView1<f64>, box_l: [f64; 3]) -> Array2<f64> {
+    hessian(pos, Some(box_l))
+}
+
+pub fn morse_hvp(pos: ArrayView1<f64>, v: ArrayView1<f64>, box_l: [f64; 3]) -> Array1<f64> {
+    product(pos, v, Some(box_l))
+}
+
+pub fn lj_hessian(pos: ArrayView1<f64>) -> Array2<f64> {
+    hessian(pos, None)
+}
+
+pub fn lj_hvp(pos: ArrayView1<f64>, v: ArrayView1<f64>) -> Array1<f64> {
+    product(pos, v, None)
+}
+
+pub fn read_con(text: &str) -> (Array1<f64>, [f64; 3]) {
+    let frame = readcon_core::iterators::read_nth_frame_from_text(text, 0).expect("CON frame");
+    assert!(
+        frame
+            .header
+            .angles
+            .iter()
+            .all(|angle| (angle - 90.0).abs() < 1e-4)
+    );
+    let coords = frame.positions.f64_slice().expect("binary64 coordinates");
+    assert_eq!(coords.len(), 3 * frame.atom_data.len());
+    (Array1::from_vec(coords.to_vec()), frame.header.boxl)
 }
 
 pub fn load_fixture(name: &str) -> (Array1<f64>, [f64; 3]) {

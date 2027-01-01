@@ -83,7 +83,7 @@ fn exp_map(x: &Array1<f64>, d: &Array1<f64>) -> Array1<f64> {
     let scale = if n < 1e-16 {
         1.0 / factor
     } else {
-        let th = (n / factor).tanh().min(1.0 - 1e-15);
+        let th = rgsafemath_core::tanh_certified(n / factor).min(1.0 - 1e-15);
         th / n
     };
     interiorize(&mobius_add(&x, &(d * scale)))

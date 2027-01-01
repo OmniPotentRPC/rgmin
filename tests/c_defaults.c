@@ -287,6 +287,12 @@ static NOINLINE int check_eigen_options(void) {
 static NOINLINE int check_precon(void) {
     rgmin_precon_t c;
     memset(&c, POISON, sizeof c);
+    rgmin_precon_init(&c, RGMIN_PRECON_LINDH);
+    if (c.kind != RGMIN_PRECON_LINDH || c.dihedrals != 1) {
+        fprintf(stderr, "Lindh torsions must be enabled by default\n");
+        return 1;
+    }
+    memset(&c, POISON, sizeof c);
     rgmin_precon_init(&c, RGMIN_PRECON_EXP);
     return check("rgmin_precon_t", &c, sizeof c, precon_fields, COUNT(precon_fields));
 }

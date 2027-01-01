@@ -88,9 +88,10 @@ Raw repeats are `bench/raw/beat.csv`. Directional curvatures are
 | water 16 | 48 | skip | 931 | -1.560236e2 | 10.33 | yes |
 | water 16 | 48 | tuned m8/0.4 | 1157 | -1.561186e2 | 11.62 | yes |
 
-Lindh is not run above 700 atoms. The banded factor refuses a pattern
-whose elimination would exceed about 8e8 flops, which is the Gupta Pt
-slab, the Cu slab, and the Cu nanoparticle.
+Lindh is not run above 700 atoms in this table. The banded factor of
+these runs refuses a pattern whose elimination would exceed about 8e8
+flops, which is the Gupta Pt slab, the Cu slab, and the Cu
+nanoparticle. `lindh-scale.md` has all nine problems.
 
 ## What each arm is
 
@@ -108,20 +109,23 @@ The eOn cap replaces that step with `H0` times the force.
 `gate` builds the Packwood exponential metric only when the ratio of
 two Rayleigh quotients is at most 6. One quotient is along the force
 and one is along the shortest bond. The three probes are included in
-the count. Above 1600 atoms the metric is not installed even if the
-gate is open.
+the count. Above 1600 atoms the metric is not installed even when the
+ratio check passes.
 
 `lindh` is the Lindh stretch and bend model in Cartesian coordinates,
-factored by a banded Cholesky after reverse Cuthill–McKee, and used as
+factored by a banded Cholesky after reverse Cuthill-McKee, and used as
 `H0`. `lindh-atom` keeps that direction when it is longer than the cap
 instead of falling back to the force. Parameters are the Bakken and
-Helgaker table of the 1995 constants. Torsions are omitted.
+Helgaker table of the 1995 constants. Torsions are omitted. Each row
+in the table uses one start with that factor. The solve is conjugate
+gradients today, and `lindh-scale.md` has the calls from many starts
+and the cost of a step with it.
 
-`compact` solves `(B + λ I) s = -g` in the Byrd–Nocedal–Schnabel
-product and picks `λ` so the longest atom equals the cap. A short
+`compact` solves `(B + lambda I) s = -g` in the Byrd-Nocedal-Schnabel
+product and picks `lambda` so the longest atom equals the cap. A short
 two-loop step is left alone. The pairs are kept.
 
-`skip` drops a pair with `s·y ≤ 0` and keeps the older pairs. The eOn
+`skip` drops a pair with `s.y <= 0` and keeps the older pairs. The eOn
 step stores the pair and clears the memory on the next iteration.
 
 `tuned` is memory 8 and cap 0.4. On the training rows that pair has
@@ -141,8 +145,8 @@ on both nanoparticles and on the copper slab.
 `model` misses LJ150 and uses more calls on water. Where the counts
 match, the times match.
 
-`gate` opens on every problem, including water. The two quotients
-there are 1.940e3 and 1.886e3, ratio 1.028, because both probes sit on
+`gate` opens on every problem, including water. The two quotients on
+water are 1.940e3 and 1.886e3 (ratio 1.028); both probes sit on
 stiff intramolecular modes. The soft intermolecular spectrum is not in
 either direction, so the fallback never fires. Water stops at the
 budget (2005 calls). LJ150 takes 309 calls and 312 ms against 240 and
@@ -162,7 +166,8 @@ metal counts match the cap and the times are not lower.
 differ by about a millisecond.
 
 `tuned` was selected on the training total only. It loses LJ150 (352
-against 240) and water (1157 against 931). It is not the default.
+against 240) and water (1157 against 931), so the default remains
+unchanged.
 
 The default remains the eOn cap. Memory 20 and cap 0.2 stay the
 reference settings. `atom_only`, `model_atom`, `compact_tr`,

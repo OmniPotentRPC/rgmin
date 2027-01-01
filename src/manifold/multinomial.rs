@@ -69,7 +69,7 @@ impl Manifold for Multinomial {
         }
         let mut y = Array1::from_iter(x.iter().zip(v.iter()).map(|(xi, vi)| {
             let den = xi.max(f64::EPSILON);
-            xi.max(0.0) * (*vi / den).exp()
+            xi.max(0.0) * rgsafemath_core::exp_certified(*vi / den)
         }));
         let s = vecops::sum(y.view());
         if !s.is_finite() || s <= 0.0 {

@@ -3,7 +3,7 @@
 
 /* Crate version. cargo cinstall ships this header. */
 #define RGMIN_H_MAJOR 2
-#define RGMIN_H_MINOR 5
+#define RGMIN_H_MINOR 6
 #define RGMIN_H_PATCH 0
 
 #ifdef __cplusplus
@@ -94,7 +94,7 @@ typedef struct rgmin_abi_stamp_t {
 } rgmin_abi_stamp_t;
 
 #define RGMIN_ABI_VERSION_MAJOR 1
-#define RGMIN_ABI_VERSION_MINOR 84
+#define RGMIN_ABI_VERSION_MINOR 87
 /* 37 linesearch, 38 lbfgs_direction, 39 rgmin_lowest_eigenpairs.
  * 40 is the 0.6.0 union with the 0.5.2 C surface.
  * 41 rgmin_manifold_handle_t, 42 rgmin_lowest_eigenpairs_ex,
@@ -180,7 +180,13 @@ typedef struct rgmin_abi_stamp_t {
  * 83 RGMIN_MDMIN. The time step is istep, the per-atom cap is the
  *    session atom cap, and a positive maxmove also caps the Euclidean
  *    step. No struct changes, so the layout revision stays 8.
- * 84 rgmin_ccd_layout and rgmin_ccd_point. Layout revision 8. */
+ * 84 rgmin_ccd_layout and rgmin_ccd_point. Layout revision 8.
+ * 85 rgmin_solver_unresolved_curvature. Layout revision 8.
+ * 86 rgmin_legendre_rule. Layout revision 8.
+ * 87 rgmin_solver_set_precon_lattice, a geometry preconditioner in any
+ *    periodic cell, and rgmin_precon_hessian, the model Hessian of the
+ *    Lindh and the bonded metric. No struct changes, so the layout
+ *    revision stays 8. */
 #define RGMIN_ABI_LAYOUT_REVISION 8
 /* Layout revision 8. rgmin_control_t is maxiter, gtol, istep, memory,
  * maxmove, noise_eps, noise_c, require_convergence, noise_eps_f,
@@ -466,6 +472,15 @@ rgmin_status_t rgmin_ccd_layout(size_t dimension, double radius, int32_t include
  *  The caller supplies weights separately. ABI minor 84. */
 rgmin_status_t rgmin_ccd_point(size_t dimension, double radius, int32_t include_corners,
                                size_t index, double *out, size_t capacity);
+/** Ordered nodes and weights for the integral on [-1,1].
+ *  Set endpoints to 0 for Gauss-Legendre (count >= 1), or 1 for
+ *  Gauss-Lobatto-Legendre (count >= 2, including both endpoints).
+ *  Supply two disjoint writable buffers with capacity >= count doubles.
+ *  count must fit int32_t and each buffer extent must fit ptrdiff_t.
+ *  Invalid input returns RGMIN_INVALID_PARAMETER. Any failure leaves both
+ *  buffers unchanged. ABI minor 86. */
+rgmin_status_t rgmin_legendre_rule(size_t count, int32_t endpoints, double *nodes,
+                                   double *weights, size_t capacity);
 /** Thread-local detail of the last failing call on this thread.
  *  The pointer is borrowed. It stays valid until the next rgmin call
  *  on this thread, and the caller does not free it. Null when this
@@ -665,12 +680,19 @@ typedef struct rgmin_exp_t {
     int32_t recalc_mu;
 } rgmin_exp_t;
 /** Rust \c ExpParams::default: a 3, c_stab 0.1, NaN mu, r_nn and r_cut
- *  (estimated, the paper's rule, no cutoff), lengths 0 (the position
- *  span) and recalc_mu 0. ABI minor 46. */
+ *  (estimated, the paper's rule, no cutoff), lengths 0 (no cell) and
+ *  recalc_mu 0. ABI minor 46. */
 rgmin_exp_t rgmin_exp_default(void);
 /** Install the Packwood exponential preconditioner.
- *  \a distance is null for Cartesian pairs. \a anchor_i is null when
- *  \a nanchor is 0. \c mu NaN estimates the energy scale on the next step. */
+ *  \c length_x, \c length_y and \c length_z are the edges of an
+ *  orthorhombic cell; a component <= 0 leaves that axis open. With a null
+ *  \a distance every pair is measured at the point of a step, to its
+ *  nearest image in that cell. Otherwise every entry is one image with its
+ *  distance, and a pair that reaches several images in a small cell has an
+ *  entry for each of them. \a anchor_i is null when \a nanchor is 0.
+ *  \c mu NaN leaves the energy scale to the session, see
+ *  \ref rgmin_solver_set_precon. \c recalc_mu nonzero assembles the matrix
+ *  and probes the scale at every step, with one more gradient each time. */
 rgmin_status_t rgmin_solver_set_exp(rgmin_solver_t *solver, const rgmin_exp_t *params,
                                     const uint32_t *pair_i, const uint32_t *pair_j,
                                     const double *distance, size_t npair,
@@ -678,12 +700,12 @@ rgmin_status_t rgmin_solver_set_exp(rgmin_solver_t *solver, const rgmin_exp_t *p
                                     size_t nanchor);
 /** Drop the preconditioner installed by \ref rgmin_solver_set_exp. */
 void rgmin_solver_clear_exp(rgmin_solver_t *solver);
-/** Energy scale, or NaN when none is installed. */
+/** Energy scale of that preconditioner. NaN without one and before a step
+ *  has given it a scale. */
 double rgmin_solver_exp_mu(const rgmin_solver_t *solver);
-/** Cap the next exponential energy-scale estimate at 1.
- *  Nonzero \a on sets the floor and zero clears it. A finite estimate
- *  below 1 becomes 1. The default is off. A caller-supplied scale is
- *  not replaced. \ref rgmin_solver_set_exp and
+/** Raise an estimate of the exponential energy scale below 1 to 1.
+ *  Nonzero \a on sets the floor and zero clears it. The default is off.
+ *  A caller-supplied scale is not replaced. \ref rgmin_solver_set_exp and
  *  \ref rgmin_solver_set_precon install the preconditioner with the
  *  floor off. A null solver, or a solver with no exponential
  *  preconditioner, returns \c RGMIN_INVALID_PARAMETER and
@@ -727,15 +749,20 @@ typedef struct rgmin_angle_t {
  *  fields this build knows stay unread.
  *  \c kind is \c uint32_t and holds a \c RGMIN_PRECON_* value.
  *  \c c_stab, \c mu, \c r_cut, and \c exp_a are NaN or <= 0 for the
- *  default or an estimate. \c exp_a is the Exp exponent A (default 3).
+ *  default. The default of \c mu leaves the energy scale to the session,
+ *  see \ref rgmin_solver_set_precon. \c exp_a is the Exp exponent A
+ *  (default 3).
  *  \c cell holds orthorhombic lengths; a component <= 0 leaves that
- *  axis open. \c numbers and \c natoms are the free atoms (Lindh, AUTO).
+ *  axis open. \ref rgmin_solver_set_precon_lattice takes other cells.
+ *  \c numbers and \c natoms are the free atoms (Lindh, AUTO).
  *  Ghost pointers are null when \c nghost is 0. Neighbour indices
  *  (\c nbr_i, \c nbr_j) and anchor indices (\c anchor_i) are
- *  \c size_t. Bond and angle indices are \c uint32_t. \c nbr_r null
- *  takes Cartesian distances on the next step. \c anchor_i bonds a
- *  free atom to a frozen atom at distance \c anchor_r. \c dihedrals
- *  nonzero adds the Lindh torsion term.
+ *  \c size_t. Bond and angle indices are \c uint32_t. \c nbr_r holds
+ *  the distance of each entry, which is then one image of a pair. Null
+ *  measures every pair at the point of a step, to its nearest image in
+ *  the cell. \c anchor_i bonds a free atom to a frozen atom at distance
+ *  \c anchor_r. \c dihedrals nonzero adds the torsions of the Lindh
+ *  metric. \ref rgmin_precon_init sets it to 1.
  *
  *  Morse bonds and FF harmonic torsions are Rust-only
  *  (\c MorseTerm, \c DihedralTerm). They are not fields of this struct.
@@ -775,12 +802,47 @@ void rgmin_precon_init(rgmin_precon_t *p, rgmin_precon_kind_t kind);
  *  not pass an optimiser family. FIRE resolves to the identity.
  *  A force field is present when \c nbonds or \c nangles is nonzero,
  *  and it is used only for a covalent molecule or cluster.
- *  Indices are rejected here. */
+ *  Indices are rejected here.
+ *
+ *  An L-BFGS session in Euclidean coordinates, without distance
+ *  constraints and without a level set, assembles the matrix at every point
+ *  it steps from. With \c mu at NaN it takes the energy scale from its last
+ *  step, and 1 for the first one, which the step cap limits. The metric then
+ *  costs no evaluation of the objective. Every other session keeps the
+ *  matrix until an atom has moved half a nearest-neighbour distance. It
+ *  finds the scale at its first step with one more gradient. */
 rgmin_status_t rgmin_solver_set_precon(rgmin_solver_t *s, const rgmin_precon_t *p);
+/** \ref rgmin_solver_set_precon in any periodic cell. \a lattice holds
+ *  three lattice vectors in rows, 9 numbers in the length unit of the
+ *  coordinates. A row of zeros leaves its axis open. The vectors take the
+ *  place of \c p->cell, and a call that sets both is refused. Null reads
+ *  \c p->cell.
+ *
+ *  The Lindh metric takes every image of an atom that is close enough.
+ *  The bonded metric takes the nearest image of the atoms of a term, and
+ *  the exponential metric does so for a list without distances. The cell
+ *  is also the period of a probe for the energy scale.
+ *  ABI minor 87. */
+rgmin_status_t rgmin_solver_set_precon_lattice(rgmin_solver_t *s, const rgmin_precon_t *p,
+                                               const double *lattice);
+/** Model Hessian of a bonded metric at \a x. \c p->kind is
+ *  \c RGMIN_PRECON_LINDH, in eV/A^2 for coordinates in A, or
+ *  \c RGMIN_PRECON_FF, in the units of its force constants. The matrix is
+ *  the metric without \c c_stab and \c mu. It covers the free atoms, and
+ *  their terms with the ghosts of \a p are in it. \a lattice is the one of
+ *  \ref rgmin_solver_set_precon_lattice.
+ *
+ *  \a x holds \a n coordinates, xyz per atom. \a hessian receives
+ *  \a n * \a n numbers by rows. The matrix is symmetric to the last bit.
+ *  It is a sum of squares, so no eigenvalue is negative beyond rounding.
+ *  A refusal leaves \a hessian as it is, and \ref rgmin_last_error names
+ *  the reason. ABI minor 87. */
+rgmin_status_t rgmin_precon_hessian(const rgmin_precon_t *p, const double *lattice,
+                                    const double *x, size_t n, double *hessian);
 /** Drop whichever geometry preconditioner is installed. */
 void rgmin_solver_clear_precon(rgmin_solver_t *s);
-/** Energy scale of the installed geometry preconditioner.
- *  NaN when none is installed or the scale is not estimated yet. */
+/** Energy scale of the installed geometry preconditioner, as the last step
+ *  shows it. NaN without one and before a step has given it a scale. */
 double rgmin_solver_precon_scale(const rgmin_solver_t *s);
 
 /** How a session takes a proposed step (eOn lbfgs_accept). */
@@ -1019,9 +1081,9 @@ size_t rgmin_solver_evals(const rgmin_solver_t *solver);
  *  before it returns to the set. A nominal steepest trial at least 64 times the cap takes one
  *  finite-difference curvature probe, clipped to the objective bounds.
  *  Ordinary starts use 0.1 I and a five-value nonmonotone window.
- *  An installed exponential preconditioner replaces that scalar seed,
- *  including the steepest fallbacks. Newton and dogleg scale a saddle
- *  kick to this length. Non-positive or non-finite clears it. A cleared
+ *  An installed geometry preconditioner takes the place of the probe and
+ *  of 0.1 I, also in the steepest fallbacks. Newton and dogleg scale a
+ *  saddle kick to this length. Non-positive or non-finite clears it. A cleared
  *  cap is no cap, including the default eOn length. A session that never
  *  sets one keeps that default. */
 void rgmin_solver_set_atom_maxmove(rgmin_solver_t *solver, double maxmove);
@@ -1277,7 +1339,7 @@ typedef enum rgmin_constraint_error_t {
     /** A mass that is not positive and finite. */
     RGMIN_CONSTRAINT_MASS = 3,
     /** A session setting the set cannot run with: a manifold other than
-     *  Euclidean, the exponential preconditioner, the HiGHS step, a
+     *  Euclidean, a geometry preconditioner, the HiGHS step, a
      *  periodic cell, PSO, or rigid projection at an active bound. */
     RGMIN_CONSTRAINT_UNSUPPORTED = 4,
     /** SHAKE, LINCS or the tangent solve spent its derived budget. */
@@ -1389,11 +1451,33 @@ void rgmin_solver_clear_level_set(rgmin_solver_t *solver);
 rgmin_status_t rgmin_solver_step(rgmin_solver_t *solver, rgmin_eval_fn eval,
                              rgmin_grad_fn grad, void *user,
                              DLManagedTensorVersioned *x, rgmin_report_t *out);
-/** One Newton / RFO iteration. \a hess writes a length-\c n*n Hessian. */
+/** One Newton / RFO iteration. \a hess writes a length-\c n*n Hessian.
+ *
+ *  Newton and dogleg look for an unstable direction before they report
+ *  \c RGMIN_STOP_TOLERANCE. They test each one that \a hess has with two or
+ *  four calls of the objective beside the point, so a Hessian with noise
+ *  names no saddle that the gradient does not have. When the gradient leaves
+ *  a doubt, \ref rgmin_solver_unresolved_curvature gives it. When that check
+ *  fails, or the point is a saddle
+ *  and the session has left four already, its limit, the call returns
+ *  \c RGMIN_INTERNAL_ERROR, \ref rgmin_last_error says that the point was not
+ *  shown to be a minimum, and \a x stays as it was before the step. */
 rgmin_status_t rgmin_solver_step_hess(rgmin_solver_t *solver, rgmin_eval_fn eval,
                                   rgmin_grad_fn grad, rgmin_hess_fn hess,
                                   void *user, DLManagedTensorVersioned *x,
                                   rgmin_report_t *out);
+/** The doubt that the last successful step has about its minimum. Only
+ *  \ref rgmin_solver_step_hess and \ref rgmin_solver_step_hess_fg with Newton
+ *  or dogleg can have one.
+ *
+ *  Returns 1 when a direction along which the Hessian curves down has a
+ *  change of the gradient that is smaller than its error, and 0 when the last
+ *  step left no doubt, or for a null solver. \a hessian is the curvature in
+ *  the Hessian, \a measured the one that the gradient gives, and \a error the
+ *  bound on its error, each for a direction of unit length. With a 0 the
+ *  outputs stay as they were. Each can be null. ABI minor 85. */
+int32_t rgmin_solver_unresolved_curvature(const rgmin_solver_t *solver, double *hessian,
+                                          double *measured, double *error);
 /** Like \ref rgmin_solver_step with one fused (f, g) callback. */
 rgmin_status_t rgmin_solver_step_fg(rgmin_solver_t *solver, rgmin_evalgrad_fn evalgrad,
                                 void *user, DLManagedTensorVersioned *x,
@@ -1793,7 +1877,10 @@ typedef rgmin_status_t (*rgmin_precond_fn)(void *user, const DLManagedTensorVers
 /**
  * Matrix-free lowest Hessian eigenpair. \a params NULL is Lanczos.
  * Unlinked kinds return \c RGMIN_UNAVAILABLE. The vector is written
- * to \a mode_out.
+ * to \a mode_out. A \a seed that is not finite, or is zero for Lanczos,
+ * LOBPCG and the dimer, returns \c RGMIN_INVALID_PARAMETER. A search that
+ * ends at its limit returns its best pair with \c RGMIN_SUCCESS:
+ * \ref rgmin_lowest_eigenpairs_ex tells whether a pair has converged.
  */
 rgmin_status_t rgmin_lowest_eigenpair(rgmin_hvp_fn hvp, void *user,
                                     const DLManagedTensorVersioned *x,

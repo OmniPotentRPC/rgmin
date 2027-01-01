@@ -3,11 +3,11 @@
 
 * Cautious Riemannian L-BFGS
 
-~minimize_rlbfgs~ is Algorithm 2 of Huang, Absil, and Gallivan, /A Riemannian BFGS Method Without Differentiated Retraction for Nonconvex Optimization Problems/, SIAM J. Optim. 28 (2018) 470–495 ([[https://doi.org/10.1137/17M1127582][10.1137/17M1127582]]). The two-loop inverse Hessian is Huang, Gallivan, and Absil 2015 ([[https://doi.org/10.1137/140955483][10.1137/140955483]]). On a Euclidean manifold the transport is the identity, so the update is the cautious BFGS method of Li and Fukushima 2001 ([[https://doi.org/10.1137/S1052623499354242][10.1137/S1052623499354242]]).
+~minimize_rlbfgs~ is Algorithm 2 of Huang, Absil, and Gallivan, /A Riemannian BFGS Method Without Differentiated Retraction for Nonconvex Optimization Problems/, SIAM J. Optim. 28 (2018) 470-495 ([[https://doi.org/10.1137/17M1127582][10.1137/17M1127582]]). The two-loop inverse Hessian is Huang, Gallivan, and Absil 2015 ([[https://doi.org/10.1137/140955483][10.1137/140955483]]). On a Euclidean manifold the transport is the identity, so the update is the cautious BFGS method of Li and Fukushima 2001 ([[https://doi.org/10.1137/S1052623499354242][10.1137/S1052623499354242]]).
 
 ~Rlbfgs::default~ is the section 7 choice: four pairs, ~vartheta(t) = 10^{-4} t~, Armijo constant ~10^{-4}~, backtrack one half, and the stop ~||grad|| / ||grad_0|| < 10^{-6}~. A pair that fails the cautious test is not stored. The line search does not differentiate the retraction. The vector transport is the parallel transport along the exponential when the manifold provides that pair, and the retraction transport otherwise.
 
-This does not replace ~Lbfgs~. The production Euclidean step stays ~LbfgsStep::Capped~ at ~EON_MAX_MOVE~.
+~minimize_rlbfgs~ does not replace ~Lbfgs~. The production Euclidean step stays ~LbfgsStep::Capped~ at ~EON_MAX_MOVE~.
 
 #+begin_src rust
 use ndarray::{ArrayView1, array};
