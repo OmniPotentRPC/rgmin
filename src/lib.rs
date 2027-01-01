@@ -318,8 +318,9 @@ pub use minimize::{
     minimize_method_observed,
 };
 pub use minres::{
-    BoundedKrylovSolve, MinresError, MinresFailure, MinresVector, minres_solve_bounded,
-    minres_solve_precond,
+    BoundedKrylovSolve, MinresAcceptance, MinresError, MinresFailure, MinresOptions, MinresRun,
+    MinresStatus, MinresVector, minres_solve_bounded, minres_solve_precond,
+    minres_solve_precond_with, minres_solve_with,
 };
 pub use newton::{
     BunchKaufman, HessianObjective, HessianOracle, LdlError, LdlInertiaBound, NewtonKind,

@@ -197,6 +197,31 @@ or ~SingularProjectedSystem~.
 The bounded solve stops on a recomputed true preconditioned residual.
 Paige and Saunders, [[https://doi.org/10.1137/0712047][10.1137/0712047]].
 
+~minres_solve_with~ and ~minres_solve_precond_with~ take ~MinresOptions~.
+~with_radius~ keeps the solution in a ball around zero, measured in the
+unknowns of the system and not of the preconditioner. The solve ends where
+the iterates first leave the ball, with ~MinresStatus::TrustBoundary~.
+~with_acceptance(MinresAcceptance::Recurrence)~ accepts on the residual of
+the recurrence and saves the product that recomputes it.
+~with_abs_tol~ sets a floor for the residual norm beside the relative tolerance.
+~MinresRun::residual_history~ holds the relative residual of every iterate.
+
+#+begin_src rust
+use rgmin::{MinresAcceptance, MinresOptions, MinresStatus, minres_solve_with};
+
+let options = MinresOptions::new(1e-10, 3)
+    .with_radius(1.0)
+    .with_acceptance(MinresAcceptance::Recurrence);
+let run = minres_solve_with(
+    |v: &[f64]| Ok::<_, std::convert::Infallible>(vec![4.0 * v[0], -3.0 * v[1], 8.0 * v[2]]),
+    &[4.0, -6.0, 16.0],
+    |r| r.to_vec(),
+    |z| z.to_vec(),
+    options,
+)?;
+assert_eq!(run.status, MinresStatus::TrustBoundary);
+#+end_src
+
 ** Constraints
 
 @@rst::doc:`constraints`@@ contains runnable Rust, C, and C++ examples.
