@@ -455,20 +455,39 @@ fn the_matrix_has_the_same_bits_on_every_host() {
     assert_eq!(
         [open, narrow, field],
         [
-            0xe3d0_10fc_fda0_912b,
-            0xe7c5_1f5d_4867_20da,
+            0xcc9f_4e39_528c_87f3,
+            0xb777_2fa9_4068_e8cc,
             0xa82e_4592_6400_bfcb
         ],
         "{open:#x} {narrow:#x} {field:#x}"
     );
 }
 
+/// Check the returned step against the dense Hessian, independently of
+/// the block product that controls convergence in the solver.
+fn check_step(h: &Array2<f64>, shift: f64, rhs: &Array1<f64>, step: &Array1<f64>) {
+    let residual = h.dot(step) + shift * step - rhs;
+    let limit = rgmin::DEFAULT_PRECON_RTOL;
+    assert!(residual.dot(&residual) <= limit * limit * rhs.dot(rhs));
+}
+
 #[test]
 fn the_solutions_have_the_same_bits_on_every_host() {
     let load = |n: usize| Array1::from_shape_fn(n, |i| ((17 * i) % 11) as f64 - 5.0);
     let (z, x) = flat(&RING);
-    let metric = Lindh::assemble(x.view(), &z, &[], &LindhParams::default()).expect("metric");
-    let lindh = hash(&metric.solve(load(x.len()).view()).expect("solution"));
+    let params = LindhParams::default();
+    let metric = Lindh::assemble(x.view(), &z, &[], &params).expect("metric");
+    let rhs = load(x.len());
+    let step = metric.solve(rhs.view()).expect("solution");
+    check_step(&lindh(&RING, &params), params.c_stab, &rhs, &step);
+    let open = hash(&step);
+
+    let params = params.with_cell(CELL);
+    let (numbers, pos) = flat(&CONTENT);
+    let metric = Lindh::assemble(pos.view(), &numbers, &[], &params).expect("cell");
+    let rhs = load(pos.len());
+    let step = metric.solve(rhs.view()).expect("periodic solution");
+    check_step(&lindh(&CONTENT, &params), params.c_stab, &rhs, &step);
 
     let (_, y) = flat(&CONTENT);
     let (bonds, angles) = bonded_terms_in_cell(y.view(), 2.4, 5.0, 0.8, WIDE).expect("terms");
@@ -477,9 +496,12 @@ fn the_solutions_have_the_same_bits_on_every_host() {
         angles: &angles,
         ..FfTerms::default()
     };
-    let metric =
-        Ff::assemble(y.view(), terms, &FfParams::default().with_cell(WIDE)).expect("metric");
-    let field = hash(&metric.solve(load(y.len()).view()).expect("solution"));
+    let params = FfParams::default().with_cell(WIDE);
+    let metric = Ff::assemble(y.view(), terms, &params).expect("metric");
+    let rhs = load(y.len());
+    let step = metric.solve(rhs.view()).expect("solution");
+    check_step(&bonded(&CONTENT, WIDE), params.c_stab, &rhs, &step);
+    let field = hash(&step);
 
     // The start matrix of `Solver::set_lindh_model`, solved loosely.
     let species: Vec<u8> = RING.iter().map(|atom| atom.0 as u8).collect();
@@ -488,12 +510,12 @@ fn the_solutions_have_the_same_bits_on_every_host() {
     assert!(solved && start != load(x.len()).to_vec());
     let start = hash(&start);
     assert_eq!(
-        [lindh, field, start],
+        [open, field, start],
         [
-            0x1b22_7004_a009_f3f1,
-            0x8b36_71cc_55ba_d0e8,
-            0xf337_7339_19ea_ec67
+            0x90f9_bb2d_5a02_b38c,
+            0x91f2_f62d_9a7e_c33d,
+            0xacc1_dd3a_86f0_e3b4
         ],
-        "{lindh:#x} {field:#x} {start:#x}"
+        "{open:#x} {field:#x} {start:#x}"
     );
 }
