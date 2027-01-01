@@ -1385,9 +1385,8 @@ fn legendre_outputs_match_the_library_and_integrate_monomials() {
             let mut x = vec![f64::NAN; n + 1];
             let mut w = vec![f64::NAN; n + 1];
             // SAFETY: Both buffers are distinct and each holds n + 1 doubles.
-            let status = unsafe {
-                rgmin_legendre_rule(n, endpoints, x.as_mut_ptr(), w.as_mut_ptr(), n + 1)
-            };
+            let status =
+                unsafe { rgmin_legendre_rule(n, endpoints, x.as_mut_ptr(), w.as_mut_ptr(), n + 1) };
             assert_eq!(status, rgmin_status_t::RGMIN_SUCCESS);
             assert!(x[n].is_nan() && w[n].is_nan());
             for i in 0..n {
@@ -1403,7 +1402,11 @@ fn legendre_outputs_match_the_library_and_integrate_monomials() {
             }
             for k in 0..(2 * n - 2 * endpoints as usize) {
                 let moment: f64 = (0..n).map(|i| w[i] * x[i].powi(k as i32)).sum();
-                let exact = if k % 2 == 0 { 2.0 / (k + 1) as f64 } else { 0.0 };
+                let exact = if k % 2 == 0 {
+                    2.0 / (k + 1) as f64
+                } else {
+                    0.0
+                };
                 assert!((moment - exact).abs() <= 8.0 * f64::EPSILON, "n={n} k={k}");
             }
         }
