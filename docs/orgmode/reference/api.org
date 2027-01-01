@@ -32,6 +32,7 @@ The types a host works with:
 | ~TryApplyHessian~ | A block-eigen product that can fail. |
 | ~try_lowest_eigenpairs~ | ~lowest_eigenpairs~ on that product, without ~T~. |
 | ~try_lowest_eigenpairs_precond~ | ~lowest_eigenpairs_precond~ on that product, with an optional ~T~. |
+| ~try_block_lobpcg~ / ~BlockLobpcgOptions~ / ~BlockLobpcg~ / ~BlockResidualStop~ / ~BlockRitzProducts~ | Fallible block LOBPCG. Absolute residual, optional conjugate direction, reused Ritz images. |
 | ~kantorovich_ball~ / ~KantorovichBall~ | Newton--Kantorovich existence ball from supplied majorants (Kantorovich and Akilov 1982; Gragg and Tapia 1974). |
 | ~adjoint_functional_bar~ / ~AdjointFunctionalBar~ | Dual-weighted residual functional bound and remainder (Becker and Rannacher 2001). |
 | ~certify_morse_gap~ / ~MorseGap~ | Self-adjoint spectral gap certified by Weyl's inequality (Weyl 1912). |
