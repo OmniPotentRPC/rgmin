@@ -219,6 +219,8 @@ fn digest(n: usize) -> u64 {
 /// No processor changes a digit. A change of the solver needs a new recording.
 #[test]
 fn same_digits_on_every_processor() {
-    assert_eq!(digest(12), 0x5cd3_3e97_2af5_ec8b);
-    assert_eq!(digest(128), 0xdda4_73ae_48ce_62dd);
+    assert_eq!(
+        [digest(12), digest(128)],
+        [0x5cd3_3e97_2af5_ec8b, 0xdda4_73ae_48ce_62dd]
+    );
 }

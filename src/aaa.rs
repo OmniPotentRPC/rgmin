@@ -1763,6 +1763,8 @@ mod tests {
     #[test]
     fn a_fit_has_the_same_bits_on_every_host() {
         let fit = fit(40, rgsafemath_core::exp_certified, AaaParams::default());
+        let error = grid_error(&fit, rgsafemath_core::exp_certified);
+        assert!(error <= 1.0e-12, "exp grid error {error:e}");
         let mut bits: Vec<u64> = fit.weights().iter().map(|x| x.to_bits()).collect();
         for pole in fit.poles().expect("poles") {
             bits.extend([pole.re.to_bits(), pole.im.to_bits()]);
