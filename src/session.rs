@@ -72,8 +72,7 @@ use crate::rigid::{RigidMode, RigidRequest, RigidWorkspace, project_out_rigid};
 use crate::stationary::{PathSettings, SolverIdentity, StationaryError, StationaryPoint};
 use crate::step::{
     Taken, apply_caps, cap_alpha, cap_displacement_atom, clip_owned, dogleg_to_cap, l2,
-    max_atom_displacement, nlcg_opening_alpha, qn_istep, scale_displacement_to_atom_cap,
-    take_step_with_options,
+    max_atom_displacement, nlcg_opening_alpha, qn_istep, take_step_with_options,
 };
 use crate::stop::{Counted, StopRules, bounded_step_moved};
 use crate::trust::{

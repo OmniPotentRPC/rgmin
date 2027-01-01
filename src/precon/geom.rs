@@ -12,7 +12,7 @@
 //! vector and every distance is computed here from additions, products,
 //! quotients and square roots, which round the same way on every host.
 
-use linkcell::{Cell, cell_for_pbc, pairs_within};
+use linkcell::{Cell, PbcQuery, cell_for_pbc, pairs_within_pbc};
 use minimage::PartialCell;
 
 use crate::error::{Error, Result};
@@ -203,52 +203,27 @@ impl Lattice {
         Ok(images.iter().map(|pair| pair.r).fold(shortest, f64::min))
     }
 
-    /// A fully periodic box for a search that reaches `reach`, and the edge of
-    /// its bins when that has to be longer than the search would choose.
-    ///
-    /// An open axis gets a period longer than the extent of the atoms plus the
-    /// reach, so no pair crosses it. The period is a whole number of bins, so
-    /// it stays the same while the atoms move a little. Bins grow until their
-    /// number is in proportion to the number of atoms, which keeps two distant
-    /// fragments from filling the space between them with empty bins.
-    fn search_box(&self, pos: &[[f64; 3]], reach: f64) -> Result<(Cell, Option<f64>)> {
-        let h = self.cell.h();
-        let mut span = [0.0; 3];
-        for axis in 0..3 {
-            if !self.periodic[axis] {
-                let mut lo = f64::INFINITY;
-                let mut hi = f64::NEG_INFINITY;
-                for p in pos {
-                    let along = dot(h[axis], *p);
-                    lo = lo.min(along);
-                    hi = hi.max(along);
-                }
-                span[axis] = hi - lo;
+    /// Bound the memory of the bin grid when fragments are far apart.
+    /// A wider bin leaves the physical cutoff and the periodic axes intact.
+    fn bin_edge(&self, pos: &[[f64; 3]], reach: f64) -> Option<f64> {
+        let mut span = self.extents();
+        if self.periodic != [true; 3] {
+            for axis in 0..3 {
+                let along = pos.iter().map(|point| point[axis]);
+                let lo = along.clone().fold(f64::INFINITY, f64::min);
+                span[axis] += along.fold(f64::NEG_INFINITY, f64::max) - lo;
             }
         }
         let enough = 4.0 * pos.len() as f64 + 512.0;
         let mut edge = reach;
-        loop {
-            let mut rows = h;
-            for axis in 0..3 {
-                if !self.periodic[axis] {
-                    let bins = ((span[axis] + reach) / edge).floor() + 1.0;
-                    rows[axis] = scale3(h[axis], bins * edge);
-                }
-            }
-            let cell = Cell::from_vectors(rows[0], rows[1], rows[2], [0.0; 3])
-                .map_err(|_| refused(linkcell::Error::BadBox))?;
-            let widths = cell.widths();
-            let shortest = widths[0].min(widths[1]).min(widths[2]);
-            let bins: f64 = widths
-                .iter()
-                .map(|w| (w / edge.min(shortest)).floor().max(1.0))
-                .product();
-            if bins <= enough || edge >= shortest {
-                return Ok((cell, (edge > reach).then_some(edge)));
+        while edge.is_finite() {
+            let bins: f64 = span.iter().map(|s| (s / edge).floor() + 2.0).product();
+            if bins <= enough {
+                return (edge > reach).then_some(edge);
             }
             edge *= 2.0;
         }
+        None
     }
 }
 
@@ -279,11 +254,13 @@ pub(crate) fn pairs_in_range(
         return Ok(Vec::new());
     }
     let reach = cutoff * SEARCH_MARGIN;
-    let (cell, edge) = lattice.search_box(pos, reach)?;
-    let h = cell.h();
+    let query = PbcQuery::new(lattice.periodic, reach)
+        .half(true)
+        .cell_hint(lattice.bin_edge(pos, reach));
+    let h = lattice.cell.h();
     let mut row = vec![0usize; pos.len() + 1];
     let mut found = Vec::new();
-    for hit in pairs_within(pos, &cell, reach, None, edge, true).map_err(refused)? {
+    for hit in pairs_within_pbc(pos, &lattice.cell, &query).map_err(refused)? {
         let mut d = sub3(pos[hit.j], pos[hit.i]);
         for axis in 0..3 {
             if hit.shift[axis] != 0 {
