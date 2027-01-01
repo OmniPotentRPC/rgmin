@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use ndarray::{Array1, ArrayView1};
+use ndarray::{Array1, Array2, ArrayView1};
 use rgmin::Control;
 
 pub const MORSE_D0: f64 = 0.7102;
@@ -61,6 +61,30 @@ pub fn morse_value_grad(pos: ArrayView1<f64>, box_l: [f64; 3]) -> (f64, Array1<f
         }
     }
     (energy, grad)
+}
+
+pub fn morse_hessian(pos: ArrayView1<f64>, box_l: [f64; 3]) -> Array2<f64> {
+    let n = pos.len();
+    let mut hessian = Array2::zeros((n, n));
+    for (i, j, diff, r2) in morse_pairs(pos, box_l) {
+        let r = r2.sqrt();
+        let x = (-MORSE_ALPHA * (r - MORSE_R0)).exp();
+        let slope = 2.0 * MORSE_D0 * MORSE_ALPHA * x * (1.0 - x) / r;
+        let curvature = 2.0 * MORSE_D0 * MORSE_ALPHA * MORSE_ALPHA * x * (2.0 * x - 1.0);
+        for a in 0..3 {
+            for b in 0..3 {
+                let mut block = (curvature - slope) / r2 * diff[a] * diff[b];
+                if a == b {
+                    block += slope;
+                }
+                hessian[(3 * i + a, 3 * i + b)] += block;
+                hessian[(3 * j + a, 3 * j + b)] += block;
+                hessian[(3 * i + a, 3 * j + b)] -= block;
+                hessian[(3 * j + a, 3 * i + b)] -= block;
+            }
+        }
+    }
+    hessian
 }
 
 pub fn lj_value_grad(pos: ArrayView1<f64>) -> (f64, Array1<f64>) {

@@ -16,30 +16,6 @@ use rgmin::{
 
 const BOX: [f64; 3] = [1e6; 3];
 
-fn morse_hessian(pos: ArrayView1<f64>) -> Array2<f64> {
-    let n = pos.len();
-    let mut hessian = Array2::zeros((n, n));
-    for (i, j, diff, r2) in morse_pairs(pos, BOX) {
-        let r = r2.sqrt();
-        let x = (-MORSE_ALPHA * (r - MORSE_R0)).exp();
-        let slope = 2.0 * MORSE_D0 * MORSE_ALPHA * x * (1.0 - x) / r;
-        let curvature = 2.0 * MORSE_D0 * MORSE_ALPHA * MORSE_ALPHA * x * (2.0 * x - 1.0);
-        for a in 0..3 {
-            for b in 0..3 {
-                let mut block = (curvature - slope) / r2 * diff[a] * diff[b];
-                if a == b {
-                    block += slope;
-                }
-                hessian[(3 * i + a, 3 * i + b)] += block;
-                hessian[(3 * j + a, 3 * j + b)] += block;
-                hessian[(3 * i + a, 3 * j + b)] -= block;
-                hessian[(3 * j + a, 3 * i + b)] -= block;
-            }
-        }
-    }
-    hessian
-}
-
 /// Four atoms near a tetrahedron, as in the run that showed the fault.
 const PT4: [f64; 12] = [
     13.544164365885,
@@ -70,7 +46,7 @@ fn cluster(held: usize) -> (impl HessianObjective, Array1<f64>) {
             (value, grad.slice(s![3 * held..]).to_owned())
         },
         move |x: ArrayView1<f64>| {
-            morse_hessian(all(x).view())
+            morse_hessian(all(x).view(), BOX)
                 .slice(s![3 * held.., 3 * held..])
                 .to_owned()
         },
@@ -180,19 +156,16 @@ fn a_restricted_minimization_does_not_run_along_a_mode_without_force() {
     assert!(step[0] < 0.0 && step[0].abs() < 1e-3, "{step}");
 }
 
-/// A saddle search needs the negative curvature, so its step keeps every sign.
+/// The saddle step climbs its first mode and goes down along all others.
 #[test]
-fn the_saddle_step_keeps_the_sign_of_each_curvature() {
+fn the_saddle_step_goes_down_along_a_second_negative_curvature() {
     let values = array![-1.0, -0.02, 2.0, 3.0];
     let g = array![0.1, 1e-5, 0.1, 0.1];
     let step = prfo_restricted(&values, &Array2::eye(4), &g, 1, 0.2);
-    let want = array![
-        0.08873907648510374,
-        -0.171104190443348,
-        -0.044364080636102685,
-        -0.02967424247745513
-    ];
-    for (got, want) in step.iter().zip(&want) {
-        assert!((got - want).abs() < 1e-9, "{step}");
-    }
+    assert!(step[0] > 0.05, "not uphill: {step}");
+    assert!(
+        step[1] < 0.0 && step[1] > -1e-3,
+        "a run along a turn: {step}"
+    );
+    assert!(step[2] < 0.0 && step[3] < 0.0, "not downhill: {step}");
 }

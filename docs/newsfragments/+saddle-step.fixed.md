@@ -1,0 +1,1 @@
+The saddle step `prfo_restricted` no longer runs along a second mode with a negative curvature and almost no force until the search has used up its steps. The modes that it does not climb go to a minimum, and they now take the size of their curvature. Where all of those curvatures are positive the step is as before.
