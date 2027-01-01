@@ -112,7 +112,7 @@ fn a_cluster_converges_with_the_rfo_step_and_highs() {
     let n = start.len();
     for kind in [NewtonKind::Rfo, NewtonKind::Shifted] {
         for boxed in [true, false] {
-            let mut solver = Solver::new(Method::newton(kind), control().with_gtol(5e-3), n);
+            let mut solver = Solver::new(Method::newton(kind), control().with_gtol(1e-9), n);
             solver.set_highs(true);
             if boxed {
                 let (low, high) = (start.mapv(|v| v - 1.0), start.mapv(|v| v + 1.0));
