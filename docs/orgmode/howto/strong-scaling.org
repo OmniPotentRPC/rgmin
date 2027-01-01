@@ -29,9 +29,9 @@ Cartesian session installs by default.
 A per-atom cap would bound every trial of the search, and
 ~Accept::None~ takes a single clipped trial.
 The second is ~fire2~ with ~FirePreset::Guenole2020~.
-It has no line search; a 0.2 Angstrom per-atom cap scales each step.
+It has no line search; a 0.2 Å per-atom cap scales each step.
 Each run stops when the largest per-atom force drops below
-0.01 eV/Angstrom.
+0.01 eV/Å.
 
 The CSV has one row per method and thread count.
 ~hardware~ is the CPU model name from ~/proc/cpuinfo~, or the value
