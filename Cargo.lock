@@ -1446,6 +1446,7 @@ dependencies = [
  "readcon-core",
  "rgconf",
  "rgdesc-core",
+ "rgpot-pair",
  "rgsafemath-core 0.27.1",
  "rug",
  "sha2 0.10.9",
@@ -1453,10 +1454,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "rgpot-pair"
+version = "4.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "da5a473d6d99f2dc61da37e057951101c62e8e1ee6fa098873f2c1b5b4a4712b"
+dependencies = [
+ "cc",
+ "rgsafemath-core 0.25.0",
+]
+
+[[package]]
 name = "rgsafemath-core"
 version = "0.20.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d04a0c624418eda6db4bb3417b40ae2e6dbde8c9a5360f3e87a9565111bd0169"
+
+[[package]]
+name = "rgsafemath-core"
+version = "0.25.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "43ec77f7911ad9d06700d6acd963b703a9636a9fc014779504ad89495042a2ef"
 
 [[package]]
 name = "rgsafemath-core"

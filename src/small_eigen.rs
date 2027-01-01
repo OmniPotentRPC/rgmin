@@ -1742,6 +1742,31 @@ mod tests {
         let off = [1.0, 0.5, -0.625, 1.125, 0.25, -0.875];
         let eig = tridiagonal_eig(&diag, &off, TridiagVectors::First).unwrap();
         let first = eig.first.unwrap();
+
+        // The first components are quadrature weights after squaring.
+        // Check all 2n moments by direct multiplication of the tridiagonal
+        // matrix. Division by four puts its row norm below one.
+        let mut column = [0.0; 7];
+        column[0] = 1.0;
+        for degree in 0..14 {
+            let moment: f64 = eig
+                .values
+                .iter()
+                .zip(&first)
+                .map(|(&lambda, &q)| q * q * (lambda / 4.0).powi(degree))
+                .sum();
+            assert!(
+                (moment - column[0]).abs() <= slack(64, 1.0),
+                "moment {degree}: {moment} against {}",
+                column[0]
+            );
+            let mut next = std::array::from_fn(|i| diag[i] * column[i]);
+            for (i, &edge) in off.iter().enumerate() {
+                next[i] += edge * column[i + 1];
+                next[i + 1] += edge * column[i];
+            }
+            column = next.map(|value| value / 4.0);
+        }
         let bits: Vec<u64> = eig
             .values
             .iter()
