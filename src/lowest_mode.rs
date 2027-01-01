@@ -2178,8 +2178,8 @@ where
         actions += 1;
         let b = dot(nvec.view(), ht.view());
         let c_th = dot(theta.view(), ht.view());
-        let phi = 0.5 * (2.0 * b).atan2(curvature - c_th);
-        let (co, si) = (phi.cos(), phi.sin());
+        let phi = 0.5 * rgsafemath_core::atan2_certified(2.0 * b, curvature - c_th);
+        let (si, co) = rgsafemath_core::sincos_certified(phi);
         let c1 = co * co * curvature + 2.0 * co * si * b + si * si * c_th;
         let c2 = si * si * curvature - 2.0 * co * si * b + co * co * c_th;
         let (cuse, suse, cval) = if c1 <= c2 {

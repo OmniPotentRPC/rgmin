@@ -454,7 +454,8 @@ fn retraction_velocity(
         // orthogonal to `point`; re-projecting via `to_tangent(point, &vel)`
         // amplifies `O(e^{2 rho} eps)` rounding in `<point, vel>_L` by
         // `point` into `O(e^{3 rho} eps)` velocity noise at large radius.
-        return x * (n_u * s.sinh()) + unit * s.cosh();
+        let (sh, ch) = rgsafemath_core::sinhcosh_certified(s);
+        return x * (n_u * sh) + unit * ch;
     }
     let at = |s: f64| manifold.retract(x, &(unit * s));
     let diff = |eps: f64| (&at(t + eps) - &at(t - eps)) / (2.0 * eps);
@@ -489,7 +490,8 @@ fn hyperbolic_exponential(x: &Array1<f64>, unit: &Array1<f64>, t: f64) -> Option
         return None;
     }
     let s = t * n_u;
-    Some(x * s.cosh() + unit * (s.sinh() / n_u))
+    let (sh, ch) = rgsafemath_core::sinhcosh_certified(s);
+    Some(x * ch + unit * (sh / n_u))
 }
 
 /// One-dimensional Newton step along `dir`.

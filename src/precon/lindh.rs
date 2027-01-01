@@ -84,7 +84,7 @@ fn rho(z1: i32, z2: i32, r: f64) -> f64 {
     let j = row_of(z2);
     let a = alpha(i, j);
     let rr = r_ref(i, j);
-    (a * (rr * rr - r * r)).exp()
+    rgsafemath_core::exp_certified(a * (rr * rr - r * r))
 }
 
 fn default_search() -> f64 {
@@ -93,7 +93,7 @@ fn default_search() -> f64 {
         for j in 0..3 {
             let a = alpha(i, j);
             let rr = r_ref(i, j);
-            let r2 = rr * rr - RHO_MIN.ln() / a;
+            let r2 = rr * rr - rgsafemath_core::ln_certified(RHO_MIN) / a;
             if r2 > 0.0 {
                 max_r = max_r.max(r2.sqrt());
             }

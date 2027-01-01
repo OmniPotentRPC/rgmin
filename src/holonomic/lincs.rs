@@ -23,7 +23,9 @@ pub(super) fn derived_order(rho: f64, target: f64) -> usize {
     if rho <= 0.0 {
         return 0;
     }
-    let terms = ((target * (1.0 - rho)).ln() / rho.ln()).ceil();
+    let terms = (rgsafemath_core::ln_certified(target * (1.0 - rho))
+        / rgsafemath_core::ln_certified(rho))
+    .ceil();
     (terms.max(1.0) as usize) - 1
 }
 
@@ -109,12 +111,12 @@ impl Tangent<'_> {
         // (order + 1) log2(1 / rho) bits from the expansion; the smaller
         // of the two paces the budget.
         let per = if rho > 0.0 {
-            ((order + 1) as f64 * (1.0 / rho).log2()).min(1.0)
+            ((order + 1) as f64 * rgsafemath_core::log2_certified(1.0 / rho)).min(1.0)
         } else {
             1.0
         };
         let (excess, _) = self.block_excess(block, x.view());
-        let budget = (excess.max(1.0).log2() / per).ceil() as usize + 1;
+        let budget = (rgsafemath_core::log2_certified(excess.max(1.0)) / per).ceil() as usize + 1;
         let mut projections = 1;
         loop {
             let (e, k) = self.block_excess(block, x.view());

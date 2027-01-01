@@ -114,15 +114,15 @@ impl Tangent<'_> {
             dd += m[k] * (p0[k][0] * q[k][0] + p0[k][1] * q[k][1]);
             ee += m[k] * (p0[k][0] * p1[k][1] - p0[k][1] * p1[k][0]);
         }
-        let r0 = cc.hypot(dd);
+        let r0 = rgsafemath_core::hypot_certified(cc, dd);
         let slack = r0 * r0 - ee * ee;
         if slack.is_nan() || slack < 0.0 {
             return Err(degenerate().into());
         }
-        let phase = dd.atan2(cc);
-        let half = slack.sqrt().atan2(ee);
+        let phase = rgsafemath_core::atan2_certified(dd, cc);
+        let half = rgsafemath_core::atan2_certified(slack.sqrt(), ee);
         let rotate = |th: f64, v: [f64; 2]| {
-            let (s, c) = th.sin_cos();
+            let (s, c) = rgsafemath_core::sincos_certified(th);
             [c * v[0] - s * v[1], s * v[0] + c * v[1]]
         };
         let overlap = |th: f64| {

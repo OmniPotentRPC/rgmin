@@ -89,7 +89,7 @@ pub const GPMIN_DEFAULT_HYPERPARAM_MAXITER: usize = 50;
 /// epsilon (`f64::EPSILON.powf(0.75)`).
 #[must_use]
 pub fn default_surrogate_gtol() -> f64 {
-    f64::EPSILON.powf(0.75)
+    rgsafemath_core::pow_certified(f64::EPSILON, 0.75)
 }
 
 /// Strategy for updating the constant energy prior mean `m(x) = [c, 0, ..., 0]`.
@@ -1013,7 +1013,7 @@ impl GaussianProcess {
         }
         let log_p = -0.5 * quad.value()
             - 0.5 * factor.log_det()
-            - 0.5 * (m as f64) * (2.0 * std::f64::consts::PI).ln();
+            - 0.5 * (m as f64) * rgsafemath_core::ln_certified(2.0 * std::f64::consts::PI);
 
         let cinv = inverse_covariance(&factor)?;
         let dc_dw = kernel.assemble_d_weight_flat(&self.xs, self.dim);

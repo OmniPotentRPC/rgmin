@@ -318,7 +318,7 @@ impl Solver {
         let self_adjoint = space
             .indexed_iter()
             .all(|((i, j), v)| (v - space[(j, i)]).abs() <= 1.0e-12 * size);
-        let h = f64::EPSILON.cbrt();
+        let h = rgsafemath_core::cbrt_certified(f64::EPSILON);
         let mut passed = |at: &Array1<f64>| -> Array1<f64> {
             if self_adjoint {
                 return self.tangent_vec_into(&mut ws, at, raw);

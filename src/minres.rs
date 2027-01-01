@@ -831,7 +831,7 @@ where
             if let Some(radius) = radius
                 && let Some(cut) = cut_at_sphere(&x, &trial, radius)?
             {
-                let rel_res = phibar.hypot((1.0 - cut.fraction) * phi) / bnorm;
+                let rel_res = crate::portable::hypot(phibar, (1.0 - cut.fraction) * phi) / bnorm;
                 let accepted_rel = trace.accepted(acceptance, rel_res, || {
                     certify(
                         &mut matvec,
@@ -1164,7 +1164,7 @@ where
             if !(delta.is_finite() && gbar.is_finite() && eps_rot.is_finite() && dbar.is_finite()) {
                 return Err(MinresError::NonFiniteArithmetic);
             }
-            let gamma = gbar.hypot(beta_next);
+            let gamma = rgsafemath_core::hypot_certified(gbar, beta_next);
             if !gamma.is_finite() {
                 return Err(MinresError::NonFiniteArithmetic);
             }
@@ -1222,7 +1222,7 @@ where
             if let Some(radius) = radius
                 && let Some(cut) = cut_at_sphere(&x, &trial, radius)?
             {
-                let rel_res = phibar.hypot((1.0 - cut.fraction) * phi) / bnorm;
+                let rel_res = crate::portable::hypot(phibar, (1.0 - cut.fraction) * phi) / bnorm;
                 let accepted_rel = trace.accepted(acceptance, rel_res, || {
                     let at = &cut.x;
                     certify_precond(&mut matvec, precond, at, rhs, b_pnorm, n, iteration_bound)

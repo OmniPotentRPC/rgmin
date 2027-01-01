@@ -1200,7 +1200,7 @@ where
     if !t.is_finite() || t <= 0.0 {
         return Ok(foot_velocity(manifold, bounds, clip_stays, origin, dir));
     }
-    let h = f64::EPSILON.cbrt() * t;
+    let h = rgsafemath_core::cbrt_certified(f64::EPSILON) * t;
     let behind_t = t - h;
     let ahead_t = t + h;
     let width = ahead_t - behind_t;

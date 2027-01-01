@@ -792,7 +792,7 @@ fn log_divided(lam: &[f64]) -> Vec<f64> {
             g[i + p * j] = if d == 0.0 {
                 1.0 / lam[j]
             } else {
-                (d / lam[j]).ln_1p() / d
+                rgsafemath_core::ln1p_certified(d / lam[j]) / d
             };
         }
     }

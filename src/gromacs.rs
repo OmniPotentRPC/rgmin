@@ -90,7 +90,8 @@ pub fn gromacs_steep_max_constraint_shrinks(step_size: f64, shrink: f64) -> u32 
     if step_size < GROMACS_STEEP_MIN_USTEP {
         return 0;
     }
-    let exact_count = (GROMACS_STEEP_MIN_USTEP / step_size).ln() / shrink.ln();
+    let exact_count = rgsafemath_core::ln_certified(GROMACS_STEEP_MIN_USTEP / step_size)
+        / rgsafemath_core::ln_certified(shrink);
     if !(exact_count.is_finite() && exact_count >= 0.0) {
         return 0;
     }

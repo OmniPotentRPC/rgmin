@@ -78,7 +78,7 @@ impl Probe<'_> {
         if self.straight {
             return Some(self.velocity.clone());
         }
-        let dt = self.long * f64::EPSILON.cbrt();
+        let dt = self.long * rgsafemath_core::cbrt_certified(f64::EPSILON);
         match ((self.at)(t + dt), (self.at)(t - dt)) {
             (Some(a), Some(b)) => Some((a - b) / (2.0 * dt)),
             (Some(a), None) => Some((a - (self.at)(t)?) / dt),
@@ -274,11 +274,12 @@ pub(super) fn turning<'a>(
             let p = phi * phi;
             (1.0 - p / 6.0, 0.5 - p / 24.0, 1.0 / 6.0 - p / 120.0)
         } else {
-            let half = (0.5 * phi).sin() / (0.5 * phi);
+            let half = crate::portable::sin(0.5 * phi) / (0.5 * phi);
+            let sine = crate::portable::sin(phi);
             (
-                phi.sin() / phi,
+                sine / phi,
                 0.5 * half * half,
-                (phi - phi.sin()) / phi.powi(3),
+                (phi - sine) / phi.powi(3),
             )
         };
         // `w + p [angle] w + q [angle]^2 w`.

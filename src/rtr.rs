@@ -176,7 +176,7 @@ where
             iterations: 0,
         };
     }
-    let tol = r0 * r0.powf(theta).min(kappa);
+    let tol = r0 * rgsafemath_core::pow_certified(r0, theta).min(kappa);
     let mut rr = r0 * r0;
     let mut stop = TcgStop::MaxIter;
     let mut iterations = 0;

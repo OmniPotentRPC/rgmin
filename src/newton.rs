@@ -1452,10 +1452,12 @@ impl BunchKaufman {
         let mut total = crate::vecops::Acc::new();
         for block in &self.blocks {
             match *block {
-                PivotBlock::One { d, .. } => total.add(d.abs().ln()),
+                PivotBlock::One { d, .. } => total.add(rgsafemath_core::ln_certified(d.abs())),
                 PivotBlock::Two { d00, d01, d11, .. } => {
-                    total.add(2.0 * d01.abs().ln());
-                    total.add(((d00 / d01) * (d11 / d01) - 1.0).abs().ln());
+                    total.add(2.0 * rgsafemath_core::ln_certified(d01.abs()));
+                    total.add(rgsafemath_core::ln_certified(
+                        ((d00 / d01) * (d11 / d01) - 1.0).abs(),
+                    ));
                 }
             }
         }

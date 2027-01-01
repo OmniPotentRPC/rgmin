@@ -141,7 +141,7 @@ fn householder(work: &mut [f64], rows: usize, width: usize, cols: usize) -> Pane
         if tail == 0.0 {
             continue;
         }
-        let beta = -alpha.signum() * alpha.hypot(tail);
+        let beta = -alpha.signum() * rgsafemath_core::hypot_certified(alpha, tail);
         tau[k] = (beta - alpha) / beta;
         let pivot = alpha - beta;
         for row in (k + 1)..rows {
@@ -451,7 +451,7 @@ fn diagonal_log(r: &[f64], n: usize) -> Result<f64, CyclicError> {
         if value == 0.0 {
             return Err(CyclicError::Singular);
         }
-        total.add(value.ln());
+        total.add(rgsafemath_core::ln_certified(value));
     }
     Ok(total.value())
 }
@@ -502,7 +502,8 @@ fn inverse_power_of_two(magnitude: f64) -> (f64, i64) {
     if magnitude == 0.0 {
         return (1.0, 0);
     }
-    let exponent = (-magnitude.log2().round()).clamp(-1000.0, 1000.0) as i64;
+    let exponent =
+        (-rgsafemath_core::log2_certified(magnitude).round()).clamp(-1000.0, 1000.0) as i64;
     (2.0_f64.powi(exponent as i32), exponent)
 }
 

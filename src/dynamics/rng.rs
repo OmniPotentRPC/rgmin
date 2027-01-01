@@ -40,10 +40,11 @@ impl SplitMix64 {
         }
         let u1 = self.next_uniform();
         let u2 = self.next_uniform();
-        let radius = (-2.0 * u1.ln()).sqrt();
+        let radius = (-2.0 * rgsafemath_core::ln_certified(u1)).sqrt();
         let theta = 2.0 * std::f64::consts::PI * u2;
-        self.spare = radius * theta.sin();
+        let (sin_t, cos_t) = rgsafemath_core::sincos_certified(theta);
+        self.spare = radius * sin_t;
         self.has_spare = true;
-        radius * theta.cos()
+        radius * cos_t
     }
 }

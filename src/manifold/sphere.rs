@@ -47,7 +47,7 @@ pub(crate) fn sinc(t: f64) -> f64 {
     if t.abs() < 1e-4 {
         1.0 - t * t / 6.0
     } else {
-        t.sin() / t
+        rgsafemath_core::sin_certified(t) / t
     }
 }
 
@@ -60,14 +60,14 @@ pub(crate) fn project_unit(x: ArrayView1<f64>, v: ArrayView1<f64>) -> Array1<f64
 /// Great-circle exponential \(x\cos\|v\| + v\,\mathrm{sinc}\|v\|\).
 pub(crate) fn exp_unit(x: ArrayView1<f64>, v: ArrayView1<f64>) -> Array1<f64> {
     let t = vdot(v, v).sqrt();
-    let (c, s) = (t.cos(), sinc(t));
+    let (c, s) = (rgsafemath_core::cos_certified(t), sinc(t));
     Array1::from_iter(x.iter().zip(v.iter()).map(|(xi, vi)| c * xi + s * vi))
 }
 
 /// Arc length \(2\arcsin(\|x-y\|/2)\), accurate for near and far points.
 pub(crate) fn dist_unit(x: ArrayView1<f64>, y: ArrayView1<f64>) -> f64 {
     let chord = crate::vecops::dot_iter(x.iter().zip(y.iter()).map(|(a, b)| (a - b, a - b))).sqrt();
-    2.0 * (0.5 * chord).min(1.0).asin()
+    2.0 * rgsafemath_core::asin_certified((0.5 * chord).min(1.0))
 }
 
 /// Tangent at `x` pointing to `y` with length [`dist_unit`].
@@ -96,7 +96,7 @@ pub(crate) fn transport_along_unit(
         return v.to_owned();
     }
     let along = vdot(d, v) / theta;
-    let (sine, cosine) = theta.sin_cos();
+    let (sine, cosine) = rgsafemath_core::sincos_certified(theta);
     let du = (cosine - 1.0) * along / theta;
     let dx = sine * along;
     Array1::from_iter(

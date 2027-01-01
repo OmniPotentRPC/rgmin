@@ -130,7 +130,7 @@ impl Manifold for Positive {
         {
             let ys = y.host_mut();
             for (yi, vi) in ys.iter_mut().zip(v.iter()) {
-                let step = (*vi / *yi).exp();
+                let step = rgsafemath_core::exp_certified(*vi / *yi);
                 *yi *= step;
                 // Overflow stays large (MAX); underflow/NaN stay at EPSILON.
                 if *yi > 0.0 && yi.is_finite() {
@@ -181,8 +181,11 @@ impl Manifold for Positive {
     }
 
     fn log(&self, x: &Array1<f64>, y: &Array1<f64>) -> Option<Array1<f64>> {
-        (self.fits(x.len()) && y.len() == x.len() && is_positive(x) && is_positive(y))
-            .then(|| Array1::from_shape_fn(x.len(), |i| x[i] * (y[i] / x[i]).ln()))
+        (self.fits(x.len()) && y.len() == x.len() && is_positive(x) && is_positive(y)).then(|| {
+            Array1::from_shape_fn(x.len(), |i| {
+                x[i] * rgsafemath_core::ln_certified(y[i] / x[i])
+            })
+        })
     }
 
     /// In \(u = \log x\) the metric is Euclidean, so \(v \oslash x\) is
