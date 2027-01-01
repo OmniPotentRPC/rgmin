@@ -76,6 +76,8 @@ rgconf = { version = "0.10.0", optional = true, features = ["capnp-wire"] }
 approx = "0.5"
 minimage = "=0.3.5"
 rayon = "1.10"
+readcon-core = "0.27.4"
+rgpot-pair = "4.3.1"
 sha2 = "0.10"
 
 [build-dependencies]

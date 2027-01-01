@@ -1,7 +1,6 @@
-//! With `etol` and `max_evals` left at `None` every driver takes the steps
-//! develop took: step count, status and the bits of the final energy,
-//! gradient norm and coordinates match the values recorded before the stops
-//! existed.
+//! With no energy or evaluation stop, the step count, status, energy,
+//! gradient norm and coordinates identify each trajectory. The Morse
+//! potential and the bulk Newton tests use the same pair functions.
 
 mod common;
 
@@ -14,7 +13,7 @@ use rgmin::{
     minimize_pso, minimize_scg,
 };
 
-use common::{MORSE_ALPHA, MORSE_CUTOFF, MORSE_D0, MORSE_R0, morse_pairs};
+use common::{MORSE_R0, morse_value_grad};
 
 struct MorseTrimer;
 
@@ -45,25 +44,7 @@ impl Gradient<f64> for MorseTrimer {
 
 impl DifferentiableObjective<f64> for MorseTrimer {
     fn value_and_gradient(&self, x: ArrayView1<f64>) -> (f64, Array1<f64>) {
-        // `rgsafemath_core::exp_certified` gives every host the same bits, `f64::exp` does not.
-        let box_l = [100.0, 100.0, 100.0];
-        let pairs = morse_pairs(x, box_l);
-        let xc = rgsafemath_core::exp_certified(-MORSE_ALPHA * (MORSE_CUTOFF - MORSE_R0));
-        let shift = MORSE_D0 * (xc * xc - 2.0 * xc);
-        let mut energy = 0.0;
-        let mut grad = Array1::<f64>::zeros(x.len());
-        for (i, j, diff, r2) in pairs {
-            let r = r2.sqrt();
-            let x = rgsafemath_core::exp_certified(-MORSE_ALPHA * (r - MORSE_R0));
-            energy += MORSE_D0 * (x * x - 2.0 * x) - shift;
-            let slope = (2.0 * MORSE_D0 * MORSE_ALPHA * x * (1.0 - x)) / r;
-            for a in 0..3 {
-                let piece = slope * diff[a];
-                grad[3 * i + a] += piece;
-                grad[3 * j + a] -= piece;
-            }
-        }
-        (energy, grad)
+        morse_value_grad(x, [100.0; 3])
     }
 }
 
