@@ -30,6 +30,9 @@ pub enum QuadratureError {
     /// A rule needs at least one node.
     #[error("a Gauss–Legendre rule needs at least one node")]
     EmptyRule,
+    /// A rule that fixes both endpoints needs at least two nodes.
+    #[error("a Lobatto rule needs at least two nodes")]
+    MissingEndpoint,
     /// A rule has at most `i32::MAX` nodes.
     #[error("a Gauss–Legendre rule of {count} nodes is too large")]
     TooManyNodes {
@@ -175,7 +178,7 @@ impl CentralComposite {
 /// Nodes in ascending order and their weights on `[-1, 1]`.
 ///
 /// The struct is non-exhaustive, so a field added later is not a breaking
-/// change. [`gauss_legendre`] builds it.
+/// change. [`gauss_legendre`] and [`gauss_lobatto_legendre`] build it.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub struct GaussLegendre {
@@ -197,10 +200,35 @@ pub struct GaussLegendre {
 /// [`QuadratureError::NodeDidNotConverge`] when the iteration for a node does
 /// not settle.
 pub fn gauss_legendre(count: usize) -> Result<GaussLegendre, QuadratureError> {
+    legendre_rule(count, false)
+}
+
+/// The `count`-point Gauss-Lobatto-Legendre rule, including both endpoints.
+///
+/// The weights integrate every polynomial through degree `2 * count - 3`
+/// on `[-1, 1]` in exact arithmetic.
+///
+/// # Errors
+///
+/// Two endpoints require at least two nodes. The upper bound and
+/// convergence errors are the same as for [`gauss_legendre`].
+pub fn gauss_lobatto_legendre(count: usize) -> Result<GaussLegendre, QuadratureError> {
+    legendre_rule(count, true)
+}
+
+fn legendre_rule(count: usize, endpoints: bool) -> Result<GaussLegendre, QuadratureError> {
     if count == 0 {
         return Err(QuadratureError::EmptyRule);
     }
-    let rule = rules::gauss_legendre(count).map_err(|error| match error {
+    if endpoints && count < 2 {
+        return Err(QuadratureError::MissingEndpoint);
+    }
+    let rule = if endpoints {
+        rules::gauss_lobatto(count, 0.0, 0.0)
+    } else {
+        rules::gauss_legendre(count)
+    }
+    .map_err(|error| match error {
         rules::RuleError::Npts { .. } => QuadratureError::TooManyNodes { count },
         _ => QuadratureError::NodeDidNotConverge { node: 0, count },
     })?;

@@ -120,7 +120,7 @@ pub struct rgmin_abi_stamp_t {
 }
 
 pub const RGMIN_ABI_VERSION_MAJOR: u16 = 1;
-pub const RGMIN_ABI_VERSION_MINOR: u16 = 85;
+pub const RGMIN_ABI_VERSION_MINOR: u16 = 86;
 pub const RGMIN_ABI_LAYOUT_REVISION: u16 = 8;
 
 /// Method tag. Keep this a closed C enum; Rust [`Method`] is the source.
@@ -787,6 +787,54 @@ pub unsafe extern "C" fn rgmin_ccd_point(
             // The iterator produces exactly dimension coordinates. Its byte
             // extent fits isize and the caller supplies the checked capacity.
             unsafe { out.add(axis).write(value) };
+        }
+        rgmin_status_t::RGMIN_SUCCESS
+    })
+}
+
+/// Write the ordered nodes and weights on `[-1, 1]` with or without the endpoints.
+///
+/// # Safety
+/// For valid arguments and non-null pointers, each output must point to
+/// at least `count` writable doubles. The buffers can be uninitialised.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rgmin_legendre_rule(
+    count: usize,
+    endpoints: i32,
+    nodes: *mut f64,
+    weights: *mut f64,
+    capacity: usize,
+) -> rgmin_status_t {
+    guarded("rgmin_legendre_rule", || {
+        if !matches!(endpoints, 0 | 1)
+            || count < 1 + endpoints as usize
+            || count > i32::MAX as usize
+            || count > isize::MAX as usize / size_of::<f64>()
+            || count > capacity
+            || nodes.is_null()
+            || weights.is_null()
+            || nodes.addr().abs_diff(weights.addr()) < count * size_of::<f64>()
+        {
+            set_last_error("rgmin_legendre_rule: invalid order, endpoint flag or output buffers");
+            return rgmin_status_t::RGMIN_INVALID_PARAMETER;
+        }
+        let rule = if endpoints == 0 {
+            crate::quadrature::gauss_legendre(count)
+        } else {
+            crate::quadrature::gauss_lobatto_legendre(count)
+        };
+        let rule = match rule {
+            Ok(rule) => rule,
+            Err(error) => {
+                set_last_error(&error.to_string());
+                return rgmin_status_t::RGMIN_INTERNAL_ERROR;
+            }
+        };
+        // Both slices have exactly count elements. The checked outputs are
+        // disjoint and the rule owns its storage until both copies finish.
+        unsafe {
+            nodes.copy_from_nonoverlapping(rule.nodes.as_ptr(), count);
+            weights.copy_from_nonoverlapping(rule.weights.as_ptr(), count);
         }
         rgmin_status_t::RGMIN_SUCCESS
     })

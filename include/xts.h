@@ -128,6 +128,7 @@ typedef rgmin_constraints_t xts_constraints_t;
 #define xts_abi_compatible rgmin_abi_compatible
 #define xts_ccd_layout rgmin_ccd_layout
 #define xts_ccd_point rgmin_ccd_point
+#define xts_legendre_rule rgmin_legendre_rule
 #define xts_last_error rgmin_last_error
 #define xts_tensor_borrow_cpu_f64 rgmin_tensor_borrow_cpu_f64
 #define xts_tensor_free rgmin_tensor_free

@@ -9,10 +9,10 @@ program test_abi
   character(len=32) :: release
   integer(c_int32_t) :: compatible
   integer(c_size_t), target :: points, corners
-  real(c_double), target :: radius, z(2)
+  real(c_double), target :: radius, z(2), w(2)
 
   if (RGMIN_ABI_VERSION_MAJOR /= 1_c_int32_t) stop 1
-  if (RGMIN_ABI_VERSION_MINOR /= 85_c_int32_t) stop 2
+  if (RGMIN_ABI_VERSION_MINOR /= 86_c_int32_t) stop 2
   if (RGMIN_ABI_LAYOUT_REVISION /= 8_c_int32_t) stop 3
   if (RGMIN_CONTROL_REVISION7_SIZE /= 72_c_size_t) stop 4
 
@@ -22,6 +22,11 @@ program test_abi
   if (compatible /= RGMIN_SUCCESS) stop 52
   if (transfer(z(1), 0_c_int64_t) /= 0_c_int64_t .or. &
       transfer(z(2), 0_c_int64_t) /= transfer(2.0_c_double, 0_c_int64_t)) stop 53
+
+  compatible = rgmin_legendre_rule(2_c_size_t, 1_c_int32_t, c_loc(z), c_loc(w), size(z, kind=c_size_t))
+  if (compatible /= RGMIN_SUCCESS) stop 56
+  if (any(transfer(z, [0_c_int64_t]) /= transfer([-1.0_c_double, 1.0_c_double], [0_c_int64_t]))) stop 57
+  if (any(transfer(w, [0_c_int64_t]) /= transfer(1.0_c_double, 0_c_int64_t))) stop 58
 
   z = [3.0_c_double, 4.0_c_double]
   compatible = rgmin_solver_unresolved_curvature(c_null_ptr, c_loc(z(1)), c_loc(z(2)), c_null_ptr)

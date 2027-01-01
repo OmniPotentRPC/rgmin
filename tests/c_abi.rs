@@ -1358,15 +1358,56 @@ fn lowest_eigenpair_elpa_is_unavailable() {
 /// and layout revision 8. ABI minor 82 adds `rgmin_solver_set_fire_config`.
 /// ABI minor 83 adds `RGMIN_MDMIN`. Minor 84 adds central composite designs.
 /// Minor 85 adds `rgmin_solver_unresolved_curvature`.
+/// Minor 86 adds `rgmin_legendre_rule`.
 #[test]
 fn abi_stamp_identifies_this_optimizer_layout() {
     let stamp = rgmin_abi_stamp();
     assert_eq!(stamp.abi_major, 1);
-    assert_eq!(stamp.abi_minor, 85);
+    assert_eq!(stamp.abi_minor, 86);
     assert_eq!(stamp.layout_revision, 8);
     assert_eq!(rgmin_stop_t::RGMIN_STOP_LINE_SEARCH_ROUNDING as i32, 9);
     assert_eq!(rgmin_stop_t::RGMIN_STOP_OBSERVER as i32, 10);
     assert_eq!(unsafe { rgmin_abi_compatible(&stamp) }, 1);
+}
+
+#[test]
+fn legendre_outputs_match_the_library_and_integrate_monomials() {
+    use rgmin::ffi::rgmin_legendre_rule;
+    use rgmin::quadrature::{gauss_legendre, gauss_lobatto_legendre};
+    for endpoints in 0..=1 {
+        for n in (1 + endpoints as usize)..=16 {
+            let reference = if endpoints == 0 {
+                gauss_legendre(n)
+            } else {
+                gauss_lobatto_legendre(n)
+            }
+            .unwrap();
+            let mut x = vec![f64::NAN; n + 1];
+            let mut w = vec![f64::NAN; n + 1];
+            // SAFETY: Both buffers are distinct and each holds n + 1 doubles.
+            let status = unsafe {
+                rgmin_legendre_rule(n, endpoints, x.as_mut_ptr(), w.as_mut_ptr(), n + 1)
+            };
+            assert_eq!(status, rgmin_status_t::RGMIN_SUCCESS);
+            assert!(x[n].is_nan() && w[n].is_nan());
+            for i in 0..n {
+                assert_eq!(x[i].to_bits(), reference.nodes[i].to_bits());
+                assert_eq!(w[i].to_bits(), reference.weights[i].to_bits());
+                assert!(w[i] > 0.0);
+            }
+            assert!(x[..n].windows(2).all(|pair| pair[0] < pair[1]));
+            if endpoints == 1 {
+                assert_eq!((x[0], x[n - 1]), (-1.0, 1.0));
+            } else {
+                assert!(x[0] > -1.0 && x[n - 1] < 1.0);
+            }
+            for k in 0..(2 * n - 2 * endpoints as usize) {
+                let moment: f64 = (0..n).map(|i| w[i] * x[i].powi(k as i32)).sum();
+                let exact = if k % 2 == 0 { 2.0 / (k + 1) as f64 } else { 0.0 };
+                assert!((moment - exact).abs() <= 8.0 * f64::EPSILON, "n={n} k={k}");
+            }
+        }
+    }
 }
 
 #[test]

@@ -94,7 +94,7 @@ typedef struct rgmin_abi_stamp_t {
 } rgmin_abi_stamp_t;
 
 #define RGMIN_ABI_VERSION_MAJOR 1
-#define RGMIN_ABI_VERSION_MINOR 85
+#define RGMIN_ABI_VERSION_MINOR 86
 /* 37 linesearch, 38 lbfgs_direction, 39 rgmin_lowest_eigenpairs.
  * 40 is the 0.6.0 union with the 0.5.2 C surface.
  * 41 rgmin_manifold_handle_t, 42 rgmin_lowest_eigenpairs_ex,
@@ -180,7 +180,9 @@ typedef struct rgmin_abi_stamp_t {
  * 83 RGMIN_MDMIN. The time step is istep, the per-atom cap is the
  *    session atom cap, and a positive maxmove also caps the Euclidean
  *    step. No struct changes, so the layout revision stays 8.
- * 84 rgmin_ccd_layout and rgmin_ccd_point. Layout revision 8. */
+ * 84 rgmin_ccd_layout and rgmin_ccd_point. Layout revision 8.
+ * 85 rgmin_solver_unresolved_curvature. Layout revision 8.
+ * 86 rgmin_legendre_rule. Layout revision 8. */
 #define RGMIN_ABI_LAYOUT_REVISION 8
 /* Layout revision 8. rgmin_control_t is maxiter, gtol, istep, memory,
  * maxmove, noise_eps, noise_c, require_convergence, noise_eps_f,
@@ -466,6 +468,15 @@ rgmin_status_t rgmin_ccd_layout(size_t dimension, double radius, int32_t include
  *  The caller supplies weights separately. ABI minor 84. */
 rgmin_status_t rgmin_ccd_point(size_t dimension, double radius, int32_t include_corners,
                                size_t index, double *out, size_t capacity);
+/** Ordered nodes and weights for the integral on [-1,1].
+ *  Set endpoints to 0 for Gauss-Legendre (count >= 1), or 1 for
+ *  Gauss-Lobatto-Legendre (count >= 2, including both endpoints).
+ *  Supply two disjoint writable buffers with capacity >= count doubles.
+ *  count must fit int32_t and each buffer extent must fit ptrdiff_t.
+ *  Invalid input returns RGMIN_INVALID_PARAMETER. Any failure leaves both
+ *  buffers unchanged. ABI minor 86. */
+rgmin_status_t rgmin_legendre_rule(size_t count, int32_t endpoints, double *nodes,
+                                   double *weights, size_t capacity);
 /** Thread-local detail of the last failing call on this thread.
  *  The pointer is borrowed. It stays valid until the next rgmin call
  *  on this thread, and the caller does not free it. Null when this
