@@ -293,7 +293,7 @@ fn c_initializers_hold_the_rust_defaults() {
         nbonds: 0,
         angles: null(),
         nangles: 0,
-        dihedrals: 0,
+        dihedrals: i32::from(rgmin::LindhParams::default().dihedrals),
         geometry_kind: 0,
     }));
     consumer::compile_and_run("tests/c_defaults.c", "rgmin_c_defaults", &args);
