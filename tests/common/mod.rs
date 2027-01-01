@@ -70,8 +70,11 @@ pub fn morse_value_grad(pos: ArrayView1<f64>, box_l: [f64; 3]) -> (f64, Array1<f
 pub fn lj_value_grad(pos: ArrayView1<f64>) -> (f64, Array1<f64>) {
     let mut grad = Array1::zeros(pos.len());
     let energy = rgpot_pair::lj_gradient(
-        LJ_EPSILON, LJ_SIGMA, LJ_CUTOFF,
-        pos.as_standard_layout().as_slice().unwrap(), grad.as_slice_mut().unwrap(),
+        LJ_EPSILON,
+        LJ_SIGMA,
+        LJ_CUTOFF,
+        pos.as_standard_layout().as_slice().unwrap(),
+        grad.as_slice_mut().unwrap(),
     );
     (energy, grad)
 }
@@ -135,14 +138,18 @@ fn symmetrize(hessian: &mut Array2<f64>) {
 
 fn hessian(pos: ArrayView1<f64>, box_l: Option<[f64; 3]>) -> Array2<f64> {
     let mut result = Array2::zeros((pos.len(), pos.len()));
-    blocks(pos, box_l, |i, j, block| scatter_block(&mut result, i, j, block));
+    blocks(pos, box_l, |i, j, block| {
+        scatter_block(&mut result, i, j, block)
+    });
     symmetrize(&mut result);
     result
 }
 
 fn product(pos: ArrayView1<f64>, v: ArrayView1<f64>, box_l: Option<[f64; 3]>) -> Array1<f64> {
     let mut result = Array1::zeros(pos.len());
-    blocks(pos, box_l, |i, j, block| apply_block(&mut result, v, i, j, block));
+    blocks(pos, box_l, |i, j, block| {
+        apply_block(&mut result, v, i, j, block)
+    });
     result
 }
 
@@ -151,9 +158,17 @@ fn blocks(
     box_l: Option<[f64; 3]>,
     mut visit: impl FnMut(usize, usize, [[f64; 3]; 3]),
 ) {
-    let cutoff = if box_l.is_some() { MORSE_CUTOFF } else { LJ_CUTOFF };
+    let cutoff = if box_l.is_some() {
+        MORSE_CUTOFF
+    } else {
+        LJ_CUTOFF
+    };
     pairs(pos, box_l, cutoff, |i, j, diff, r2| {
-        let (_, slope, curvature) = if box_l.is_some() { morse_pair(r2) } else { lj_pair(r2) };
+        let (_, slope, curvature) = if box_l.is_some() {
+            morse_pair(r2)
+        } else {
+            lj_pair(r2)
+        };
         visit(i, j, pair_block(diff, r2, slope, curvature));
     });
 }
@@ -176,7 +191,13 @@ pub fn lj_hvp(pos: ArrayView1<f64>, v: ArrayView1<f64>) -> Array1<f64> {
 
 pub fn read_con(text: &str) -> (Array1<f64>, [f64; 3]) {
     let frame = readcon_core::iterators::read_nth_frame_from_text(text, 0).expect("CON frame");
-    assert!(frame.header.angles.iter().all(|angle| (angle - 90.0).abs() < 1e-4));
+    assert!(
+        frame
+            .header
+            .angles
+            .iter()
+            .all(|angle| (angle - 90.0).abs() < 1e-4)
+    );
     let coords = frame.positions.f64_slice().expect("binary64 coordinates");
     assert_eq!(coords.len(), 3 * frame.atom_data.len());
     (Array1::from_vec(coords.to_vec()), frame.header.boxl)

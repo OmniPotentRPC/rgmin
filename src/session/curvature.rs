@@ -276,11 +276,7 @@ pub(super) fn turning<'a>(
         } else {
             let half = crate::portable::sin(0.5 * phi) / (0.5 * phi);
             let sine = crate::portable::sin(phi);
-            (
-                sine / phi,
-                0.5 * half * half,
-                (phi - sine) / phi.powi(3),
-            )
+            (sine / phi, 0.5 * half * half, (phi - sine) / phi.powi(3))
         };
         // `w + p [angle] w + q [angle]^2 w`.
         let series = |w: [f64; 3], p: f64, q: f64| {
