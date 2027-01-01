@@ -37,7 +37,7 @@ use thiserror::Error;
 
 use rgsafemath_core::{SpdFactor, StorageOrder, ln_gamma_certified};
 
-use crate::quadrature::{QuadratureError, gauss_legendre};
+use crate::quadrature::{CentralComposite, QuadratureError, gauss_legendre};
 
 // ---------------------------------------------------------------------------
 // Machine-precision and published algorithm constants (zero bare magic literals)
@@ -1215,40 +1215,40 @@ fn inla_corrections(
     d: usize,
     include_corners: bool,
     mut evaluate: impl FnMut(&[f64]) -> f64,
-) -> (f64, f64) {
-    let corners = include_corners && d <= INLA_CCD_MAX_CORNER_DIM;
-    let f0 = ((d + 2) as f64).sqrt();
+) -> Result<(f64, f64), QuadratureError> {
+    let design = CentralComposite::new(d, 0.0, include_corners && d <= INLA_CCD_MAX_CORNER_DIM)?;
+    let f0 = design.radius();
+    let corners = design.corner_count();
     let w_ax = 1.0 / (2.0 * f0 * f0);
     let w_ax_ccd = 0.5 / (2.0 * f0 * f0);
     let mut axial = 1.0 - (d as f64) / (f0 * f0);
     let mut ccd = axial;
+    // The mode evaluation already supplies the centre with relative value one.
+    let first_corner = design.point_count() - corners;
     let mut z = vec![0.0; d];
-    for j in 0..d {
-        for coordinate in [f0, -f0] {
-            z[j] = coordinate;
-            let value = evaluate(&z);
-            axial += w_ax * value;
-            if corners {
-                ccd += w_ax_ccd * value;
-            }
+    let mut probe = |index| -> Result<f64, QuadratureError> {
+        for (out, value) in z.iter_mut().zip(design.point(index)?) {
+            *out = value;
         }
-        z[j] = 0.0;
+        Ok(evaluate(&z))
+    };
+    for index in 1..first_corner {
+        let value = probe(index)?;
+        axial += w_ax * value;
+        if corners > 0 {
+            ccd += w_ax_ccd * value;
+        }
     }
     let log_axial = axial.max(TINY).ln();
-    if !corners {
-        return (log_axial, f64::INFINITY);
+    if corners == 0 {
+        return Ok((log_axial, f64::INFINITY));
     }
-    let n = 1usize << d;
-    let radius = f0 / (d as f64).sqrt();
-    let weight = 0.5 * (d as f64) / (f0 * f0 * n as f64);
-    for mask in 0..n {
-        for (j, coordinate) in z.iter_mut().enumerate() {
-            *coordinate = if mask >> j & 1 == 1 { radius } else { -radius };
-        }
-        ccd += weight * evaluate(&z);
+    let weight = 0.5 * (d as f64) / (f0 * f0 * corners as f64);
+    for index in first_corner..design.point_count() {
+        ccd += weight * probe(index)?;
     }
     let log_ccd = ccd.max(TINY).ln();
-    (log_ccd, (log_ccd - log_axial).abs())
+    Ok((log_ccd, (log_ccd - log_axial).abs()))
 }
 
 /// Evaluate `Z = ∫_Ω exp(ℓ(x)) dx` for a general `d`-dimensional smooth log-target
@@ -1432,7 +1432,7 @@ where
             let z2: f64 = z.iter().map(|v| v * v).sum();
             (lv - l_map + 0.5 * z2).exp()
         };
-        let (log_c, gap) = inla_corrections(d, opts.include_ccd_corners, eval_z);
+        let (log_c, gap) = inla_corrections(d, opts.include_ccd_corners, eval_z)?;
         (DynamicTier::InlaCcd, log_c, gap)
     };
 
@@ -1672,7 +1672,8 @@ mod tests {
         let (full, gap) = inla_corrections(2, true, |z| {
             points.push([z[0], z[1]]);
             if z.contains(&0.0) { 2.0 } else { 4.0 }
-        });
+        })
+        .unwrap();
         let r = 2.0 / 2.0_f64.sqrt();
         assert_eq!(
             points,
@@ -1695,7 +1696,8 @@ mod tests {
                 calls += 1;
                 assert_eq!(z.iter().filter(|&&v| v != 0.0).count(), 1);
                 1.0
-            });
+            })
+            .unwrap();
             assert_eq!(calls, 2 * dim);
             assert_eq!(gap, f64::INFINITY);
         }

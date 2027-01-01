@@ -92,4 +92,4 @@ jobs:
       - name: Check release link expansion
         run: python3 scripts/test_check_links.py
       - name: DOIs and URLs in the tracked sources
-        run: python3 scripts/check_links.py
+        run: python3 scripts/check_links.py --candidate

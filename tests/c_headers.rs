@@ -18,7 +18,7 @@ use rgmin::{
     ScgStepTolerance,
 };
 
-/// The public header's ABI minor is 80.
+/// The public header exposes the current compatibility stamp.
 #[test]
 fn public_c_header_compiles_and_checks_the_abi() {
     consumer::compile_and_run("tests/ffi_smoke.c", "rgmin_public_c_header", &[]);
@@ -82,8 +82,13 @@ fn c_header_steps_a_fire_session_with_lammps_alpha0_zero() {
 
 #[test]
 fn c_header_reads_riemannian_cg_through_the_xts_aliases() {
-    assert_eq!(RGMIN_ABI_VERSION_MINOR, 83);
+    assert_eq!(RGMIN_ABI_VERSION_MINOR, 84);
     consumer::compile_and_run("tests/c_xts_rcg.c", "rgmin_c_xts_rcg", &[]);
+}
+
+#[test]
+fn c_header_streams_central_composite_points_in_mask_order() {
+    consumer::compile_and_run("tests/c_ccd.c", "rgmin_c_ccd", &[]);
 }
 
 /// ABI minor 76. The C consumer checks the BB2 scale, the curvature

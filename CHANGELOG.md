@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- towncrier release notes start -->
 
+## [2.5.0] - 2026-12-30
+
+### Added
+
+- The Rust, C and Fortran interfaces return the centre, axial probes and optional corners of a central composite design one point at a time. The Laplace integral uses the same coordinates. ABI minor 84 keeps layout revision 8.
+
+
 ## [2.4.0] - 2026-12-30
 
 ### Added

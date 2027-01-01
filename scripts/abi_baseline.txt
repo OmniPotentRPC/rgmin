@@ -10,10 +10,13 @@
 # ABI minor 80 adds rgmin_solver_set_cell_block.
 # ABI minor 82 adds rgmin_solver_set_fire_config.
 # ABI minor 83 adds RGMIN_MDMIN.
+# ABI minor 84 adds rgmin_ccd_layout and rgmin_ccd_point.
 rgmin_abi_compatible
 rgmin_abi_stamp
 rgmin_backward_error_floor
 rgmin_bfgs_hessian_update
+rgmin_ccd_layout
+rgmin_ccd_point
 rgmin_constraints_constrain
 rgmin_constraints_create
 rgmin_constraints_create_at

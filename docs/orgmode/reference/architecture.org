@@ -89,7 +89,7 @@ python3 docs/figures/architecture/draw_hourglass.py
 - =rgmin_solver_create= / =rgmin_solver_step= / =rgmin_solver_free= ::
   The session half of the waist.
   Callbacks are arguments of each step, not stored on the handle.
-  =include/rgmin.h= sets =abi_major= 1, =abi_minor= 83 and
+  =include/rgmin.h= sets =abi_major= 1, =abi_minor= 84 and
   =layout_revision= 8.
   Minor 49 adds =StopReason= on the report, the opt-in unmet-stop
   error, and the backward-error polish. A zero iteration budget
@@ -188,7 +188,19 @@ python3 docs/figures/architecture/draw_hourglass.py
   Minor 83 adds =RGMIN_MDMIN=. The time step is =istep=, the per-atom cap
   is the session atom cap, and a positive =maxmove= also caps the
   Euclidean step. No struct changes, so the layout revision stays 8.
+  Minor 84 adds =rgmin_ccd_layout= and =rgmin_ccd_point=.
+  They share the standard coordinates used by the Laplace integral.
+  The layout revision stays 8.
   =rgmin_abi_compatible= checks the major version and the layout revision only.
+- =CentralComposite= :: Each point has one coordinate per independent direction.
+  For two directions and the default radius 2, index 0 gives =(0, 0)=.
+  Indices 1 to 4 give =(2, 0)=, =(-2, 0)=, =(0, 2)= and =(0, -2)=.
+  With corners enabled, indices 5 to 8 give all four sign choices of
+  =(sqrt(2), sqrt(2))=, starting with both negative.
+  The first coordinate changes sign at every corner.
+  A caller maps a point =z= to =mode + scale * z= and chooses the weights.
+  A scale with three rows and two columns maps the same nine points into
+  three model parameters with one linear constraint.
 - =DistanceConstraints= :: Holonomic atom-pair distances for a session.
   SHAKE, LINCS and SETTLE return each trial to the set.
   The C type =rgmin_constraints_t= is a pointer to this.
