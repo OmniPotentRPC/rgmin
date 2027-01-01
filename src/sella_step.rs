@@ -124,11 +124,9 @@ impl Descent {
     /// side falls with `m`, so there is one, and it is at most `a ||g||`.
     fn shift(&self, alpha: f64) -> f64 {
         let (mut low, mut high) = (0.0, alpha * nrm2(self.along.view()));
-        loop {
-            let middle = low + 0.5 * (high - low);
-            if middle <= low || middle >= high {
-                return high;
-            }
+        let mut middle = 0.5 * high;
+        // No comparison holds for a NaN, which ends the search.
+        while low < middle && middle < high {
             let sum: f64 = self
                 .along
                 .iter()
@@ -143,7 +141,9 @@ impl Descent {
             } else {
                 high = middle;
             }
+            middle = low + 0.5 * (high - low);
         }
+        high
     }
 
     pub(crate) fn step(&self, alpha: f64) -> Array1<f64> {
@@ -374,6 +374,24 @@ pub fn ts_bfgs_update(b: &mut Array2<f64>, s: &Array1<f64>, y: &Array1<f64>) {
 mod tests {
     use super::*;
     use ndarray::array;
+
+    #[test]
+    fn a_model_that_is_not_finite_gives_a_step_that_is_not() {
+        let (hessian, gradient) = (Array2::<f64>::eye(3), array![0.5, 0.0, -0.1]);
+        for bad in [f64::NAN, f64::INFINITY] {
+            let full = Array2::from_elem((3, 3), bad);
+            let mut one = hessian.clone();
+            one[(1, 1)] = bad;
+            let mut force = gradient.clone();
+            force[2] = bad;
+            for (h, g) in [(&one, &gradient), (&full, &gradient), (&hessian, &force)] {
+                for delta in [0.1, f64::INFINITY] {
+                    let step = rfo_restricted(h, g, 0, delta);
+                    assert!(step.iter().any(|value| !value.is_finite()), "{step}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn rfo_on_identity_points_downhill() {
