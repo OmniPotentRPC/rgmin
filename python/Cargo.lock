@@ -9,6 +9,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
+name = "cc"
+version = "1.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7739e4728d64ba8d226aaa7b43327ae0f9c96845bd55e846e2611132900b3be4"
+dependencies = [
+ "find-msvc-tools",
+ "shlex",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -77,12 +87,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
-name = "gauss-jacobi-quad"
-version = "0.6.5"
+name = "find-msvc-tools"
+version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c80d725b7ccf89418f5b7f3dca2463a2de4c198d2d0cf3645e89e3bd27f19350"
+checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
+
+[[package]]
+name = "gauss-jacobi-quad"
+version = "0.6.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c2c964ef1aef931aa33dab103eee738b91f772d1229413eee877d0aac4a56ac"
 dependencies = [
- "rgsafemath-core 0.20.6",
+ "rgsafemath-core 0.25.0",
  "rustfft",
  "thiserror 1.0.69",
 ]
@@ -137,6 +153,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
+name = "linkcell"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "469cfe2fa80855c38ea845196101c392d9e09666ef754b26907e06f73d55753e"
+dependencies = [
+ "cc",
+ "minimage",
+ "rgsafemath-core 0.27.1",
+]
+
+[[package]]
 name = "matrixmultiply"
 version = "0.3.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -153,6 +180,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
 dependencies = [
  "autocfg",
+]
+
+[[package]]
+name = "minimage"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b0b8e088684a30074b316e3706308d1bf66301127dcb530a02c0b9941f6d00e6"
+dependencies = [
+ "rgsafemath-core 0.27.1",
 ]
 
 [[package]]
@@ -397,6 +433,8 @@ dependencies = [
  "eindir-core",
  "gauss-jacobi-quad",
  "libm",
+ "linkcell",
+ "minimage",
  "ndarray",
  "rand",
  "rgsafemath-core 0.27.1",
@@ -414,9 +452,9 @@ dependencies = [
 
 [[package]]
 name = "rgsafemath-core"
-version = "0.20.6"
+version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d04a0c624418eda6db4bb3417b40ae2e6dbde8c9a5360f3e87a9565111bd0169"
+checksum = "43ec77f7911ad9d06700d6acd963b703a9636a9fc014779504ad89495042a2ef"
 
 [[package]]
 name = "rgsafemath-core"
@@ -443,6 +481,12 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+
+[[package]]
+name = "shlex"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "strength_reduce"

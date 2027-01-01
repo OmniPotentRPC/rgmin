@@ -96,6 +96,35 @@ fn moved_frozen(mask: &[u8], start: &Array1<f64>, now: &Array1<f64>) -> String {
     out
 }
 
+/// Notes the first evaluation at a point with a moved frozen coordinate.
+struct Watch<'a> {
+    mask: &'a [u8],
+    start: &'a Array1<f64>,
+    moved: Mutex<String>,
+}
+
+impl<'a> Watch<'a> {
+    fn new(mask: &'a [u8], start: &'a Array1<f64>) -> Self {
+        Self {
+            mask,
+            start,
+            moved: Mutex::default(),
+        }
+    }
+
+    fn see(&self, x: ArrayView1<f64>) {
+        let mut moved = self.moved.lock().unwrap();
+        if moved.is_empty() {
+            *moved = moved_frozen(self.mask, self.start, &x.to_owned());
+        }
+    }
+
+    /// What was noted since the last call.
+    fn take(&self) -> Option<String> {
+        Some(std::mem::take(&mut *self.moved.lock().unwrap())).filter(|moved| !moved.is_empty())
+    }
+}
+
 /// One session step. Newton, RFO and dogleg read the dense Hessian.
 fn one_step<F, H>(
     solver: &mut Solver,
@@ -456,7 +485,7 @@ fn eigenmode_following_leaves_negative_curvature_on_a_frozen_coordinate() {
 
 /// A weighted product steps in rescaled coordinates `sqrt(w) x`. The way
 /// there and back rounds, and the frozen coordinate still has the bits of
-/// the start.
+/// the start, at every evaluation and in the report.
 #[test]
 fn a_frozen_coordinate_of_a_weighted_product_keeps_its_bits() {
     let mask = [1_u8, 0, 0, 0, 0, 0];
@@ -466,8 +495,18 @@ fn a_frozen_coordinate_of_a_weighted_product_keeps_its_bits() {
         .find(|x| x * root / root != *x)
         .expect("a start that the rescaling rounds");
     let start = array![held, 0.0, 0.0, 1.0, 0.0, 0.0];
-    let objective =
-        HessianOracle::unbounded(6, |x| pair_energy(x, true), |x| pair_hessian(x, true));
+    let watch = Watch::new(&mask, &start);
+    let objective = HessianOracle::unbounded(
+        6,
+        |x: ArrayView1<f64>| {
+            watch.see(x);
+            pair_energy(x, true)
+        },
+        |x: ArrayView1<f64>| {
+            watch.see(x);
+            pair_hessian(x, true)
+        },
+    );
     let mut failures = Vec::new();
     for (name, method) in methods() {
         let outcome = drive(
@@ -488,6 +527,9 @@ fn a_frozen_coordinate_of_a_weighted_product_keeps_its_bits() {
             &mask,
             &objective,
         );
+        if let Some(moved) = watch.take() {
+            failures.push(format!("{name}: evaluated with {moved}"));
+        }
         let report = match &outcome.report {
             Ok(report) => report,
             Err(err) => {
@@ -511,6 +553,113 @@ fn a_frozen_coordinate_of_a_weighted_product_keeps_its_bits() {
         // find no point better than the start.
         if name != "pso" && outcome.x[3] == start[3] {
             failures.push(format!("{name}: the free atom stayed"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Springs of unequal length between four atoms.
+fn springs(x: ArrayView1<f64>) -> (f64, Array1<f64>) {
+    let (mut value, mut grad) = (0.0, Array1::zeros(x.len()));
+    for (i, j, rest) in [
+        (0, 1, 1.0),
+        (0, 2, 1.3),
+        (0, 3, 1.1),
+        (1, 2, 1.2),
+        (1, 3, 0.9),
+        (2, 3, 1.4),
+    ] {
+        let apart: [f64; 3] = std::array::from_fn(|c| x[3 * i + c] - x[3 * j + c]);
+        let r = apart.iter().map(|d| d * d).sum::<f64>().sqrt();
+        value += 5.0 * (r - rest).powi(2);
+        for (c, d) in apart.iter().enumerate() {
+            grad[3 * i + c] += 10.0 * (r - rest) * d / r;
+            grad[3 * j + c] -= 10.0 * (r - rest) * d / r;
+        }
+    }
+    (value, grad)
+}
+
+/// Hessian of [`springs`] by central differences.
+fn springs_hessian(x: ArrayView1<f64>) -> Array2<f64> {
+    let (n, h) = (x.len(), 1e-4);
+    let mut hess = Array2::zeros((n, n));
+    for k in 0..n {
+        let at = |shift: f64| {
+            let mut x = x.to_owned();
+            x[k] += shift;
+            springs(x.view()).1
+        };
+        hess.column_mut(k).assign(&((at(h) - at(-h)) / (2.0 * h)));
+    }
+    (&hess + &hess.t()) * 0.5
+}
+
+/// A step evaluates only points with the frozen values, so its value and its
+/// gradient belong to the point it keeps. The force on a frozen coordinate
+/// changes no step.
+#[test]
+fn no_evaluation_of_a_session_method_moves_a_frozen_coordinate() {
+    let start: Array1<f64> = array![0.0, 0.1, -0.1, 1.3, 0.0, 0.2, 0.2, 1.4, 0.1, 0.4, 0.5, 1.2];
+    // One atom and a single coordinate of another one.
+    let mask = [0_u8, 0, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0];
+    let watch = Watch::new(&mask, &start);
+    let mut failures = Vec::new();
+    for (name, method) in methods() {
+        // The fit of GPMin gains thirteen rows with every evaluation.
+        let most = if name == "gpmin" { 8 } else { 40 };
+        for (rigid, dense) in [(true, true), (true, false), (false, true), (false, false)] {
+            let label = format!("{name} rigid={rigid} dense={dense}");
+            let mut walk = |pull: f64| {
+                let objective = HessianOracle::unbounded(
+                    12,
+                    |x: ArrayView1<f64>| {
+                        watch.see(x);
+                        let (mut value, mut grad) = springs(x);
+                        for k in (0..12).filter(|&k| mask[k] != 0) {
+                            value += pull * (x[k] - start[k]);
+                            grad[k] += pull;
+                        }
+                        (value, grad)
+                    },
+                    springs_hessian,
+                );
+                let mut solver = Solver::new(method.clone(), control().with_maxiter(40), 12);
+                solver.set_frozen(&mask);
+                solver.set_project_rigid(rigid);
+                let mut x = start.clone();
+                let mut walk = Vec::new();
+                for _ in 0..most {
+                    let step = if dense {
+                        solver.step_hess(&objective, &mut x)
+                    } else {
+                        solver.step(&objective, &mut x)
+                    };
+                    match step {
+                        Ok(report) => {
+                            walk.push((x.clone(), report.value, report.grad_norm, report.evals));
+                            if report.status != Status::Iterating {
+                                break;
+                            }
+                        }
+                        // A step without the Hessian that the method needs.
+                        Err(Error::NeedHessian) if !dense => break,
+                        Err(err) => {
+                            failures.push(format!("{label} pull={pull}: {err}"));
+                            break;
+                        }
+                    }
+                }
+                if let Some(moved) = watch.take() {
+                    failures.push(format!("{label} pull={pull}: evaluated with {moved}"));
+                }
+                walk
+            };
+            let (free, pulled) = (walk(0.0), walk(100.0));
+            let steps = free.len().max(pulled.len());
+            if let Some(k) = (0..steps).find(|&k| free.get(k) != pulled.get(k)) {
+                failures.push(format!("{label}: the force changes step {k}"));
+            }
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

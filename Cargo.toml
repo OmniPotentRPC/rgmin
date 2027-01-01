@@ -53,18 +53,21 @@ periodic-product = ["dep:rug"]
 # requirement would only stop a graph from resolving once another crate
 # asks for a later 0.8 release.
 eindir-core = { version = "0.8.1", features = ["capi"] }
-gauss-jacobi-quad = { version = "0.6.5", default-features = false, features = ["spectral"] }
+gauss-jacobi-quad = { version = "0.6.6", default-features = false, features = ["spectral"] }
 dlpk = { version = "0.1.5", features = ["ndarray"] }
 ndarray = "0.17"
 libm = "0.2.16"
 rgsafemath-core = "0.27.1"
+# Bonded metrics share image conventions and the cell list with descriptors.
+linkcell = { version = "0.12.0", default-features = false }
+minimage = { version = "0.6.2", default-features = false }
 thiserror = "2"
 rand = "0.9"
 rayon = { version = "1.10", optional = true }
 highs = { version = "2.1", optional = true }
 highs-sys = { version = "1.12", optional = true }
-readcon-core = { version = "0.27.4", optional = true }
-rgdesc-core = { version = "0.5.1", optional = true }
+readcon-core = { version = "0.29.0", optional = true }
+rgdesc-core = { version = "0.6.0", optional = true }
 rug = { version = "1.30.0", default-features = false, features = ["complex", "float"], optional = true }
 capnp = { version = "0.20", optional = true }
 # The three schemas that `conf` reads have the same fields from 0.6 to 0.8, so
@@ -73,9 +76,8 @@ rgconf = { version = "0.10.0", optional = true, features = ["capnp-wire"] }
 
 [dev-dependencies]
 approx = "0.5"
-minimage = "=0.3.5"
 rayon = "1.10"
-readcon-core = "0.27.4"
+readcon-core = "0.29.0"
 rgpot-pair = "4.3.1"
 sha2 = "0.10"
 
