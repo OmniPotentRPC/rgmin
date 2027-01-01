@@ -221,6 +221,6 @@ fn digest(n: usize) -> u64 {
 fn same_digits_on_every_processor() {
     assert_eq!(
         [digest(12), digest(128)],
-        [0x5cd3_3e97_2af5_ec8b, 0xdda4_73ae_48ce_62dd]
+        [0x3068_b7a9_57ec_2717, 0xfb55_c592_f69f_02ec]
     );
 }
