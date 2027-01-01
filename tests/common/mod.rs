@@ -4,8 +4,10 @@
 #![allow(dead_code)]
 
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
-use ndarray::{Array1, Array2, ArrayView1};
+use eindir_core::{Bounds, DifferentiableObjective, Gradient, Objective};
+use ndarray::{Array1, Array2, ArrayView1, array};
 use rgmin::Control;
 
 pub const MORSE_D0: f64 = 0.7102;
@@ -16,6 +18,55 @@ pub const MORSE_CUTOFF: f64 = 7.0;
 pub const LJ_EPSILON: f64 = 1.0;
 pub const LJ_SIGMA: f64 = 1.0;
 pub const LJ_CUTOFF: f64 = 40.0;
+
+/// Three Morse atoms displaced from the equilateral minimum.
+pub struct MorseTrimer;
+
+impl Objective<f64> for MorseTrimer {
+    fn dim(&self) -> usize {
+        9
+    }
+
+    fn bounds(&self) -> &Bounds<f64> {
+        static BOX: OnceLock<Bounds<f64>> = OnceLock::new();
+        BOX.get_or_init(|| Bounds::new(Array1::from_elem(9, -1e3), Array1::from_elem(9, 1e3), 0.0))
+    }
+
+    fn eval(&self, x: ArrayView1<f64>) -> f64 {
+        self.value_and_gradient(x).0
+    }
+}
+
+impl Gradient<f64> for MorseTrimer {
+    fn dim(&self) -> usize {
+        9
+    }
+
+    fn grad(&self, x: ArrayView1<f64>) -> Array1<f64> {
+        self.value_and_gradient(x).1
+    }
+}
+
+impl DifferentiableObjective<f64> for MorseTrimer {
+    fn value_and_gradient(&self, x: ArrayView1<f64>) -> (f64, Array1<f64>) {
+        morse_value_grad(x, [100.0; 3])
+    }
+}
+
+pub fn morse_start() -> Array1<f64> {
+    let r = MORSE_R0 * 1.12;
+    array![
+        0.0,
+        0.0,
+        0.0,
+        r,
+        0.0,
+        0.0,
+        0.5 * r + 0.2,
+        0.866 * r - 0.1,
+        0.05
+    ]
+}
 
 fn morse_pair(r2: f64) -> (f64, f64, f64) {
     // rgpot writes the exponent as rho * (1 - r / r0).
