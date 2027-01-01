@@ -457,6 +457,7 @@ pub(crate) fn one_shot_report(
         reason: None,
         evals: 0,
         converged: false,
+        unresolved_curvature: None,
     }
 }
 

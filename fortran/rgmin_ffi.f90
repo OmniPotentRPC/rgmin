@@ -247,7 +247,7 @@ module rgmin_ffi
   integer(c_int32_t), parameter, public :: RGMIN_H_MINOR = 5_c_int32_t
   integer(c_int32_t), parameter, public :: RGMIN_H_PATCH = 0_c_int32_t
   integer(c_int32_t), parameter, public :: RGMIN_ABI_VERSION_MAJOR = 1_c_int32_t
-  integer(c_int32_t), parameter, public :: RGMIN_ABI_VERSION_MINOR = 84_c_int32_t
+  integer(c_int32_t), parameter, public :: RGMIN_ABI_VERSION_MINOR = 85_c_int32_t
   integer(c_int32_t), parameter, public :: RGMIN_ABI_LAYOUT_REVISION = 8_c_int32_t
   integer(c_size_t), parameter, public :: RGMIN_CONTROL_REVISION5_SIZE = 56_c_size_t
   integer(c_size_t), parameter, public :: RGMIN_CONTROL_REVISION6_SIZE = 64_c_size_t
@@ -579,6 +579,7 @@ module rgmin_ffi
   public :: rgmin_solver_hvp_calls
   public :: rgmin_solver_pair_count
   public :: rgmin_solver_report_gradient
+  public :: rgmin_solver_unresolved_curvature
   public :: rgmin_solver_set_linesearch
   public :: rgmin_solver_set_cg_probe
   public :: rgmin_linesearch_create
@@ -1664,6 +1665,16 @@ module rgmin_ffi
       integer(c_size_t), value :: n
       integer(c_int32_t) :: fn_result
     end function rgmin_solver_report_gradient
+
+    function rgmin_solver_unresolved_curvature(solver, hessian, measured, error) &
+      bind(C, name="rgmin_solver_unresolved_curvature") result(fn_result)
+      import :: c_ptr, c_double, c_int32_t
+      type(c_ptr), value :: solver
+      real(c_double), intent(inout), optional :: hessian
+      real(c_double), intent(inout), optional :: measured
+      real(c_double), intent(inout), optional :: error
+      integer(c_int32_t) :: fn_result
+    end function rgmin_solver_unresolved_curvature
 
     function rgmin_solver_set_linesearch(solver, kind, c1, c2, maxiter) &
       bind(C, name="rgmin_solver_set_linesearch") result(fn_result)

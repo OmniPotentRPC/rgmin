@@ -12,7 +12,7 @@ program test_abi
   real(c_double), target :: radius, z(2)
 
   if (RGMIN_ABI_VERSION_MAJOR /= 1_c_int32_t) stop 1
-  if (RGMIN_ABI_VERSION_MINOR /= 84_c_int32_t) stop 2
+  if (RGMIN_ABI_VERSION_MINOR /= 85_c_int32_t) stop 2
   if (RGMIN_ABI_LAYOUT_REVISION /= 8_c_int32_t) stop 3
   if (RGMIN_CONTROL_REVISION7_SIZE /= 72_c_size_t) stop 4
 
