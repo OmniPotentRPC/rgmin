@@ -368,7 +368,7 @@ pub use rcg::{
     RCG_GRAD_TOL, RCG_HAGER_ZHANG_ETA, RCG_INITIAL_STEP, RCG_MAX_ITER, RCG_WOLFE_C1, RCG_WOLFE_C2,
     RCG_WOLFE_MAX_ITER, RcgBeta, RcgMin, RcgOptions, RcgTransport, minimize_rcg, scaled_transport,
 };
-pub use report::{Report, Status, StopReason};
+pub use report::{Report, Status, StopReason, UnresolvedCurvature};
 pub use rigid::{
     RigidMode, RigidRequest, RigidWorkspace, SuperpositionError, align_rigid,
     quaternion_from_spectrum, rigid_quaternion, rigid_rotation, rotation_about_origin,

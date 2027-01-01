@@ -14,7 +14,7 @@ int main(void) {
     size_t count = 0, corners = 0;
     double radius = 0.0;
     double z[4] = {9.0, 8.0, 7.0, 6.0};
-    CHECK(rgmin_abi_stamp().abi_minor == 84);
+    CHECK(rgmin_abi_stamp().abi_minor == 85);
     CHECK(rgmin_ccd_layout(2, 0.0, 1, &count, &corners, &radius) == RGMIN_SUCCESS);
     CHECK(count == 9 && corners == 4 && radius == 2.0);
     const double a = radius / sqrt(2.0);

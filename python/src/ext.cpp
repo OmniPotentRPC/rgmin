@@ -10,15 +10,19 @@
 
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
+#include <nanobind/stl/optional.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/tuple.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -776,6 +780,18 @@ NB_MODULE(_core, m) {
                 return solver.evals();
             },
             "Objective evaluations the steps of this solver have made.")
+        .def_prop_ro(
+            "unresolved_curvature",
+            [](rgmin::Solver& solver) -> std::optional<std::tuple<double, double, double>> {
+                rgbind::Claim claim(solver.busy(), "Solver");
+                auto const doubt = solver.unresolved_curvature();
+                if (!doubt) {
+                    return std::nullopt;
+                }
+                return std::make_tuple(doubt->hessian, doubt->measured, doubt->error);
+            },
+            "Doubt of the last ``step_hess`` about its minimum, or ``None``: a curvature "
+            "below zero in the Hessian, the one the gradient gives, and its error.")
         .def_prop_ro("method",
                      [](rgmin::Solver const& solver) {
                          return static_cast<rgmin_method_t>(solver.method());
