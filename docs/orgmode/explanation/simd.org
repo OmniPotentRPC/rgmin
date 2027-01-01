@@ -16,7 +16,8 @@ The portable clone is that loop with no ISA feature enabled. Hardware
 FMA rounds once, and so does ~f64::mul_add~, so the portable clone is
 the bit reference.
 
-The ~simd~ feature compiles those loops with multiversion 0.9.
+The ~simd~ feature builds one copy of each loop per instruction set.
+An automatic selection and a forced selection use the same functions.
 The clones are ~x86_64+avx512f+fma~ (rustc >= 1.89, ~build.rs~ cfg
 ~rgmin_avx512~), ~x86_64+avx2+fma~, ~aarch64+sve~, ~aarch64+neon~, and
 the default clone. Code outside the clones stays on the compiler

@@ -461,7 +461,7 @@ jobs:
         run: cargo test --locked --no-fail-fast --features simd,par --test vecops_isa -- --nocapture
 
   # Unstripped simd libraries for the static ISA audit.
-  # LTO is off so each multiversion clone keeps its own symbol.
+  # LTO is off so each vector kernel keeps its own symbol.
   # 1.89 emits the avx512f clone. That is not a target-cpu flag.
   isa-build:
     name: unstripped simd libs
