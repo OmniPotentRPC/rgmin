@@ -88,8 +88,8 @@ impl Path {
 }
 
 #[derive(Clone, Copy)]
+enum Choice {
     Auto(Path),
-    Auto,
     Forced(Path),
 }
 
