@@ -5655,23 +5655,19 @@ impl Solver {
         #[cfg(feature = "highs")]
         if self.highs {
             let center: Option<(usize, usize)> = None;
+            let model_hess = if newton_kind == Some(NewtonKind::Rfo) {
+                crate::sella_step::Descent::new(&hess, &grad).shifted_hessian(&hess)
+            } else {
+                // The quadratic program needs a convex model.
+                let shift = crate::newton::positive_shift(&hess);
+                let mut model_hess = hess.clone();
+                model_hess.diag_mut().mapv_inplace(|value| value + shift);
+                model_hess
+            };
             let feasible = if self.has_coordinate_box()
                 || self.highs_trust.is_some()
                 || !self.equalities.is_empty()
             {
-                let mut model_hess = hess.clone();
-                if newton_kind == Some(NewtonKind::Rfo) {
-                    let (_, shift) = crate::sella_step::rfo_step_and_shift(&hess, &grad, 0, 1.0);
-                    for k in 0..self.dim {
-                        model_hess[(k, k)] -= shift;
-                    }
-                } else {
-                    // The quadratic program needs a convex model.
-                    let shift = crate::newton::positive_shift(&hess);
-                    for k in 0..self.dim {
-                        model_hess[(k, k)] += shift;
-                    }
-                }
                 Ok(crate::lbfgs_qp::highs_feasible_step_boxed(
                     None,
                     Some(&model_hess),
@@ -5686,7 +5682,7 @@ impl Solver {
             } else {
                 crate::lbfgs_qp::highs_feasible_step_with_options(
                     None,
-                    Some(&hess),
+                    Some(&model_hess),
                     &grad,
                     self.atom_maxmove,
                     self.control.maxmove_cap(),

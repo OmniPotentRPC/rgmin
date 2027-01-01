@@ -1,0 +1,1 @@
+A session with HiGHS and neither a box, a trust radius nor an equality gave the quadratic program the raw Hessian. Where that has a negative curvature the run could stop moving far above the minimum. It now gets the same convex model as with a box: the model of the rational function optimization step, or the shifted Hessian.

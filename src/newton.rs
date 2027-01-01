@@ -591,9 +591,7 @@ pub(crate) fn positive_shift(h: &Array2<f64>) -> f64 {
 }
 
 pub(crate) fn rfo_direction(h: &Array2<f64>, g: &Array1<f64>) -> Array1<f64> {
-    // Minimization selects the lowest eigenpair of [H g; g^T 0].
-    // The stationary equation also has higher roots with uphill steps.
-    crate::sella_step::rfo_get_s(h, g, 0, 1.0)
+    crate::sella_step::Descent::new(h, g).step(1.0)
 }
 
 /// LDLT solve `A x = b`. `allow_indefinite` keeps negative pivots (RFO).
