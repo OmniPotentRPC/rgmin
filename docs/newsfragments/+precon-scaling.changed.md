@@ -1,1 +1,0 @@
-The exponential metric stores one sparse row per atom and shares its entries between the three Cartesian coordinates. Its default preconditioner uses an incomplete Cholesky factor with zero fill. The Lindh and bonded metrics store 3 by 3 blocks and use their diagonal blocks to precondition the solve.
