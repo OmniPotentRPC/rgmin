@@ -35,7 +35,7 @@ cmake --build build-rgmin-lammps
 #+end_src
 
 The second build runs ~cargo build --release --features capi~ in the rgmin checkout and links the static library into ~rgminplugin.so~, whose rgmin symbols stay private.
-The plugin therefore needs no rgmin library at run time.
+The plugin therefore has no runtime dependency on a separate rgmin library.
 ~-D RGMIN_LIBRARY=<path>~ links a ~librgmin.a~ or ~librgmin.so~ that is already built with ~capi~ instead.
 The plugin has to be compiled against the source tree, MPI library and ~LAMMPS_SIZES~ (~smallbig~ by default) of the ~lmp~ that loads it.
 ~LAMMPS_MPI=OFF~ builds against the serial ~STUBS~ library of a LAMMPS built without MPI.
@@ -44,7 +44,7 @@ The default ~cargo build~ of rgmin does not build or need any of this.
 ~plugin load~ takes a path, or a file name that LAMMPS finds through ~LAMMPS_PLUGIN_PATH~.
 ~cmake --install~ puts the plugin under ~lib/lammps/plugins~ of the install prefix.
 
-** Methods
+** Supported methods
 
 ~min_modify method~ selects the rgmin session.
 
@@ -79,7 +79,7 @@ For example, at ~ftol 1e-8~ Hager-Zhang hit the 10,000-iteration cap on a rattle
   ~etol 0~ leaves the test off.
 - ~maxiter~ counts rgmin steps, one per LAMMPS iteration and timestep.
 - ~maxeval~ counts force evaluations, the ~Force evaluations~ line of the LAMMPS summary.
-  A step that needs several evaluations can pass the limit by the evaluations of that step.
+  A step that needs multiple evaluations can pass the limit by the evaluations of that step.
 
 The energy that rgmin minimizes is the one LAMMPS minimizers see: the potential energy of ~thermo_pe~, including fixes with ~fix_modify energy yes~.
 With ~thermo_modify norm yes~ the plugin hands rgmin the total energy, so energy and forces stay consistent. The relative ~etol~ test gives the same answer on the total and on the per-atom energy.
@@ -106,7 +106,7 @@ The fix forces are their negative gradient, and the fix energy is part of the en
 ~dmax~ bounds each atom and the fix's ~vmax~ bounds each box coordinate in one step, as in ~min_style cg~.
 ~lbfgs~, ~sd~ and ~bb~ relax the box.
 ~fire~ and ~fire2~ are refused, as LAMMPS refuses its damped dynamics styles with ~fix box/relax~.
-~min_modify trust~ and ~dmax 0~ are refused too, because they would leave the box step unbounded.
+~min_modify trust~ and ~dmax 0~ are refused as well since they leave the box step unbounded.
 ~sd~ is slow on a box, as LAMMPS ~min_style sd~ is.
 ~python -m pytest lammps/tests~ relaxes a stretched fcc Cu cell with ~iso~, ~aniso~ and ~tri~ and checks pressure, energy and volume against ~min_style cg~.
 @@rst::doc:`../reference/lammps-min-style`@@ lists how each LAMMPS call maps to the session.
@@ -115,7 +115,7 @@ Pair styles that add per-atom degrees of freedom, such as the electron radius of
 
 ** Parallel runs
 
-Every MPI rank holds the whole ~3N~ coordinate vector in atom-ID order and runs the same rgmin session on it.
+Every MPI rank stores the whole ~3N~ coordinate vector in atom-ID order and runs the same rgmin session on it.
 An evaluation moves the atoms a rank owns to rgmin's coordinates, calls the minimizer's ~energy_force~ on all ranks, and sums each rank's owned forces into the ~3N~ gradient with one ~MPI_Allreduce~.
 Each entry of that sum has one owner and zeros elsewhere, so the result is exact and the same on every rank.
 The energy is broadcast from rank 0.

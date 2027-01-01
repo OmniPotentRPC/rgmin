@@ -10,7 +10,7 @@ It is opt-in.
 Existing constructors keep their defaults, and the Python ASE optimizers still call ASE's own cell filters.
 
 The callback receives the Cartesian positions and the row-major cell, after a mask or a hydrostatic projection, and returns a ~CellSample~.
-~CellSample~ holds the potential energy, the Cartesian forces, and the Cauchy stress.
+~CellSample~ stores the potential energy, the Cartesian forces, and the Cauchy stress.
 A force is the negative gradient of the energy with respect to the Cartesian position.
 The stress is row-major and uses the sign of ASE ~get_stress(voigt=False)~.
 
@@ -53,7 +53,7 @@ A solver that refuses non-finite numbers stops.
 ** Mask and hydrostatic strain
 
 ~with_mask~ takes six booleans in the Voigt order ~xx, yy, zz, yz, xz, xy~, which is ASE's strain-mask order.
-~false~ holds that entry of \(F\) at the identity.
+~false~ fixes that entry of \(F\) at the identity.
 The cell is \(\mathrm{orig\_cell}\, F^{T}\), so a free entry of \(F\) can move a masked Cartesian entry when the reference cell is skewed.
 ~true~ leaves it free.
 The default is all free.
@@ -74,7 +74,7 @@ Positions, the reference positions \(q_i\), and the cell entries share the lengt
 Energy is the callback's energy.
 Stress and \(P\) are energy per volume.
 The atom gradient is energy per length.
-The cell-block gradient is energy, because the cell block is dimensionless.
+The cell-block gradient has units of energy since the cell block is dimensionless.
 The reported bounds are \(\pm 10^{20}\) in these coordinates, wide enough that a real cell step stays inside them.
 
 ** Calling it
@@ -117,4 +117,4 @@ let (positions, cell) = filter.geometry(report.coords.view()).expect("geometry")
 - ~Dim~: a position vector or a generalized coordinate vector has the wrong length.
 - ~NonFinite~: a position, cell, or coordinate entry is NaN or infinite.
 - ~Decode~: the generalized vector does not decode to a cell of positive volume. A left-handed deformation takes this path.
-- ~Logarithm~: ~log(cell_factor * F)~ is not a real logarithm. A reflected cell takes this path. A half-turn has a real logarithm and is not this error.
+- ~Logarithm~: ~log(cell_factor * F)~ has no real matrix logarithm. A reflected cell takes this path. A half-turn has a real logarithm and is not this error.

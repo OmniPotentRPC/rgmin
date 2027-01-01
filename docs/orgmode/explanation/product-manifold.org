@@ -2,7 +2,7 @@
 #+OPTIONS: ^:nil author:nil
 
 A point of a product manifold \(\mathcal{M} = \mathcal{M}_1 \times \cdots \times \mathcal{M}_k\) is a tuple \(x = (x_1, \dots, x_k)\) of factor points.
-~ProductManifold~ (~src/manifold/product.rs~) packs the tuple end to end in one vector and gives it the metric \(g = \sum_i w_i\, g_i\) with constant weights \(w_i > 0\).
+~ProductManifold~ (~src/manifold/product.rs~) packs the tuple sequentially in one vector and gives it the metric \(g = \sum_i w_i\, g_i\) with constant weights \(w_i > 0\).
 This page derives every operation the solvers call from that one choice, shows where the weights enter and where they cancel, and compares the result with the products of manopt, Manifolds.jl, pymanopt and geomstats.
 The first consumer is the optimal dividing hyperplane of transition-state theory in ~rgsaddle~: a point and a unit normal in \(\mathbb{R}^n \times S^{n-1}\), or a unit normal and a signed offset in \(S(U) \times \mathbb{R}\), with \(U\) the directions a sampler moves in.
 Later sections derive what that design needs beyond the product: the sphere of a subspace, metrics supplied on a factor's tangent spaces, gauge moves between steps and the convention for sphere Hessians.
@@ -115,7 +115,7 @@ On a Riemannian submanifold the Riemannian gradient is the projected ambient gra
 \mathrm{grad} f(x) = P(x)\, W^{-1} \nabla \bar f(x) = \bigl( w_i^{-1} P_i(x_i) \nabla_i \bar f(x) \bigr)_i,
 \]
 the gradient of the previous section with \(\mathrm{grad}_i f = P_i \nabla_i \bar f\).
-A factor with its own metric enters the same way through its own ~egrad2rgrad~, because the Riesz argument holds for any \(g_i\).
+A factor with its own metric enters the same way through its own ~egrad2rgrad~, because the Riesz argument applies for any \(g_i\).
 ~ProductManifold::egrad2rgrad~ applies each factor's ~egrad2rgrad~ to its block of \(\nabla \bar f\) and divides by \(w_i\).
 Of the two maps a caller's gradient passes through, the projection and the gradient conversion, only the second sees the weights.
 
@@ -179,7 +179,7 @@ The blockwise transport
 \mathcal{T}_\eta \xi = \bigl( \mathcal{T}^{(i)}_{\eta_i} \xi_i \bigr)_i
 \]
 satisfies the three conditions because each block does.
-It lands in \(\bigoplus_i T_{R_{x_i}(\eta_i)} \mathcal{M}_i = T_{R_x(\eta)} \mathcal{M}\), it is the identity at \(\eta = 0\), and it is linear.
+It maps into \(\bigoplus_i T_{R_{x_i}(\eta_i)} \mathcal{M}_i = T_{R_x(\eta)} \mathcal{M}\), it is the identity at \(\eta = 0\), and it is linear.
 Its associated retraction is the product retraction, and it does not involve the metric.
 For a Riemannian submanifold factor ~transport~ is projection onto the arrival tangent space (Absil, Mahony and Sepulchre, section 8.1.3), so on a product of them it is \(P(y)\), the \(W\)-orthogonal projection.
 
@@ -206,8 +206,8 @@ The Riemannian Broyden class of Huang, Gallivan and Absil ([[https://doi.org/10.
 \mathcal{T}_{R_\xi} \xi = \frac{\mathrm{d}}{\mathrm{d}t} R_x(t \xi) \Big|_{t = 1}.
 \]
 Take \(R = \exp\) and \(\mathcal{T}_S\) parallel transport along the geodesic.
-The velocity of a geodesic is parallel along it, so \(\mathcal{T}_{R_\xi} \xi = P_{0 \to 1} \xi\), its length is \(\|\xi\|\), \(\beta = 1\), and the condition holds with equality.
-On the product it holds block by block and so for the tuple, for every choice of weights.
+The velocity of a geodesic is parallel along it, so \(\mathcal{T}_{R_\xi} \xi = P_{0 \to 1} \xi\), its length is \(\|\xi\|\), \(\beta = 1\), and the condition is satisfied with equality.
+On the product it applies block by block and so for the tuple, for every choice of weights.
 A product whose factors all supply the exponential and parallel transport therefore carries a retraction and transport pair that meets the hypotheses of that theory.
 The session's L-BFGS moves its pairs with ~transport~, projection, and does not rely on them.
 
@@ -225,13 +225,13 @@ On the scaled factors \(G_i\) becomes \(w_i^{-1} G_i\) and \(\mathrm{Hess}_i\) b
 \]
 
 For Riemannian submanifold factors the weighted ambient space gives the same result with the Weingarten terms explicit.
-On a Riemannian submanifold of a Euclidean space (Boumal, Corollary 5.47; Absil, Mahony and Sepulchre, Proposition 5.3.2, for the connection it rests on),
+On a Riemannian submanifold of a Euclidean space (Boumal, Corollary 5.47; Absil, Mahony and Sepulchre, Proposition 5.3.2, for the underlying connection),
 \[
 \mathrm{Hess} f(x)[u] = P(x) \bigl( \nabla^2 \bar f(x)[u] \bigr) + \mathfrak{W}_x\bigl(u, P^\perp(x) \nabla \bar f(x)\bigr),
 \]
 where the Weingarten map \(\mathfrak{W}_x\) carries the curvature of the embedding.
 In \((\mathcal{E}, \langle \cdot, \cdot \rangle_W)\) the ambient gradient is \(W^{-1} \nabla \bar f\) and the ambient Hessian is \(W^{-1} \nabla^2 \bar f\).
-The projector is blockwise and free of weights, and so is the Weingarten map: the normal spaces and projectors of block \(i\) are those of \(\mathcal{M}_i \subset \mathcal{E}_i\), and \(W\) acts on the block as a scalar, so the defining identity of \(\mathfrak{W}_i\) holds with both sides multiplied by \(w_i\).
+The projector is blockwise and free of weights, and so is the Weingarten map: the normal spaces and projectors of block \(i\) are those of \(\mathcal{M}_i \subset \mathcal{E}_i\), and \(W\) acts on the block as a scalar, so the defining identity of \(\mathfrak{W}_i\) remains valid with both sides multiplied by \(w_i\).
 Block \(i\) of the Hessian is therefore
 \[
 \mathrm{Hess} f(x)[u]_i
@@ -239,7 +239,7 @@ Block \(i\) of the Hessian is therefore
 = w_i^{-1}\, \mathrm{ehess2rhess}_i\bigl(x_i, \nabla_i \bar f, (\nabla^2 \bar f\, u)_i, u_i\bigr).
 \]
 The block \((\nabla^2 \bar f\, u)_i = \sum_j \nabla^2_{ij} \bar f\, u_j\) of the caller's full Hessian action carries the cross terms; the factor adds only its own Weingarten term.
-The same holds for every kind in the crate that supplies ~ehess2rhess~, including those with their own metric.
+The same applies for every kind in the crate that supplies ~ehess2rhess~, including those with their own metric.
 Each such map is affine in the Hessian action with linear part the kind's ~egrad2rgrad~, and \(\mathrm{D}_j G_i(x)[u_j] = \mathrm{egrad2rgrad}_i(\nabla^2_{ij} \bar f\, u_j)\), so the off-diagonal blocks of the action produce exactly the cross terms of equation 5.12.
 ~ProductManifold::ehess2rhess~ applies each factor's map to its block of the full action and divides by \(w_i\).
 
@@ -329,7 +329,7 @@ The same test runs ~minimize_rtr~ in both units with \(\bar\Delta\) set explicit
 
 * The sphere of a subspace
 
-A sampler that fixes the centre of mass, or holds some atoms still, moves only in a linear subspace \(U \subset \mathbb{R}^n\), and the normal of a plane it samples must lie in \(U\) too.
+A sampler that fixes the centre of mass, or freezes some atoms, moves only in a linear subspace \(U \subset \mathbb{R}^n\), and the normal of a plane it samples must lie in \(U\) too.
 The normal is then a point of the unit sphere of \(U\),
 \[
 S(U) = \{ x \in U : \|x\| = 1 \}.
@@ -450,7 +450,7 @@ Re-centring the pivot there after every step makes the Hessian at the optimum bl
 /In the trust region./
 ~minimize_rtr_gauged~ calls the gauge after every accepted step.
 The step is accepted on the value before the move, since the ratio compares the model at \(x\) with the objective at the trial point, both in the old parametrization.
-The value is evaluated again only when the gauge changed \(x\), because a gauge preserves it; the gradient always is, because a new parametrization changes it even when it leaves \(x\) as it was.
+The value is evaluated again only when the gauge changed \(x\); a gauge preserves it. The gradient is always recomputed because a new parametrization changes it even when \(x\) stays unchanged.
 The next model, the stopping test and the returned ~RtrMin~ belong to the moved point, and the radius carries over.
 A gauge that changes the value still runs, without the monotone decrease.
 manopt's ~options.hook~ in ~trustregions~ does the same: it runs at the start of every iteration, before the stopping test, and when it moves \(x\) the solver evaluates the cost and gradient again.
@@ -459,7 +459,7 @@ It also runs after rejected steps, where an idempotent gauge has nothing to do.
 /In a session./
 ~Solver::run_gauged~ calls the gauge before every step but the first, so the returned report describes the point left in \(x\).
 A session keeps the last point, value and gradient, and its next step builds a secant pair from them, reading any change of \(x\) between calls as a step.
-Across a move that pair mixes two parametrizations: its change of gradient holds the shear, not curvature.
+Across a move that pair mixes two parametrizations: its change of gradient carries the shear instead of curvature.
 A gauge that changes \(x\) therefore rebases the session, as ~Solver::rebase~.
 The curvature memory (the L-BFGS pairs, the BFGS matrix, the trust radii) stays, the cached point goes, and the next step evaluates the objective afresh at the moved point.
 The retained pairs come from nearby parametrizations, and the shear between them shrinks as the pivot converges.
@@ -547,7 +547,7 @@ ManifoldsBase.jl supplies the Weingarten map per factor for the same purpose, an
 |--------------------+-------------------------------+-----------------------+---------------------------+--------------+---------------------------------|
 | weights            | \(w_i > 0\) per factor        | none                  | none                      | none         | per factor, ~ScalarProductMetric~ |
 | points             | one packed vector             | struct of fields      | ~ArrayPartition~          | list         | one vector, or stacked          |
-| nested product     | flattened, weights multiply   | nested structs        | ~×~ flattens              | refused      | an ordinary factor              |
+| nested product     | flattened, weights multiply   | nested structs        | product operator flattens | refused      | an ordinary factor              |
 | missing operation  | ~None~ at the call            | field absent          | method error              | factor raises | numerical solver, else error    |
 | distance           | weighted \(\ell_2\)           | \(\ell_2\)            | \(\ell_r\), default \(r = 2\) | \(\ell_2\) | \(\ell_2\)                      |
 | typical distance   | weighted \(\ell_2\)           | \(\ell_2\)            | none                      | \(\ell_2\)   | none                            |
@@ -566,15 +566,15 @@ The differences in detail:
   manopt, Manifolds.jl and pymanopt build the element-wise sum of the factor metrics, and a caller who wants \(w_i g_i\) must write a scaled factor.
   geomstats removed the ~scales~ of ~ProductManifold~ and ~ProductRiemannianMetric~ in 2022 ([[https://github.com/geomstats/geomstats/commit/856c3ac2104e][856c3ac]]).
   It now scales a factor by equipping it with ~ScalarProductMetric~, whose rules are the table of the metric section: inner products times \(s\); norms, distances and injectivity radius times \(\sqrt{s}\); sectional curvature times \(1/s\); exponential, logarithm and parallel transport unchanged.
-  Its product reshape for such factors was fixed in November 2026 ([[https://github.com/geomstats/geomstats/pull/2203][pull request 2203]]).
+  Its product flattening for such factors was fixed in November 2026 ([[https://github.com/geomstats/geomstats/pull/2203][pull request 2203]]).
   A weighted product here is a geomstats product of ~ScalarProductMetric~ factors.
 - /Points./
-  A point here is one ~f64~ vector holding each factor point in its kind's packing, column-major for ~StiefelP~ like manopt's ~X(:)~ and row-major for the symmetric kinds, so the session steppers and the C ABI see one array.
+  A point here is one ~f64~ vector storing each factor point in its kind's packing, column-major for ~StiefelP~ like manopt's ~X(:)~ and row-major for the symmetric kinds, so the session steppers and the C ABI see one array.
   manopt uses a struct with one named field per factor, Manifolds.jl a RecursiveArrayTools ~ArrayPartition~, and pymanopt a list.
   geomstats concatenates the flattened factor points, or stacks them when every factor has the same shape.
 - /Nesting./
   ~ProductManifold::new~ flattens a product factor into its blocks and multiplies the weights, so \((\mathcal{M}_1 \times \mathcal{M}_2) \times \mathcal{M}_3\) is a three-factor product.
-  Manifolds.jl's ~×~ also flattens, without weights.
+  Manifolds.jl's product operator also flattens, without weights.
   manopt nests structs, pymanopt refuses a nested product, and geomstats treats it as an ordinary factor.
 - /Optional operations./
   Here every ~Manifold~ method exists on every product.
@@ -594,7 +594,7 @@ The differences in detail:
   Manopt.jl's ~trust_regions~ defaults to \(\bar\Delta = \sqrt{\dim \mathcal{M}}\) ([[https://github.com/JuliaManifolds/Manopt.jl/blob/01ae0f62e90c9def032e8e32b3e4ffc988ca9288/src/solvers/trust_regions.jl][01ae0f6]]), and ManifoldsBase.jl and geomstats have no typical distance.
 - /Random tangent vectors./
   manopt and pymanopt scale each factor's random unit tangent vector by \(k^{-1/2}\), so the tuple has unit length in the unweighted metric.
-  There is no random point or tangent here.
+  Random sampling of points and tangents is omitted.
 - /Retraction and transport choice./
   Here each kind has one retraction and one transport.
   manopt uses each factory's ~retr~ and ~transp~, with ~retr2~, ~isotransp~ and ~paralleltransp~ when all elements provide them.
@@ -612,7 +612,7 @@ The differences in detail:
   ~ProductManifold::power~ and ~ManifoldKind::power~ are unit-weight products, and Oblique stays a dedicated kind with its own column loops.
   manopt's ~powermanifold~, Manifolds.jl's ~PowerManifold~ and geomstats' ~NFoldManifold~ are separate types, and pymanopt has none.
 - /Metric matrix and signature./
-  geomstats' ~ProductRiemannianMetric~ also offers a block-diagonal ~metric_matrix~ and the summed signature.
+  geomstats' ~ProductRiemannianMetric~ also has a block-diagonal ~metric_matrix~ and the summed signature.
   The trait here has only ~inner~ on tangent vectors.
 - /Subspace spheres./
   pymanopt's ~SphereSubspaceIntersection~ and ~SphereSubspaceComplementIntersection~ ([[https://github.com/pymanopt/pymanopt/blob/35b022ff6043b893f32c903b428e811dea200dc2/src/pymanopt/manifolds/sphere.py][sphere.py at 35b022f]]) are the counterparts of ~within~ and ~excluding~, with the same projector, Weingarten term, exponential, logarithm and distance.
@@ -674,7 +674,7 @@ The power is now a special case of the product.
 ~ManifoldKind::power~ builds a unit-weight ~ProductManifold~ of any kind, so a power inherits the metric, exponential, logarithm, Hessian and chart instead of repeating them.
 ~Solver::set_power~ keeps its signature, its rule for ~MwRigid~ masses (one molecule reused on every copy, or every copy's masses in order) and its per-block Eckart projection.
 ~rgmin_solver_set_power~ keeps its signature but reads the factor as an ~rgmin_manifold_t~ token for any kind without shape parameters, in place of the private codes.
-The branch never shipped, so no ABI user sees the change.
+The branch was never released, so no ABI user sees the change.
 ~RGMIN_MANIFOLD_POWER~ is not added: a token cannot carry the factor, block and count, and the branch's default, two Euclidean blocks of length one, is just \(\mathbb{R}^2\).
 ~minimize_rtr~ is ported and now runs in ~inner~ with ~ehess2rhess~ and the typical distance.
 Oblique stays its own kind, the power of spheres with column loops of its own.
@@ -685,7 +685,7 @@ Oblique stays its own kind, the power of spheres with column loops of its own.
 - manopt's ~checkgradient~ and ~checkhessian~: the remainders of the first- and second-order models along \(t \mapsto R_x(t v)\) and \(t \mapsto \exp_x(t v)\) have slopes 2 and 3 in \(\log t\) (Boumal, sections 4.8 and 6.8), on the weighted \(\mathbb{R}^4 \times S^3\) along both curves, on \(S^2 \times SO(3)\) with the Hessian along the exponential, and on every kind with a closed-form geodesic times a weighted \(\mathbb{R}^2\);
 - \(g(\mathrm{grad} f, v) = \nabla \bar f^\top v\), tangency of the gradient and of the Hessian action, and symmetry of the Hessian in \(g\);
 - the retraction and the exponential stay on the manifold for steps from \(10^{-3}\) to \(10\);
-- transport lands in the target tangent space, parallel transport preserves \(g\), and a product of flat factors with weights 2, 1/4 and 1 transports isometrically;
+- transport maps into the target tangent space, parallel transport preserves \(g\), and a product of flat factors with weights 2, 1/4 and 1 transports isometrically;
 - the locking condition with \(\beta = 1\): the velocity of \(t \mapsto \exp_x(t d)\) at \(t = 1\), by central differences, equals ~parallel_transport_along(x, d, d)~;
 - \(\log_x(\exp_x(v)) = v\), \(\mathrm{dist}(x, \exp_x(v)) = \|v\|\) and the weighted typical distance;
 - L-BFGS, steepest descent, the session Newton-CG trust region and ~minimize_rtr~ reach the minimum of a coupled Rayleigh quotient and quadratic on the hyperplane, \(\tfrac12 (p - c)^\top B (p - c) + n^\top A n + \kappa ((p - c)^\top n)^2\), whose value is the lowest eigenvalue of \(A\);
@@ -706,7 +706,7 @@ It also checks that the gradient is the Riesz vector of the harmonic metric, run
 
 - The session's dogleg, Newton-CG and Newton-PCG steps model the Hessian of a curved factor without its Weingarten term, which is exact for the degree-zero extension only (see the section on sphere Hessians).
   On the hyperplane test, with \(n^\top A n\) on the normal, the Newton-CG trust region converges at the rate \(\lambda_1 / \lambda_2 = 1/2\) of the two lowest eigenvalues of \(A\).
-  ~minimize_rtr~ uses ~ehess2rhess~ and converges quadratically on the same problem: its gradient norm goes from \(2 \times 10^{-4}\) to \(2 \times 10^{-9}\) to \(10^{-16}\) in its last three iterations.
+  ~minimize_rtr~ uses ~ehess2rhess~ and converges quadratically on that hyperplane objective: its gradient norm goes from \(2 \times 10^{-4}\) to \(2 \times 10^{-9}\) to \(10^{-16}\) in its last three iterations.
 - A tangent metric costs its product the exponential, logarithm, distance, parallel transport and isometric transport, ~typical_dist~ ignores it, and its Hessian is the model \(G^{-1} \mathrm{Hess}\), exact at critical points only.
   Sessions refuse it with ~Error::ProductTangentMetric~.
 - The stochastic drivers of the OH-TST design (its item 5) are not here: stochastic gradient ascent with a step schedule and iterate averaging, the norm test on the sample size, a trust region that weighs a measured decrease against its standard error, and ~NoiseFloor~ driven by a caller's covariance.

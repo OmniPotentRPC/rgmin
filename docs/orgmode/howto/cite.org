@@ -4,7 +4,7 @@
 
 * Cite rgmin
 
-This page gives a BibTeX entry for rgmin that names the version you ran.
+This page shows how to build a BibTeX entry for rgmin with the exact version you ran.
 
 ** Get the entry
 

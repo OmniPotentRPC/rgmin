@@ -16,4 +16,4 @@ cargo run --release --example tutorial_laplace_quad
 When ~(x_MAP, H_MAP)~ is already available from ~minimize_newton~ or
 ~minimize_scg~, call ~integrate_laplace_nd_at_mode~ directly to reuse the
 factorized Hessian. See ~explanation/laplace-quad~ for the derivation of the
-three tiers and the Pareto \(\hat{k}\) reliability gate.
+three tiers and the Pareto \(\hat{k}\) reliability diagnostic.

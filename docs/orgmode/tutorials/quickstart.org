@@ -18,12 +18,12 @@ cd rosenbrock
 cargo add rgmin@=2.6.0 ndarray@0.17 eindir-core@0.8.1
 #+end_src
 
-Each sample below is a whole program. Put it in ~src/main.rs~ and run it with ~cargo run~.
+Each sample in this tutorial is a whole program. Put it in ~src/main.rs~ and run it with ~cargo run~.
 The same programs are ~examples/tutorial_quickstart.rs~ and ~examples/tutorial_session.rs~ in the repository, and continuous integration runs both.
 
 To follow the ~develop~ branch instead, take rgmin from git as @@rst::doc:`../howto/install`@@ shows.
 ~develop~ takes ~eindir-core~ 0.8, as the 2.6.0 release does.
-The samples below compile on either route.
+The samples compile on either route.
 
 ** Minimize with a closure
 
@@ -32,7 +32,7 @@ If a calculator gives forces, change their sign to obtain the gradient.
 
 #+INCLUDE: "../../../examples/tutorial_quickstart.rs" src rust
 
-The example exits silently when the assertion passes.
+The example exits without printing when the assertion passes.
 To inspect the point and the value, add ~println!("{x:?} f={_f}");~ before the assertion.
 
 ** Take one step per call

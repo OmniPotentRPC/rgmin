@@ -62,7 +62,7 @@ Results (~LowestMode~, ~Eigenpair~, ~Eigenpairs~, ~RestrictedStep~,
 ~LeadingElimination~, ~BandedLogDet~) are non-exhaustive too.
 Read their fields; a destructuring pattern needs ~..~.
 
-** Methods and step rules
+** Solver methods and step rules
 
 A variant that carries parameters is non-exhaustive. Build it with its
 constructor and match it with ~..~:

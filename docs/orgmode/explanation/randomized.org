@@ -57,8 +57,7 @@ construction's legitimacy:
 The claim that CG's answer ignores the preconditioner has a rational
 core one can state without any linear algebra: scaling M -> c M
 (c > 0) scales z = M^-1 r by 1/c, and the iteration's outputs are
-built from ratios in which the scale cancels. Concretely
-(~Precond.lean~):
+built from ratios in which the scale cancels. In ~Precond.lean~:
 
 - ~step_scale_invariant~: alpha d = (rz / dHd) d is unchanged when
   rz -> rz/c, dHd -> dHd/c^2, d -> d/c.
@@ -68,8 +67,8 @@ built from ratios in which the scale cancels. Concretely
   so the boundary comparison against a radius in the same metric is
   the same comparison.
 
-The Rust test ~nystrom_flattens_a_decaying_spectrum~ then closes the
-loop end to end: on a spectrum l_i = 1e4 / i^2 it requires the
+The Rust test ~nystrom_flattens_a_decaying_spectrum~ then checks both
+halves together: on a spectrum l_i = 1e4 / i^2 it requires the
 preconditioned step to equal the plain step (exactness) and the
 sketch's ~k~ actions plus the preconditioned solve to spend fewer
 total actions than the plain solve (the clock actually sped up).

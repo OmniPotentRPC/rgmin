@@ -34,8 +34,8 @@ python3 docs/figures/architecture/draw_hourglass.py
 - =Lbfgs= :: Persistent pair history, two-loop recursion, eOn cap by default. ~LbfgsStep::Wolfe~ opts into the line search.
   Hopping chains hold this type (anneal ~WarmLbfgs~ is a handle).
 - =Sqnm= :: Points and gradients of the last moves. One call is one
-  step on the planes the host gives. It is not a =Method= of =Solver=
-  and has no C entry.
+  step on the planes the host gives. It stays outside =Method= and
+  =Solver=, with no C entry.
 - =Solver= :: Method-agnostic session. One =step= is one outer
   iteration. The C type =rgmin_solver_t= is a pointer to this.
 - =StopReason= :: Typed stop on =Report=, beside =Status=.
@@ -59,7 +59,7 @@ python3 docs/figures/architecture/draw_hourglass.py
   shifted Newton or RFO step from a supplied Hessian or
   Hessian-vector product. The point is accepted only when the
   Newton decrement, every coordinate step, and the gradient norm
-  sit under that scale. A tiny step that misses the gradient test
+  sit under that scale. A short step that misses the gradient test
   is not converged. An unmet polish is =StopReason::PolishUnmet=.
   The C names are =rgmin_backward_error_floor=,
   =rgmin_solver_set_error_on_unmet=,
@@ -78,7 +78,7 @@ python3 docs/figures/architecture/draw_hourglass.py
   default L-BFGS step does not search a line.
 - =Oracle= :: Closure adapter that implements
   =DifferentiableObjective= for a fused =(f, g)= function.
-- =ecnoise= :: Moré–Wild difference table for the noise in an energy
+- =ecnoise= :: Moré-Wild difference table for the noise in an energy
   or in one projection of the gradient, plus the 2012 forward and
   gradient steps (Algorithm 5.1, separate from the noise table). One uniform
   projection has variance =tr(Σ) / n=. =Control::noise_floor= stops at
@@ -221,8 +221,8 @@ python3 docs/figures/architecture/draw_hourglass.py
 - =rgmin_minimize= :: First-order / quasi-Newton C entry. CPU f64
   tensors only; other devices return =RGMIN_UNSUPPORTED_DEVICE=.
 - =rgmin_minimize_hess= :: Newton / RFO C entry. Caller supplies a
-  dense row-major Hessian. This is a different solver, not an
-  L-BFGS option.
+  dense row-major Hessian. This entry calls a separate Newton/RFO solver
+  rather than an L-BFGS option.
 - =Solver::set_precon= / =rgmin_solver_set_precon= :: Exp, Lindh, the
   bonded metric, or =select_precon=. ABI minor 32.
   =rgmin_solver_set_precon_lattice= is the entry for a periodic cell of

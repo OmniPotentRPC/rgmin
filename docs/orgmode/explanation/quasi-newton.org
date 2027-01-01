@@ -15,13 +15,13 @@ reproduce the observed curvature: B s = y. In inverse form, with
 H = B^-1, the condition reads H y = s. One equation cannot determine a
 matrix, so each method adds a minimality principle. BFGS chooses the
 inverse update closest to the old ~H~ in a weighted Frobenius norm
-subject to the secant condition and symmetry, which lands on
+subject to the secant condition and symmetry. The result is
 
   H_new = (I - rho s y^T) H (I - rho y s^T) + rho s s^T,
   rho   = 1 / (y . s).
 
 The update preserves positive definiteness exactly when the curvature
-pair condition y . s > 0 holds, which the strong Wolfe curvature
+pair condition y . s > 0 is satisfied, which the strong Wolfe curvature
 condition guarantees at an accepted line-search point. The default
 step does not search the line. It is the eOn cap: the first step
 probes curvature, and a proposal at least as long as the cap clears
@@ -135,7 +135,7 @@ the value by little.
 * Stale pairs and the cautious update
 
 A pair with y . s <= 0 would corrupt the inverse model, so the update
-skips it; the ~cautious~ knob (Li-Fukushima) additionally requires
+skips it; the ~cautious~ knob (Li-Fukushima) also requires
 y . s >= eps norm(s)^alpha before a pair enters the history, which
 keeps far-from-quadratic steps from polluting the memory. Skipping is
 always sound: the two-loop over any subset of valid pairs is the BFGS
@@ -146,7 +146,7 @@ inverse built from exactly those pairs.
 ~Lbfgs::minimize~ and ~LbfgsPairs::push~ decline a pair whose
 curvature is not positive enough, and they leave the memory as it
 was. ~LbfgsPairs::push_damped~ is the opt-in that replaces the
-gradient change before that gate. ~LbfgsPairs::push_damped_initial~
+gradient change before that curvature test. ~LbfgsPairs::push_damped_initial~
 is the same call with ~B s = s / inverse_hessian~.
 
 Powell, /A fast algorithm for nonlinearly constrained optimization
@@ -195,7 +195,7 @@ squared per energy. ~push_damped~ accepts the vector it is given as
 ~B s~. ~push_damped_initial~ uses the scale it is given. A scale
 that is not finite and positive is an error. A zero step is not
 damped. The damped change still has to pass the relative-curvature
-gate of ~push~. A pair that gate declines is ~Ok(false)~ and leaves
+test of ~push~. A pair that check declines is ~Ok(false)~ and leaves
 the memory unchanged. An error also leaves the memory unchanged.
 ~Lbfgs::minimize~ does not call either method, so the default
 relaxation is the one without this replacement.
@@ -254,9 +254,9 @@ Outside the measured space the inverse curvature is one number ~alpha~. Schaefer
 
 ~LbfgsPairs~ drops a pair without positive curvature, and that curvature is then missing from the model.
 Here every move counts, with its error bar.
-That matters when the constraints turn with the iterate, because projecting a pair onto new planes can take its positive curvature away.
+That matters when the constraints turn with the iterate; projecting a pair onto new planes can take its positive curvature away.
 ~Sqnm::step_constrained~ projects the stored points and gradients instead and measures again.
-Sommer-Jörgensen and Goedecker, /COMPASS: Double-ended saddle point search as a constrained optimization problem/, J. Chem. Phys. 160, 064110 (2024) ([[https://doi.org/10.1063/5.0186903][10.1063/5.0186903]]; @@rst::cite:`sommerjorgensenCompassDoubleendedSaddle2024`@@) add one more direction ~n~ to those planes, the gradient of the quantity the search holds.
+Sommer-Jörgensen and Goedecker, /COMPASS: Double-ended saddle point search as a constrained optimization problem/, J. Chem. Phys. 160, 064110 (2024) ([[https://doi.org/10.1063/5.0186903][10.1063/5.0186903]]; @@rst::cite:`sommerjorgensenCompassDoubleendedSaddle2024`@@) add one more direction ~n~ to those planes, the gradient of the quantity the search constrains.
 The minimum of the model across ~n~ is the step
 
 #+begin_example
@@ -264,7 +264,7 @@ p = -H^-1 g + H^-1 n (n . H^-1 g) / (n . H^-1 n),
 #+end_example
 
 and ~H^-1 n~ is the direction that changes the quantity at the lowest energy.
-The length ~Sqnm~ uses is the one in the reference program of that paper, not the factor 1.1 above. While the cosine of two successive gradients, with the constraint direction removed, is above 0.2, the length is multiplied by 1.05, or by 0.99 when the step was capped. Otherwise it is multiplied by 0.85. It stays between ~alpha0~ and ~1000 alpha0~.
+The length ~Sqnm~ uses comes from the reference program of that paper instead of the factor 1.1 above. While the cosine of two successive gradients, with the constraint direction removed, is above 0.2, the length is multiplied by 1.05, or by 0.99 when the step was capped. Otherwise it is multiplied by 0.85. It stays between ~alpha0~ and ~1000 alpha0~.
 
 On a surface without constraints L-BFGS needs fewer evaluations; @@rst::doc:`../howto/sqnm`@@ gives numbers.
 
@@ -277,8 +277,8 @@ lifecycle hooks whose safety arguments are one sentence each:
   descent scaled by the seed; every stored invariant is vacuous.
 - ~minimize_watched~ runs a caller predicate per accepted iterate and
   stops early when asked. Stopping early returns an accepted iterate,
-  so every property of the trajectory up to that point stands.
-- ~minimize_recognized~ additionally lets the caller substitute a
+  so every property of the trajectory up to that point remains intact.
+- ~minimize_recognized~ also lets the caller substitute a
   known result (energy and coordinates) when it recognizes the basin
   mid-descent, returning a flag that says the substitution happened.
   The optimizer never manufactures the substitute; it only carries the
@@ -292,7 +292,7 @@ A gradient with a NaN component has no norm worth trusting; the crate
 maps any non-finite gradient to an infinite norm in both the Euclidean
 and infinity norms (~vecops::nrminf~ documents the rule as: a broken
 vector is never a small one). The test
-~a_nan_gradient_is_not_convergence~ holds the L-BFGS driver to it, and
+~a_nan_gradient_is_not_convergence~ enforces that rule on the L-BFGS driver, and
 the C ABI returns NaN-filled gradients on callback failure for the
 same reason: a consumer must never read half-written storage as a
 small residual.

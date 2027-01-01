@@ -3,8 +3,7 @@
 
 Moller's scaled conjugate gradient (~src/scg.rs~) is the odd member of
 the family: a conjugate-gradient method with no line search at all.
-It is worth understanding as a one-dimensional trust region, because
-that is what its damping parameter is.
+Its damping parameter turns each step into a one-dimensional trust region.
 
 * The step from a damped model
 
@@ -23,7 +22,7 @@ step the comparison ratio
 
 measures how quadratic the function actually was, and lambda is
 lowered when the model earned trust (Delta large) and raised
-fourfold when it did not. This is the same shrink-grow policy as
+fourfold when it did not. That update applies the same shrink-grow policy as
 ~update_radius~, acting on stiffness instead of length.
 
 * A bound on the step
@@ -37,8 +36,8 @@ The formula above would overstate the agreement of such a step by the factor ~2 
 
 The reference algorithm prices gamma with a one-sided finite
 difference of gradients along ~d~, one extra gradient per iteration.
-When the objective implements ~DirectionalCurvature~ -- and via the
-blanket impl, whenever it implements ~HessianVector~ -- the crate's
+When the objective implements ~DirectionalCurvature~ (and via the
+blanket impl, whenever it implements ~HessianVector~), the crate's
 ~minimize_scg_exact~ replaces the probe with the exact action
 d . H(x) d, the same Newton-Krylov pricing TAO's ~nls~ obtains from
 user Hessian-vector callbacks. One trait method turns the probe cost
@@ -51,7 +50,7 @@ the step is priced. Conjugacy is a performance device, never a
 correctness assumption. Non-finite trial values raise the damping and
 retry within a fixed budget, and a probe that cannot find a finite
 curvature reports ~ScgStalled~ rather than inventing one. The
-convergence gate combines a step-size test in the infinity norm with
-a relative objective test, both scaled, so neither a tiny step at a
+convergence test combines a step-size check in the infinity norm with
+a relative objective check, both scaled, so neither a short step at a
 steep point nor a flat stretch at a large step reads as convergence
 alone.

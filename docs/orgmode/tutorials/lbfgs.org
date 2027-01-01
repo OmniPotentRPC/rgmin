@@ -5,7 +5,7 @@
 
 The default step is the eOn cap. The longest atom moves by at most 0.2, the first step probes curvature, and a proposal that long clears the memory. ~Lbfgs::builder().wolfe()~ is the strong Wolfe search. ~Lbfgs::scaled~ is the ASE length control: shorten the step and keep the pairs.
 
-The listing is ~examples/tutorial_lbfgs.rs~, whole. Continuous integration runs it, so it is the program as it builds.
+The listing is ~examples/tutorial_lbfgs.rs~, whole. Continuous integration executes this exact file.
 
 #+INCLUDE: "../../../examples/tutorial_lbfgs.rs" src rust
 

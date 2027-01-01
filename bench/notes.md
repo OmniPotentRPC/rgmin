@@ -38,7 +38,7 @@ into a workspace and calls the same dot and axpy as `direction_h0`.
 
 `Solver::run_fill` keeps the gradient in one buffer. Euclidean FIRE
 1.0 and the eOn cap add the displacement in place. `Solver::step`
-still returns a report that owns the coordinates and the gradient.
+still returns a report containing owned coordinates and gradients.
 
 A counting allocator on `Solver::run` (report vectors suppressed)
 measured about 2.3 heap allocations per L-BFGS step and 1.0 per FIRE
@@ -59,7 +59,7 @@ SymPy reduces that quotient to `s·y/y·y`. A diagonal quadratic
 `H = diag(2, 8)` gives a finite-difference curvature
 `((g(x+δu) - g) · u) / δ` equal to the Rayleigh quotient `uᵀ H u`
 (`5.840000000000134` against `5.840000000000001`). The probe
-`H0 = 1/C` is that reciprocal. This is the scale already used
+`H0 = 1/C` is that reciprocal. That matches the scale already used
 (Liu and Nocedal, Mathematical Programming 45, 1989,
 <https://doi.org/10.1007/BF01589116>; Nocedal and Wright,
 <https://doi.org/10.1007/978-0-387-40065-5>).
@@ -93,7 +93,7 @@ FIRE 2.0 and ABC-FIRE (Guénolé et al., Computational Materials
 Science 175, 2020, <https://doi.org/10.1016/j.commatsci.2020.109584>;
 Echeverri Restrepo and Andric, Computational Materials Science 218,
 2023, <https://doi.org/10.1016/j.commatsci.2022.111978>) are already
-in the session. They are not the eOn FIRE default, which is the
+in the session, separate from the eOn FIRE default, which is the
 Bitzek 2006 integrator
 (<https://doi.org/10.1103/PhysRevLett.97.170201>) with time step 1.
 
@@ -124,7 +124,7 @@ problem in `bench/raw/eon.csv`.
 | LJ38 | 543 | 397 | 397 |
 | Morse Pt256 | 17 | 19 | 19 |
 
-The 297 and 17 were the long model step, not a better recurrence.
+The 297 and 17 came from the long model step rather than an improved recurrence.
 LJ38 ends at
 −1.597738e2 with a max-atom gradient of 6.802130e-3, the same digits
 as the eOn row. The Lennard-Jones force now uses `powf`, which is
@@ -170,12 +170,12 @@ The exponential preconditioner is Packwood et al., J. Chem. Phys.
 model in ASE's PreconLBFGS. `μ` is estimated once, and that gradient
 is included in the count. It wins LJ75 (109 against 160) and LJ98
 (105 against 108) and loses the held-out LJ150 (306 against 240). On
-the water cluster it does not reach the tolerance in 2000
-evaluations. It is not run above 1600 atoms: the neighbour solve is
-no longer the cheap part. A dense Lindh matrix (Lindh, Bernhardsson,
+the water cluster it misses the tolerance within 2000
+evaluations. Runs stop below 1600 atoms because the neighbour solve
+dominates runtime above that size. A dense Lindh matrix (Lindh, Bernhardsson,
 Karlström and Malmqvist, Chem. Phys. Lett. 241, 423, 1995,
 <https://doi.org/10.1016/0009-2614(95)00646-L>) is the pair hook on
-`direction_with_precon`. It was not added. At these sizes it is a
+`direction_with_precon` and stays omitted here. At these sizes it is a
 dense 3N system, and the exponential form is the one ASE uses for
 materials.
 
@@ -206,7 +206,7 @@ by evaluation 23. The window is not the default acceptance test.
 The trust radius scales a long two-loop step and keeps the pairs,
 then accepts or rejects with the Newton-model ratio `−½ g·s`
 (Nocedal and Wright, algorithm 4.1). A ratio below 0.1 shrinks the
-radius. This is the radius update, not the compact subproblem solve
+radius. That step performs only the radius update instead of the compact subproblem solve
 of Burdakov, Gong, Yuan and Zikrin, Math. Program. Comput. 9, 2017,
 <https://doi.org/10.1007/s12532-016-0109-7>, or of Brust, Erway and
 Marcia, Comput. Optim. Appl. 66, 2017,
@@ -228,6 +228,6 @@ The reset fit was `(cap_ratio − cos)¹⁶`, held-out accuracy 0.975.
 The rule "the taken step is parallel to the force" scores 0.992 on
 the same rows. The length fit was `9.49166 * atom_mean`, held-out
 mean absolute error 0.043 against 0.092 for predicting the mean
-length. That factor is the spread of a per-atom step, not a new cap.
+length. That factor measures the spread of a per-atom step rather than acting as a new cap.
 Neither expression was installed. The earlier six-iteration fit on
 synthetic `(s·y, y·y, ||g||)` is unchanged and still not a default.
