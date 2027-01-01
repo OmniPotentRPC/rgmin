@@ -12,7 +12,7 @@ program test_abi
   real(c_double), target :: radius, z(2)
 
   if (RGMIN_ABI_VERSION_MAJOR /= 1_c_int32_t) stop 1
-  if (RGMIN_ABI_VERSION_MINOR /= 84_c_int32_t) stop 2
+  if (RGMIN_ABI_VERSION_MINOR /= 85_c_int32_t) stop 2
   if (RGMIN_ABI_LAYOUT_REVISION /= 8_c_int32_t) stop 3
   if (RGMIN_CONTROL_REVISION7_SIZE /= 72_c_size_t) stop 4
 
@@ -22,6 +22,11 @@ program test_abi
   if (compatible /= RGMIN_SUCCESS) stop 52
   if (transfer(z(1), 0_c_int64_t) /= 0_c_int64_t .or. &
       transfer(z(2), 0_c_int64_t) /= transfer(2.0_c_double, 0_c_int64_t)) stop 53
+
+  z = [3.0_c_double, 4.0_c_double]
+  compatible = rgmin_solver_unresolved_curvature(c_null_ptr, c_loc(z(1)), c_loc(z(2)), c_null_ptr)
+  if (compatible /= 0_c_int32_t) stop 54
+  if (nint(z(1)) /= 3 .or. nint(z(2)) /= 4) stop 55
 
   stamp = rgmin_abi_stamp()
   if (int(stamp%abi_major, c_int32_t) /= RGMIN_ABI_VERSION_MAJOR) stop 7

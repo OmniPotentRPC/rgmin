@@ -207,20 +207,45 @@ fn drive_session<O, S>(
     control: &Control,
     method: Method,
     linesearch: Option<LineSearch>,
-    mut observer: Option<&mut dyn IterationObserver>,
-    mut step: S,
+    observer: Option<&mut dyn IterationObserver>,
+    step: S,
 ) -> Result<Report>
 where
     O: DifferentiableObjective<f64> + ?Sized,
     S: FnMut(&mut Solver, &O, &mut Array1<f64>) -> Result<Report>,
 {
-    let mut pos = init.into();
+    let pos = init.into();
     let mut solver = Solver::new(method, control.clone(), pos.len());
     if let Some(ls) = linesearch {
         solver.set_linesearch(ls);
     }
+    drive_solver(
+        obj,
+        pos,
+        control,
+        &mut solver,
+        observer,
+        Solver::assess,
+        step,
+    )
+}
+
+fn drive_solver<O, A, S>(
+    obj: &O,
+    mut pos: Array1<f64>,
+    control: &Control,
+    solver: &mut Solver,
+    mut observer: Option<&mut dyn IterationObserver>,
+    assess: A,
+    mut step: S,
+) -> Result<Report>
+where
+    O: DifferentiableObjective<f64> + ?Sized,
+    A: FnOnce(&mut Solver, &O, &mut Array1<f64>) -> Result<Report>,
+    S: FnMut(&mut Solver, &O, &mut Array1<f64>) -> Result<Report>,
+{
     if control.maxiter == 0 {
-        let report = solver.assess(obj, &mut pos)?;
+        let report = assess(solver, obj, &mut pos)?;
         return control.deliver(report);
     }
     let mut last = None;
@@ -230,7 +255,7 @@ where
     // unlimited steps (`sys.maxsize`).
     for it in 0..control.maxiter {
         let saved = observer.is_some().then(|| pos.clone());
-        let mut report = step(&mut solver, obj, &mut pos)?;
+        let mut report = step(solver, obj, &mut pos)?;
         if let Some(status) = control.halt(report.grad_norm, solver.free_len(obj.bounds())) {
             report.status = status;
         }
@@ -295,11 +320,22 @@ where
         };
     }
     let quiet = without_polish(control);
-    let report = match method {
-        Method::Dogleg => run_session_hess(obj, init, &quiet, method, observer)?,
-        other => minimize_method_observed(obj, init, &quiet, other, linesearch, observer)?,
-    };
-    polish_after_hess(obj, control, report)
+    if matches!(method, Method::Dogleg) {
+        let pos = init.into();
+        let mut solver = Solver::new(method, quiet.clone(), pos.len());
+        let report = drive_solver(
+            obj,
+            pos,
+            &quiet,
+            &mut solver,
+            observer,
+            Solver::assess_hess,
+            |solver, obj, pos| solver.step_hess(obj, pos),
+        )?;
+        return polish_after_hess(obj, control, report, Some(&mut solver));
+    }
+    let report = minimize_method_observed(obj, init, &quiet, method, linesearch, observer)?;
+    polish_after_hess(obj, control, report, None)
 }
 
 fn without_polish(control: &Control) -> Control {
@@ -314,7 +350,14 @@ fn without_polish(control: &Control) -> Control {
     }
 }
 
-fn polish_after_hess<O>(obj: &O, control: &Control, report: Report) -> Result<Report>
+/// With `saddles`, the session that searched, a polish that ends on a saddle
+/// goes on from it. Without one the method makes no such check.
+fn polish_after_hess<O>(
+    obj: &O,
+    control: &Control,
+    report: Report,
+    saddles: Option<&mut Solver>,
+) -> Result<Report>
 where
     O: HessianObjective + ?Sized,
 {
@@ -325,32 +368,13 @@ where
     let evals = report.evals;
     let coords = report.coords;
     counted(obj, control, |obj| {
-        let polished =
-            crate::newton::polish_inner(obj, coords, control, crate::NewtonKind::Shifted)?;
-        Ok(polished)
+        let kind = crate::NewtonKind::Shifted;
+        match saddles {
+            Some(session) => crate::newton::polish_to_minimum(obj, coords, control, kind, session),
+            None => crate::newton::polish_inner(obj, coords, control, kind),
+        }
     })
     .and_then(|polished| control.deliver(carry_polish(steps, evals, polished)))
-}
-
-fn run_session_hess<O>(
-    obj: &O,
-    init: impl Into<Array1<f64>>,
-    control: &Control,
-    method: Method,
-    observer: Option<&mut dyn IterationObserver>,
-) -> Result<Report>
-where
-    O: HessianObjective + ?Sized,
-{
-    drive_session(
-        obj,
-        init,
-        control,
-        method,
-        None,
-        observer,
-        |solver, obj, pos| solver.step_hess(obj, pos),
-    )
 }
 
 /// Minimize with any [`Method`]. Newton-CG and Newton-PCG use analytic

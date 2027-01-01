@@ -134,19 +134,83 @@ Newton step, and truncation by the boundary lands in between.
 
 * Newton and dogleg leave a saddle
 
-A small force is not a positive Hessian, so dense Newton and dogleg
-can stop on a first-order saddle. When the force is already under
-~gtol~, the report reads the analytic Hessian before it returns.
-The floor is max(abs(gtol), 1e-6, 1e-8 times the Frobenius norm of
-H). A lowest eigenvalue below minus that floor is a kick: the step
-is that mode, scaled so the largest per-atom displacement equals
-the per-atom cap (~set_atom_maxmove~, or ~istep~ when the cap is
-unset). At most four kicks in one solve. Each kick restarts the
-dogleg radius at max(istep, 1e-8), the radius a new dogleg session
-starts from. A lowest eigenvalue that is not below that floor still
-evaluated the Hessian, so a converged Newton or dogleg report costs
-one extra Hessian. ~newton-cg~ and ~newton-pcg~ do not take this
-path, and neither does a HiGHS feasible set.
+A small force is not a positive Hessian, so dense Newton and dogleg can
+stop on a first-order saddle. When the force is already under ~gtol~, the
+report reads the analytic Hessian before it returns. The floor is
+max(abs(gtol), 1e-6, 1e-8 times the Frobenius norm of H). A mode with an
+eigenvalue below minus that floor is a saddle when the force agrees, and
+then the run takes a kick: the step is that mode, scaled so the largest
+per-atom displacement equals the per-atom cap (~set_atom_maxmove~, or
+~istep~ when the cap is unset). At most four kicks in one solve. Each kick
+restarts the dogleg radius at max(istep, 1e-8), the radius a new dogleg
+session starts from. A lowest eigenvalue that is not below that floor still
+evaluated the Hessian, so a converged Newton or dogleg report costs one
+extra Hessian.
+
+The Hessian alone does not decide. One from finite differences gives a
+free molecule slightly negative eigenvalues for its turns and shifts, and
+the Hessian of a model potential can be wrong everywhere. So for each
+unstable mode the check evaluates the force on both sides of the point, at
+the length of a kick, and takes the curvature from the difference. The
+force of the point itself drops out. A mode that turns or shifts the atoms
+is followed along the true turn, not along a straight line that stretches
+the bonds. That is also the turn about a frozen atom that is not in the
+coordinates. There are three answers.
+
+- The force curves down: the point is a saddle.
+- It does not: the next mode is checked, and after the last one the point
+  is a minimum.
+- The difference is within its error: the run has converged, and
+  ~Report::unresolved_curvature~ holds the curvature of the Hessian, the
+  one of the force and the error of it. In C this is
+  ~rgmin_solver_unresolved_curvature~.
+
+The error comes from the two calls. The mean of the two forces differs from
+the force at the point by the noise and by the terms of even order, and
+that difference is the error, up to twice ~gtol~. A long step can reach over
+the wells beside a shallow saddle. Unless it finds the saddle, two more
+calls follow at a shorter length: the one where the curvature of the
+Hessian, with the fourth-order term that the long step shows, gives the
+largest force, or the one where it gives twice the error that ~gtol~ allows,
+if that is shorter. A mode costs two or four evaluations, only where the
+Hessian has an unstable one, and a session does not repeat them at the same
+point.
+
+The check never passes by failing. A Hessian that is not finite, a
+failed eigenvalue solve and a kick to a point where the energy is not
+finite return ~Error::MinimumUnverified~, and ~x~ is the stationary
+point. Above 160 coordinates a Lanczos run looks for the mode first.
+Its value can only show that a mode is there, so when it finds none the
+inertia of the shifted Hessian, from one factorization with a bound on
+its backward error, shows that none exists. A dense eigenvalue solve
+decides when the factorization cannot.
+
+The point that a run reaches after its fourth kick gets the same check,
+and no further kick. A minimum is reported as converged. A saddle
+returns ~Error::MinimumUnverified~, which says that the run has left
+four saddles, its limit. A session keeps its count until
+~Solver::forget~. A run with a zero budget takes no step, so there the
+first saddle is that error.
+
+Two more stops wait for the check. A backward-error polish
+(~with_backward_polish~) that accepts a saddle leaves it and polishes
+again. ~etol~ does not end a run where the Hessian has an unstable
+direction, because a small energy change there says that the step was
+short, not that the energy has a minimum: the run goes on to its budget.
+
+The curvature counts only along moves that the session can make. It is
+taken in the tangent space of a manifold, with the bend of the manifold
+added, without the rigid motion that the session removes, with
+coordinates held at active bounds, and along the equalities of a HiGHS
+feasible set. A minimum on a bound or on a sphere is therefore no
+saddle, although the Hessian alone has a negative eigenvalue there. On a
+curved manifold the check costs one more gradient.
+
+The one-shot ~minimize_newton~ makes the same checks.
+
+~newton-cg~, ~newton-pcg~ and a direct ~polish_newton~ do not make them.
+Their converged report says that the gradient is small, and a saddle
+passes it.
 
 * Selecting it: ~newton-cg~ and ~newton-pcg~
 

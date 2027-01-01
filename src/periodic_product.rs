@@ -1029,10 +1029,6 @@ pub fn periodic_product_spectrum(
             error / value.modulus()
         })
         .collect();
-    eprintln!(
-        "DBG errors={:?}",
-        errors.iter().map(|e| e.to_f64()).collect::<Vec<_>>()
-    );
     let reciprocity_residual = verify_reciprocity(&eigenvalues, &errors)?.to_f64();
     let mut multipliers = Vec::with_capacity(width);
     for value in eigenvalues {

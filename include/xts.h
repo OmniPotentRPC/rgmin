@@ -183,6 +183,7 @@ typedef rgmin_constraints_t xts_constraints_t;
 #define xts_solver_clear_max_evals rgmin_solver_clear_max_evals
 #define xts_solver_evals rgmin_solver_evals
 #define xts_solver_report_gradient rgmin_solver_report_gradient
+#define xts_solver_unresolved_curvature rgmin_solver_unresolved_curvature
 #define xts_solver_push_pair rgmin_solver_push_pair
 #define xts_solver_search_direction rgmin_solver_search_direction
 #define xts_method_from_name rgmin_method_from_name

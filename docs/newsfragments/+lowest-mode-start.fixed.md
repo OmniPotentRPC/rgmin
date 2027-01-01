@@ -1,0 +1,1 @@
+`lowest_mode` and `lowest_eigenpair` refuse a start vector that is not finite, or is zero for Lanczos, LOBPCG and the dimer, with `Error::EigenInput`. They returned the value 0 with a zero vector. The C interface returns `RGMIN_INVALID_PARAMETER`.
