@@ -209,6 +209,8 @@ pub mod trust;
 pub mod tune;
 /// The vector seam: solver algebra behind one interface.
 pub mod vecops;
+/// Hardware-aware adaptive precision batching backed by `rgweave`.
+pub mod weave;
 
 pub use aaa::{AaaParams, Barycentric, Pole, aaa, chebyshev_pade_poles};
 pub use accept::Accept;
@@ -412,3 +414,7 @@ pub use step::DEFAULT_ATOM_MAXMOVE;
 pub use stepper::Stepper;
 pub use trust::{RestrictedStep, TrustRegion};
 pub use tune::{TrainRow, select_train_setting};
+pub use weave::{
+    GpHyperparamGridResult, WeaveSolverBatcher, default_gp_cholesky_budget,
+    default_krylov_dot_budget, shared_executor as weave_executor, topology_par_chunk_len,
+};

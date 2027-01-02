@@ -498,7 +498,12 @@ impl SquaredExponentialKernel {
     /// Assemble the symmetric regularized covariance matrix
     /// `C = K(X, X) + diag((noise * scale)^2, noise^2, ...)` in flat
     /// row-major storage of order `n * (D + 1)`.
-    fn assemble_regularized_flat(&self, xs: &[Array1<f64>], dim: usize, noise: f64) -> Vec<f64> {
+    pub(crate) fn assemble_regularized_flat(
+        &self,
+        xs: &[Array1<f64>],
+        dim: usize,
+        noise: f64,
+    ) -> Vec<f64> {
         let n = xs.len();
         let d1 = dim + 1;
         let m = n * d1;
