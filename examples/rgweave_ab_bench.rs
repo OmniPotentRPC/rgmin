@@ -15,7 +15,7 @@ use std::time::Instant;
 
 use ndarray::Array1;
 use rgmin::{WeaveSolverBatcher, default_krylov_dot_budget, topology_par_chunk_len};
-use rgsafemath_core::{ErrorBudget, FLAG_ALLOW_EMULATION, PrecisionTier, repro_dot};
+use rgsafemath_core::{ErrorBudget, FLAG_ALLOW_EMULATION, PrecisionTier, repro_dot, sin_certified};
 
 fn median_ms(mut samples: Vec<f64>) -> f64 {
     samples.sort_by(f64::total_cmp);
@@ -45,7 +45,7 @@ fn main() {
         .collect();
     let m = xs.len() * (dim + 1);
     let y: Vec<f64> = (0..m)
-        .map(|i| ((i as f64) * 0.17).sin() + 0.1 * ((i + 1) as f64))
+        .map(|i| sin_certified((i as f64) * 0.17) + 0.1 * ((i + 1) as f64))
         .collect();
 
     let bad_gp = [6usize, 22, 41, 59];
@@ -144,25 +144,25 @@ fn main() {
         let mut b = vec![1.0_f64; n_len];
         if i % 16 == 3 {
             // 16 severely cancelling Arnoldi pairs: exact dot = 1.0, cond ~ 1e16.
-            for j in 0..n_len {
+            for (j, (av, bv)) in a.iter_mut().zip(&mut b).enumerate() {
                 if j == 0 {
-                    a[j] = 1.0e16;
+                    *av = 1.0e16;
                 } else if j == 1 {
-                    a[j] = 1.0;
+                    *av = 1.0;
                 } else if j == 2 {
-                    a[j] = -1.0e16;
+                    *av = -1.0e16;
                 } else {
-                    a[j] = if j % 2 == 0 { 1.0e8 } else { -1.0e8 };
+                    *av = if j % 2 == 0 { 1.0e8 } else { -1.0e8 };
                 }
-                b[j] = 1.0;
+                *bv = 1.0;
             }
             if (n_len - 3) % 2 == 1 {
                 a[n_len - 1] = 0.0;
             }
         } else {
-            for j in 0..n_len {
-                a[j] = 1.0 + 0.001 * (((i + j) % 97) as f64);
-                b[j] = 1.0 + 0.002 * (((i * 3 + j) % 89) as f64);
+            for (j, (av, bv)) in a.iter_mut().zip(&mut b).enumerate() {
+                *av = 1.0 + 0.001 * (((i + j) % 97) as f64);
+                *bv = 1.0 + 0.002 * (((i * 3 + j) % 89) as f64);
             }
         }
         a_vecs.push(a);
@@ -176,8 +176,8 @@ fn main() {
     for iter in 0..11 {
         let t0 = Instant::now();
         let mut cur = Vec::with_capacity(n_dots);
-        for i in 0..n_dots {
-            cur.push(repro_dot(a_refs[i], b_refs[i]));
+        for (&ar, &br) in a_refs.iter().zip(&b_refs) {
+            cur.push(repro_dot(ar, br));
         }
         let ms = t0.elapsed().as_secs_f64() * 1e3;
         black_box(&cur);
