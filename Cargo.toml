@@ -146,6 +146,3 @@ harness = false
 [profile.release]
 lto = "thin"
 codegen-units = 1
-
-[patch.crates-io]
-rgsafemath-core = { git = "https://github.com/OmniPotentRPC/rgsafemath", tag = "v0.29.0" }
