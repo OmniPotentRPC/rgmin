@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 <!-- towncrier release notes start -->
 
+## [2.6.1] - 2027-01-02
+
+### Changed
+
+- `rgmin` uses `rgsafemath-core` 0.28.1, whose certified inverse sine and inverse cosine kernels stay within 0.501 units in the last place across the unit interval. `SaddleClimb` builds its rigid basis views without an expect call.
+
+
 ## [2.6.0] - 2027-01-01
 
 ### Added
