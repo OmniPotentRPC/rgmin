@@ -4,7 +4,7 @@
 
 * Install rgmin
 
-rgmin 2.6.0 is a Rust crate with a C ABI.
+rgmin 2.6.1 is a Rust crate with a C ABI.
 It needs Rust 1.91.1 or newer, the ~rust-version~ in ~Cargo.toml~.
 This page covers the crate, the C library from cargo-c or Meson, the two Python packages and the LAMMPS plugin.
 
@@ -15,7 +15,7 @@ The first pins rgmin to the release in this manual and adds the two crates the @
 The second prints the version Cargo selected.
 
 #+begin_src bash
-cargo add rgmin@=2.6.0 ndarray@0.17 eindir-core@0.8.1
+cargo add rgmin@=2.6.1 ndarray@0.17 eindir-core@0.8.1
 cargo tree -p rgmin --depth 0
 #+end_src
 
@@ -43,7 +43,7 @@ The others are off until you name them.
 To add the HiGHS solver to that release, enable the feature on the same dependency.
 
 #+begin_src bash
-cargo add rgmin@=2.6.0 --features highs
+cargo add rgmin@=2.6.1 --features highs
 #+end_src
 
 The ~slepc~, ~primme~, ~chase~ and ~libkrylov~ features each look for a library.
@@ -70,7 +70,7 @@ cargo add rgmin --git https://github.com/OmniPotentRPC/rgmin --branch develop
 cargo add ndarray@0.17 eindir-core@0.8.1
 #+end_src
 
-~develop~ takes ~eindir-core~ 0.8 from crates.io, as the 2.6.0 release above does.
+~develop~ takes ~eindir-core~ 0.8 from crates.io, as the 2.6.1 release above does.
 With ~eindir-core@0.8.1~ on this route the build has one copy of it, as ~cargo tree -d~ shows.
 Releases are tagged ~vX.Y.Z~; ~--tag~ in place of ~--branch develop~ pins one.
 

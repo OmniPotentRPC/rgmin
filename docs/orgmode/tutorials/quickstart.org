@@ -15,14 +15,14 @@ Use Rust 1.91.1 or newer to create a project and install the release from crates
 #+begin_src bash
 cargo new rosenbrock
 cd rosenbrock
-cargo add rgmin@=2.6.0 ndarray@0.17 eindir-core@0.8.1
+cargo add rgmin@=2.6.1 ndarray@0.17 eindir-core@0.8.1
 #+end_src
 
 Each sample in this tutorial is a whole program. Put it in ~src/main.rs~ and run it with ~cargo run~.
 The same programs are ~examples/tutorial_quickstart.rs~ and ~examples/tutorial_session.rs~ in the repository, and continuous integration runs both.
 
 To follow the ~develop~ branch instead, take rgmin from git as @@rst::doc:`../howto/install`@@ shows.
-~develop~ takes ~eindir-core~ 0.8, as the 2.6.0 release does.
+~develop~ takes ~eindir-core~ 0.8, as the 2.6.1 release does.
 The samples compile on either route.
 
 ** Minimize with a closure
