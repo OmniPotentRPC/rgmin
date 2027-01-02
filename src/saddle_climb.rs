@@ -1,6 +1,6 @@
 //! Partitioned RFO steps that keep climbing the same mode of a cluster.
 
-use ndarray::{Array1, Array2, ArrayView2};
+use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
 
 use crate::error::Error;
 use crate::hvp::sym_eig_jacobi;
@@ -137,36 +137,41 @@ impl SaddleClimb {
     /// The columns of `modes` to climb.
     fn choose(&self, values: &Array1<f64>, modes: &Array2<f64>) -> Vec<usize> {
         let dim = modes.nrows();
-        let rigid = ArrayView2::from_shape((self.rigid.rank(), dim), self.rigid.basis())
-            .expect("the basis has one row of the full length for each motion");
-        let mut own = by_part(0..modes.ncols(), modes, rigid).split_off(rigid.nrows());
+        let rigid_rows: Vec<ArrayView1<'_, f64>> = if dim == 0 {
+            Vec::new()
+        } else {
+            self.rigid
+                .basis()
+                .chunks_exact(dim)
+                .take(self.rigid.rank())
+                .map(ArrayView1::from)
+                .collect()
+        };
+        let mut own = by_part(0..modes.ncols(), modes, &rigid_rows).split_off(rigid_rows.len());
         own.sort_by(|&a, &b| values[a].total_cmp(&values[b]));
         if let Some(last) = &self.climbed
             && last.nrows() == dim
         {
             let low = own.iter().take_while(|&&mode| values[mode] < 0.0).count();
             own.truncate(low.max(self.order));
-            own = by_part(own, modes, last.t());
+            let last_rows: Vec<ArrayView1<'_, f64>> = last.columns().into_iter().collect();
+            own = by_part(own, modes, &last_rows);
         }
         own.truncate(self.order);
         own
     }
 }
 
-/// `columns` of `modes`, the one with the largest part in the rows of `span`
-/// first.
+/// `columns` of `modes`, the one with the largest part in `span` first.
 fn by_part(
     columns: impl IntoIterator<Item = usize>,
     modes: &Array2<f64>,
-    span: ArrayView2<'_, f64>,
+    span: &[ArrayView1<'_, f64>],
 ) -> Vec<usize> {
     let mut parts: Vec<(f64, usize)> = columns
         .into_iter()
         .map(|mode| {
-            let part = span
-                .rows()
-                .into_iter()
-                .map(|row| dot(row, modes.column(mode)).powi(2));
+            let part = span.iter().map(|row| dot(*row, modes.column(mode)).powi(2));
             (part.sum(), mode)
         })
         .collect();
