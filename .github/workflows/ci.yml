@@ -40,6 +40,11 @@ jobs:
   test:
     name: cargo test (${{ matrix.name }})
     runs-on: ubuntu-latest
+    # Every test file is a program of its own with HiGHS and the eigensolvers
+    # in it. With full debug info they fill the disk of the runner. A
+    # backtrace still names file and line.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     strategy:
       fail-fast: false
       matrix:
